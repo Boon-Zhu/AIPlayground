@@ -19,7 +19,7 @@
 
 | 模态 | 内容 | 格式说明 |
 |------|------|---------|
-| **音频** | 角色配音语音 | 经预训练模型（Wav2Vec 2.0 等）提取特征后输入 Transformer |
+| **音频** | 角色配音语音 | 经 **Whisper large-v3 encoder** 提取特征后输入 Transformer |
 | **文本** | 当前台词 + 对话上下文 + 角色概述 | 长文本，包含剧情背景和角色性格描述 |
 | **对齐信息** | 词级时间戳 | 由外部 ASR 模型（如 Qwen3-ASR-1.7B）预处理，输出 JSON：`[{start, end, text}, ...]` |
 
@@ -64,11 +64,12 @@
 ```
 原始视频
   → 1. 按台词切分（约15s片段），附带剧情+人物概述
-  → 2. 分离人声（音频轨道）
-  → 3. ASR 对齐：生成词级时间戳 JSON（Qwen3-ASR-1.7B）
-  → 4. 面部表情提取：MediaPipe Face Mesh 直接输出 52维 ARKit Blendshape
-  → 5. 时间平滑（Catmull-Rom插值 + 速度损失平滑）
-  → 6. 构建训练样本：(音频特征, 文本, 对齐JSON) → Blendshape序列
+  → 2. 分离人声轨道（demucs）
+  → 3. ASR 对齐：Qwen3-ASR-1.7B → 词级时间戳 JSON [{start, end, text}]
+  → 4. 面部表情提取：MediaPipe Face Mesh → 52维 ARKit Blendshape (逐帧)
+  → 5. 文本摘要：远程 LLM API → 结构化摘要（情感+角色关键词+语境，≤512 tokens）
+  → 6. 时间平滑（Catmull-Rom插值 + 速度损失平滑）
+  → 7. 构建训练样本：(音频, 文本摘要, 对齐JSON, Blendshape序列)
 ```
 
 ### 待解决问题
@@ -112,9 +113,10 @@
 
 1. **数据源**：30~50小时中文影视剧的具体来源和获取方式？
 2. **角色描述文本**：由谁编写？格式规范？
-3. **EMOCA→ARKit映射**：已有成熟方案还是需要自行开发？
+3. ~~EMOCA→ARKit映射~~ → ✅ 已解决：改用 MediaPipe，零转换
 4. **ASR模型**：Qwen3-ASR-1.7B 是否已确认？对齐精度要求？
-5. **项目目录结构**：是否需要现在规划代码组织结构？
+5. ~~项目目录结构~~ → ✅ 已规划（见 §10.4）
+6. **远程 LLM API**：具体用哪个服务？（通义千问 / DeepSeek / 其他）
 
 ---
 
@@ -146,7 +148,7 @@
           ▼              ▼              ▼
    ┌──────────────┐ ┌──────────┐ ┌──────────────┐
    │ LLM摘要       │ │ LLM摘要   │ │ 对齐嵌入层    │
-   │ (可选)        │ │ ← 同一LLM │ │              │
+   │ (远程API)     │ │ ← 同一API │ │              │
    └──────┬───────┘ └────┬─────┘ └──────┬───────┘
           ▼              ▼              ▼
    ┌──────────────┐ ┌──────────┐        │
@@ -184,14 +186,12 @@
 
 ### 10.2 各模块详述
 
-#### 模块1：文本预处理（LLM摘要）
+#### 模块1：文本预处理（LLM摘要）【必须】
 - **目的**：将长上下文压缩到可处理的长度
+- **方案**：远程 LLM API（如通义千问 / DeepSeek）
 - **输入**：原始长文本（台词 + 对话上下文 + 角色概述，可能几千tokens）
-- **处理**：调用轻量LLM（如Qwen-7B）对文本做结构化摘要，保留：
-  - 当前情感状态
-  - 角色性格关键词
-  - 对话语境摘要
-- **输出**：压缩后的文本（≤512 tokens），送入文本编码器
+- **输出**：结构化摘要 JSON（当前情感状态 + 角色性格关键词 + 对话语境摘要，≤512 tokens）
+- **文件**：`src/data/text_summarize.py`
 
 #### 模块2：音频编码器
 - **模型**：Whisper large-v3 encoder（~600M参数）
@@ -257,34 +257,47 @@
 transformer_demo/
 ├── src/
 │   ├── data/                    # 数据处理管线
-│   │   ├── preprocess.py        # 视频切分、音频分离
-│   │   ├── asr_align.py         # Qwen3-ASR对齐
-│   │   ├── blendshape_extract.py # MediaPipe提取
-│   │   ├── text_summarize.py    # LLM文本摘要
-│   │   └── dataset.py           # PyTorch Dataset
+│   │   ├── preprocess.py        # 视频切分、音频分离 (demucs)
+│   │   ├── asr_align.py         # Qwen3-ASR-1.7B 词级对齐
+│   │   ├── blendshape_extract.py # MediaPipe Face Mesh 提取
+│   │   ├── text_summarize.py    # 远程 LLM API 文本摘要
+│   │   └── dataset.py           # PyTorch Dataset + collate
 │   ├── models/
-│   │   ├── audio_encoder.py     # Whisper encoder + 投影
-│   │   ├── text_encoder.py      # BERT-zh encoder
-│   │   ├── alignment.py         # 时间对齐嵌入
-│   │   ├── fusion.py            # Cross-attention Transformer
-│   │   ├── vq_vae.py            # VQ-VAE codebook + decoder
-│   │   └── model.py             # 主模型组装
+│   │   ├── audio_encoder.py     # Whisper large-v3 encoder + 投影
+│   │   ├── text_encoder.py      # bert-base-chinese encoder
+│   │   ├── alignment.py         # 时间对齐嵌入层
+│   │   ├── fusion.py            # Cross-Attention Transformer Decoder
+│   │   ├── vq_vae.py            # VQ-VAE (encoder + codebook + decoder)
+│   │   └── model.py             # 主模型 BlendshapeGenerator 组装
 │   ├── training/
-│   │   ├── train_vqvae.py       # 阶段1训练
-│   │   ├── train_transformer.py # 阶段2训练
-│   │   ├── losses.py            # 损失函数
-│   │   └── metrics.py           # 评估指标
+│   │   ├── train_vqvae.py       # 阶段1：VQ-VAE 预训练
+│   │   ├── train_transformer.py # 阶段2：Transformer 训练
+│   │   ├── losses.py            # 损失函数集合
+│   │   └── metrics.py           # 评估指标 (MSE, MAE, Velocity)
 │   └── inference/
-│       └── api.py               # Python推理API
-├── configs/                     # YAML配置
-│   ├── model.yaml
-│   ├── data.yaml
-│   └── training.yaml
-├── scripts/
-├── Faceissue/                   # 文档
-│   ├── ModelConstruction.md
+│       └── api.py               # Python 推理 API
+├── configs/                     # Hydra 配置 (model / data / training 三组)
+│   ├── config.yaml              # Hydra 入口
+│   ├── model/
+│   │   └── default.yaml         # 模型架构超参数
+│   ├── data/
+│   │   └── default.yaml         # 数据管线参数
+│   └── training/
+│       └── default.yaml         # 训练超参数 (epochs, lr, batch_size, optimizer)
+├── tests/                       # pytest 测试 (镜像 src/ 结构)
+│   ├── test_audio_encoder.py
+│   ├── test_text_encoder.py
+│   ├── test_fusion.py
+│   ├── test_vq_vae.py
+│   └── test_dataset.py
+├── scripts/                     # 工具脚本
+├── Faceissue/                   # 项目文档
+│   ├── ModelConstruction.md     # 需求 + 架构设计
+│   ├── CodeStandards.md         # 代码规范
 │   └── 基于长上下文的和语音的表情生成AI.md
-└── requirements.txt
+├── requirements.txt
+├── requirements-dev.txt
+└── README.md
 ```
 
 ### 10.5 实现优先级

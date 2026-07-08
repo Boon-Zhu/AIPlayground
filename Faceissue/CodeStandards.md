@@ -61,11 +61,13 @@ transformer_demo/
 
 ```
 configs/
-├── config.yaml              # Hydra 入口，引用 model 和 data 组
+├── config.yaml              # Hydra 入口，引用 model、data、training 组
 ├── model/
 │   └── default.yaml         # 模型超参数
-└── data/
-    └── default.yaml         # 数据管线参数
+├── data/
+│   └── default.yaml         # 数据管线参数
+└── training/
+    └── default.yaml         # 训练超参数 (epochs, lr, batch_size, optimizer)
 ```
 
 ### 使用规范
@@ -79,6 +81,7 @@ configs/
 defaults:
   - model: default
   - data: default
+  - training: default
   - _self_
 
 seed: 42
@@ -178,15 +181,20 @@ class WhisperAudioEncoder(nn.Module):
 ### requirements.txt（核心依赖）
 ```
 torch>=2.6
+torchaudio>=2.6
 transformers>=4.50
 mediapipe>=0.10
 hydra-core>=1.3
+omegaconf
 numpy
 scipy
 librosa
 soundfile
+opencv-python
+demucs
+tqdm
 tensorboard
-omegaconf
+httpx
 ```
 
 ### requirements-dev.txt（开发依赖）
