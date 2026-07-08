@@ -3,6 +3,7 @@
 venv/
 env/
 ENV/
+.claude/
 
 # Other common Python ignores (optional but recommended)
 __pycache__/
