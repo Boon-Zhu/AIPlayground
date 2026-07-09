@@ -48,17 +48,27 @@ _Avoid_: 音频嵌入、audio embedding
 BERT-zh 对 LLM 摘要文本取 `[CLS]` token 得到的单个语义向量（1 × D_text），作为 Cross-Attention 的全局 Key/Value 被所有音频帧共享。
 _Avoid_: text embedding、文本特征
 
+**Fusion Transformer**:
+多层 Transformer Decoder（d_model=512, n_heads=8, n_layers=6, dim_ff=2048, dropout=0.1）。每层包含 Self-Attention + Cross-Attention（音频 attend 文本嵌入+对齐信号），使用 Sinusoidal 位置编码。
+_Avoid_: 融合层、跨模态模块
+
+## 数据处理
+
+**LLM 文本摘要**:
+调用 DeepSeek API 将长文本（台词 + 上下文 + 角色概述）压缩为结构化 JSON，包含 `emotion`（完整当前情感描述）、`traits`（角色性格关键词）、`context`（对话语境摘要），总长度 ≤512 tokens。输出经 BERT-zh 编码为文本嵌入。
+_Avoid_: 摘要、文本预处理
+
 ---
 
 ## 待决议事项
 
 > 以下事项尚未在 grilling 中覆盖，留待下次 `/grill-with-docs` 继续。
 
-1. **远程 LLM API 选型**：通义千问 / DeepSeek / 其他？摘要 prompt 模板待定。
-2. **数据源获取**：30~50h 中文影视剧的具体来源、版权处理、下载方式。
-3. **角色概述标注规范**：由谁编写？标注流程和工具？
-4. **ASR 模型确认**：Qwen3-ASR-1.7B 是否最终选定？词级对齐精度要求？
-5. **Fusion Transformer 超参数**：层数 N、注意力头数、d_model 维度、是否每层都有 Cross-Attention。
-6. **损失函数权重**：L1 重建、Velocity loss、Codebook commitment loss 的具体权重分配。
-7. **训练集划分**：30~50h 数据中 train/val/test 的比例。
-8. **评估细节**：人工评分的量表设计、数值指标的阈值标准。
+1. ~~远程 LLM API 选型~~ → ✅ DeepSeek API，JSON 输出 emotion + traits + context
+2. ~~数据源获取~~ → ✅ A+B 混合：CN-CVS 公开数据集 + 自爬中文影视剧补充
+3. ~~角色概述标注规范~~ → ✅ LLM(DeepSeek)初稿 + 人工全量审查（重点关注 emotion 字段）
+4. ~~ASR 模型确认~~ → ✅ Qwen3-ASR-1.7B，原生词级对齐，与 Whisper encoder 职责分离
+5. ~~Fusion Transformer 超参数~~ → ✅ d_model=512, n_heads=8, n_layers=6, dim_ff=2048, 每层 Cross-Attn
+6. ~~损失函数权重~~ → ✅ VQ-VAE: L1=1.0, Velocity=10.0, Commitment=0.25 / Transformer: CE=1.0, Velocity=1.0
+7. ~~训练集划分~~ → ✅ 80/10/10，同一角色/场景的片段不跨 split
+8. ~~评估细节~~ → ✅ 数值: MSE<0.01, MAE<0.05, Velocity MAE<0.02 / 人工: MOS 1-5 三维度(嘴型/自然度/情感) ≥3.5

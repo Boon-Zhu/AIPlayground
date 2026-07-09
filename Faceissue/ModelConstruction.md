@@ -1,6 +1,6 @@
 # 基于长上下文和语音的表情生成AI — 需求文档 v0.1
 
-> 整理时间：2026-06-16 | 架构确认：2026-06-18 | 基于计划书及沟通确认
+> 整理时间：2026-06-16 | 架构确认：2026-06-18 | Grilling完成：2026-07-09 | 全部关键决策已确认
 
 ---
 
@@ -21,7 +21,7 @@
 |------|------|---------|
 | **音频** | 角色配音语音 | 经 **Whisper large-v3 encoder** 提取特征后输入 Transformer |
 | **文本** | 当前台词 + 对话上下文 + 角色概述 | 长文本，包含剧情背景和角色性格描述 |
-| **对齐信息** | 词级时间戳 | 由外部 ASR 模型（如 Qwen3-ASR-1.7B）预处理，输出 JSON：`[{start, end, text}, ...]` |
+| **对齐信息** | 词级时间戳 | 由 **Qwen3-ASR-1.7B** 预处理，输出 JSON：`[{start, end, text}, ...]` |
 
 ### 输出
 
@@ -41,9 +41,10 @@
 | 音频编码器 | **Whisper large-v3 encoder**（替换CodeTalker原始Wav2Vec 2.0，中文ASR最优） |
 | 文本编码器 | **bert-base-chinese** |
 | 序列生成 | **保留VQ-VAE**离散化方案 |
-| 长文本处理 | **LLM摘要预处理**（用LLM对角色概述+剧情做摘要再输入） |
+| 长文本处理 | **LLM摘要预处理**（DeepSeek API → 结构化JSON：emotion + traits + context） |
 | 帧率 | 30 FPS（训练），可插值到60 FPS |
-| 融合方式 | **Cross-Attention**（音频attend文本） |
+| 融合方式 | **Cross-Attention**（每层都有，音频attend文本嵌入+对齐信号） |
+| 唇音同步 | v0.1 不加额外约束，靠数据和基础损失自行学习 |
 
 ### 调研任务（已全部完成）
 - [x] 评估 Wav2Vec 2.0 / HuBERT / Whisper encoder → **选定 Whisper large-v3**
@@ -57,8 +58,13 @@
 
 ### 训练数据
 - **总量**：30~50 小时中文影视剧视频
+- **来源**：A+B 混合策略 —— CN-CVS 公开数据集（~100h 中文视听，先做初始验证）+ 自爬中文影视剧补充
 - **风格**：写实（真人电影/电视剧），非橡皮管风格
 - **内容**：包含人物面部、台词配音、剧情上下文
+
+### 数据标注
+- **角色概述**：LLM (DeepSeek) 初稿 + 人工全量审查。LLM 批量生成 JSON（name, traits, current_emotion, background, notes），标注员看视频对每个样本确认/修正，重点关注 emotion 字段准确性
+- **划分**：80/10/10（train/val/test），同一角色/场景的片段不跨 split
 
 ### 数据处理管线
 ```
@@ -73,9 +79,9 @@
 ```
 
 ### 待解决问题
-- [ ] 数据源具体获取方式（版权、下载、处理）
-- [x] ~~EMOCA → ARKit Blendshape 的转换映射~~ → 改用MediaPipe，零转换
-- [ ] 角色概述文本的编写规范（人工标注 or 自动生成）
+- [x] 数据源具体获取方式 → ✅ CN-CVS 公开集 + 自爬影视剧
+- [x] ~~EMOCA → ARKit Blendshape 的转换映射~~ → ✅ 改用 MediaPipe，零转换
+- [x] 角色概述文本的编写规范 → ✅ LLM (DeepSeek) 初稿 + 人工全量审查
 
 ---
 
@@ -83,8 +89,13 @@
 
 | 阶段 | 评估方式 |
 |------|---------|
-| **v0.1 训练期** | 数值指标（MSE/MAE）+ 人工主观评分 |
+| **v0.1 训练期** | **数值**: MSE<0.01, MAE<0.05, Velocity MAE<0.02 / **人工**: MOS 1~5 三维度（嘴型同步/表情自然度/情感匹配），目标≥3.5 |
 | **v0.2+** | 引入观看者面部捕捉采集表情 + 人工标注情绪作为反馈指标 |
+
+### 评估流程
+1. 每轮训练后随机抽 10~20 个样本
+2. 2~3 人独立打分取平均（MOS 三个维度各 1~5 分）
+3. 配合数值指标确认模型收敛方向
 
 ---
 
@@ -109,20 +120,20 @@
 
 ---
 
-## 八、关键待确认事项
+## 八、关键待确认事项（全部已确认 ✅）
 
-1. **数据源**：30~50小时中文影视剧的具体来源和获取方式？
-2. **角色描述文本**：由谁编写？格式规范？
-3. ~~EMOCA→ARKit映射~~ → ✅ 已解决：改用 MediaPipe，零转换
-4. **ASR模型**：Qwen3-ASR-1.7B 是否已确认？对齐精度要求？
+1. ~~数据源~~ → ✅ CN-CVS 公开集 + 自爬影视剧
+2. ~~角色描述文本~~ → ✅ LLM (DeepSeek) 初稿 + 人工全量审查
+3. ~~EMOCA→ARKit映射~~ → ✅ 改用 MediaPipe，零转换
+4. ~~ASR模型~~ → ✅ Qwen3-ASR-1.7B，原生词级对齐
 5. ~~项目目录结构~~ → ✅ 已规划（见 §10.4）
-6. **远程 LLM API**：具体用哪个服务？（通义千问 / DeepSeek / 其他）
+6. ~~远程 LLM API~~ → ✅ DeepSeek API
 
 ---
 
 ## 九、建议的下一步
 
-1. **架构调研** → 确定 v0.1 的具体模型架构方案 ✅
+1. **架构调研** → ✅ 全部完成（模型架构、数据管线、超参数、损失权重均已确认）
 2. **数据管线搭建** → 选定数据源，搭建视频→Blendshape 的提取管线
 3. **原型开发** → 最小可训练原型，验证端到端流程
 4. **正式训练** → 全量数据训练 v0.1 模型
@@ -188,7 +199,7 @@
 
 #### 模块1：文本预处理（LLM摘要）【必须】
 - **目的**：将长上下文压缩到可处理的长度
-- **方案**：远程 LLM API（如通义千问 / DeepSeek）
+- **方案**：DeepSeek API，输出结构化 JSON（完整论述 emotion + traits + context，≤512 tokens）
 - **输入**：原始长文本（台词 + 对话上下文 + 角色概述，可能几千tokens）
 - **输出**：结构化摘要 JSON（当前情感状态 + 角色性格关键词 + 对话语境摘要，≤512 tokens）
 - **文件**：`src/data/text_summarize.py`
@@ -207,8 +218,9 @@
 - **注入方式**：文本嵌入作为cross-attention的Key/Value，音频特征作为Query
 
 #### 模块4：跨模态融合 Transformer
-- **架构**：多层Transformer Decoder
-- **每层组成**：
+- **架构**：多层 Transformer Decoder
+- **超参数**：d_model=512, n_heads=8, n_layers=6, dim_ff=2048, dropout=0.1, Sinusoidal 位置编码
+- **每层组成**（每层都有 Cross-Attention）：
   - Self-Attention（音频特征时序建模）
   - Cross-Attention（音频 attend 文本嵌入 + 时间对齐信号）
   - Feed-Forward Network
@@ -233,17 +245,17 @@
 #### 阶段1：VQ-VAE预训练
 - **数据**：仅blendshape序列（无音频/文本），自监督
 - **任务**：重建（encode → codebook → decode）
-- **损失函数**：
-  - L1 重建损失
-  - Velocity loss（相邻帧blendshape差异的L2惩罚，减少抖动）
-  - Codebook commitment loss（鼓励encoder输出接近codebook）
+- **损失函数**（权重为起点值，按训练曲线调整）：
+  - L1 重建损失（权重 1.0）
+  - Velocity loss（权重 10.0，高权重压制帧间抖动）
+  - Codebook commitment loss（权重 0.25，VQ-VAE 经典值）
 - **目标**：重建 MSE < 0.01
 
 #### 阶段2：Transformer训练
 - **状态**：VQ-VAE decoder frozen
 - **输入**：音频特征 + 文本嵌入 + 对齐信号
-- **目标**：预测下一帧的VQ码索引（交叉熵损失）
-- **辅助损失**：Velocity consistency loss
+- **目标**：预测下一帧的VQ码索引（交叉熵损失，权重 1.0）
+- **辅助损失**：Velocity consistency loss（权重 1.0）
 - **微调**：音频/文本编码器最后几层可微调
 
 #### 阶段3（可选）：端到端微调

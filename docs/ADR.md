@@ -13,3 +13,13 @@ BERT-zh 对 LLM 摘要后的文本取 `[CLS]` token 得到单个语义向量（1
 原因：输入文本已经过 LLM 摘要压缩为结构化摘要（≤512 tokens），单向量足够承载情感、关键词、语境信息。保留 token 序列会增加 Cross-Attention 的 K/V 长度（N × D），提升显存和计算开销，收益有限。
 
 **Considered Options**: 保留完整 token 序列（更细粒度注意力，但显存和复杂度更高）。
+
+---
+
+# ADR 0003: Fusion Transformer 采用标准 6 层 Decoder + 每层 Cross-Attention
+
+Fusion Transformer 选用 6 层 Decoder（d_model=512, n_heads=8, dim_ff=2048），每层都包含 Cross-Attention（音频 attend 文本嵌入+对齐信号），而非只在顶层做一次融合。
+
+原因：(1) 文本嵌入是全局信息（单个向量），每层注入有助于持续的语义引导；(2) 对齐信号需要与音频特征在多个抽象层级上交互——浅层关注音素边界、深层关注语义段落；(3) 6 层对 ~150 码/15s 的序列长度足够，更深会过拟合 30~50h 数据量。
+
+**Considered Options**: 仅顶层 Cross-Attention（信息传递弱）、更深/更宽的层数（数据量不足容易过拟合）。
