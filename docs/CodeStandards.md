@@ -44,10 +44,11 @@ transformer_demo/
 │       └── default.yaml
 ├── tests/                       # 测试
 ├── scripts/                     # 工具脚本
-├── Faceissue/                   # 项目文档
+├── docs/                        # 项目文档
 │   ├── ModelConstruction.md
-│   ├── 基于长上下文的和语音的表情生成AI.md
-│   └── CodeStandards.md         # 本文件
+│   ├── CodeStandards.md         # 本文件
+│   ├── ADR.md
+│   └── 基于长上下文的和语音的表情生成AI.md
 ├── requirements.txt
 ├── requirements-dev.txt
 └── README.md

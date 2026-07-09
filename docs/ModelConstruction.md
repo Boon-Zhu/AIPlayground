@@ -303,9 +303,10 @@ transformer_demo/
 │   ├── test_vq_vae.py
 │   └── test_dataset.py
 ├── scripts/                     # 工具脚本
-├── Faceissue/                   # 项目文档
+├── docs/                        # 项目文档
 │   ├── ModelConstruction.md     # 需求 + 架构设计
 │   ├── CodeStandards.md         # 代码规范
+│   ├── ADR.md                   # 架构决策记录
 │   └── 基于长上下文的和语音的表情生成AI.md
 ├── requirements.txt
 ├── requirements-dev.txt
