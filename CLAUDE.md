@@ -25,6 +25,56 @@ python -m src.training.train_transformer # 阶段2：Transformer 训练
 python -m src.training.train_vqvae model.d_model=512 data.batch_size=16
 ```
 
+## 项目目录结构
+
+```
+transformer_demo/
+├── src/
+│   ├── data/                    # 数据处理管线
+│   │   ├── preprocess.py        # 视频切分、音频分离 (demucs)
+│   │   ├── asr_align.py         # Qwen3-ASR-1.7B 词级对齐
+│   │   ├── blendshape_extract.py # MediaPipe Face Mesh 提取
+│   │   ├── text_summarize.py    # 远程 LLM API 文本摘要
+│   │   └── dataset.py           # PyTorch Dataset + collate
+│   ├── models/
+│   │   ├── audio_encoder.py     # Whisper large-v3 encoder + 投影
+│   │   ├── text_encoder.py      # bert-base-chinese encoder
+│   │   ├── alignment.py         # 时间对齐嵌入层
+│   │   ├── fusion.py            # Cross-Attention Transformer Decoder
+│   │   ├── vq_vae.py            # VQ-VAE (encoder + codebook + decoder)
+│   │   └── model.py             # 主模型 BlendshapeGenerator 组装
+│   ├── training/
+│   │   ├── train_vqvae.py       # 阶段1：VQ-VAE 预训练
+│   │   ├── train_transformer.py # 阶段2：Transformer 训练
+│   │   ├── losses.py            # 损失函数集合
+│   │   └── metrics.py           # 评估指标 (MSE, MAE, Velocity)
+│   └── inference/
+│       └── api.py               # Python 推理 API
+├── configs/                     # Hydra 配置 (model / data / training 三组)
+│   ├── config.yaml              # Hydra 入口
+│   ├── model/
+│   │   └── default.yaml         # 模型架构超参数
+│   ├── data/
+│   │   └── default.yaml         # 数据管线参数
+│   └── training/
+│       └── default.yaml         # 训练超参数 (epochs, lr, batch_size, optimizer)
+├── tests/                       # pytest 测试 (镜像 src/ 结构)
+│   ├── test_audio_encoder.py
+│   ├── test_text_encoder.py
+│   ├── test_fusion.py
+│   ├── test_vq_vae.py
+│   └── test_dataset.py
+├── scripts/                     # 工具脚本
+├── docs/                        # 项目文档
+│   ├── ModelConstruction.md     # 需求 + 架构设计
+│   ├── CodeStandards.md         # 代码规范
+│   ├── ADR.md                   # 架构决策记录
+│   └── 基于长上下文的和语音的表情生成AI.md
+├── requirements.txt
+├── requirements-dev.txt
+└── README.md
+```
+
 ## 架构
 
 ```
@@ -50,42 +100,31 @@ ASR 对齐 JSON → 对齐嵌入层 ──────────────�
 2. **Transformer 训练**：从音频+文本预测离散码索引（CE + Velocity），VQ-VAE 冻结
 3. **端到端微调**（可选）：解冻全部组件，低学习率联合训练
 
-## 关键文件
+## 规范文档索引
 
-| 文件 | 用途 |
-|------|------|
-| `docs/ModelConstruction.md` | 完整架构、模块规格、训练策略、目录结构 |
-| `docs/CodeStandards.md` | Python 版本、Hydra 配置、Ruff、类型注解、命名规范、Git 工作流、测试要求 |
-| `docs/ADR.md` | 架构决策记录（3 条 ADR） |
-| `CONTEXT.md` | 领域术语表 —— 中英文标准术语映射 |
+> 以下内容在 CLAUDE.md 中仅保留硬性约束，完整规范见源文件。编写代码前务必确认相关规范。
 
-## 代码规范（摘自 docs/CodeStandards.md）
+| 源文件 | 内容 | 何时查阅 |
+|--------|------|---------|
+| [CONTEXT.md](CONTEXT.md) | **领域术语表**（中英文标准映射） | **任何新文件/变量/类命名前必须查阅** |
+| [docs/CodeStandards.md](docs/CodeStandards.md) | 代码规范（目录结构、配置、类型注解、命名、Git、测试） | 编写任何代码前 |
+| [docs/ADR.md](docs/ADR.md) | 架构决策记录（3 条 ADR） | 涉及架构选型或变更时 |
+| [docs/ModelConstruction.md](docs/ModelConstruction.md) | 完整架构设计、模块规格、训练策略 | 理解模块边界或训练流程时 |
 
-- **Python 3.13.2+**，PyTorch 2.6+，CUDA 12.8
-- **配置管理**：Hydra，3 组（`model/`、`data/`、`training/`），禁止硬编码参数
-- **格式化**：Ruff（零配置）。提交前必须通过 `ruff check` + `ruff format`
-- **类型注解**：所有公开函数和 `nn.Module.forward()` 方法必须标注
-- **命名**：文件/变量 `snake_case`，类 `PascalCase`，常量 `UPPER_SNAKE`
-- **Git**：`main`（稳定）→ `develop`（开发主线）→ `feature/xxx`。提交格式：`<类型>: <简述>`
-- **日志**：TensorBoard 记录实验指标，Python `logging` 模块输出运行日志
-- **测试**：pytest，`tests/` 目录镜像 `src/` 结构
+### ⚠️ CONTEXT.md —— 命名唯一权威来源
 
-## 领域术语（摘自 CONTEXT.md）
+CONTEXT.md 定义了本项目的**标准术语映射**。所有代码中的变量名、类名、注释、文档字符串、commit message 必须使用 CONTEXT.md 中的标准术语，禁止自创别名。违反此规则是代码审查的 blocking 问题。关键术语：Blendshape / 离散码 / 码本 / 时间对齐信号 / LLM 文本摘要 / 当前台词 / 对话上下文 / 角色概述。
 
-| 术语 | 含义 |
-|------|------|
-| **Blendshape / 面部控形参数** | 模型唯一输出：52 维 ARKit 参数，值域 0~1 |
-| **面部动画** | 外部渲染引擎驱动后的可见结果，不在本模型职责范围内 |
-| **离散码 / 码本** | VQ-VAE 的离散索引序列和 K=512 个可学习嵌入向量 |
-| **时间对齐信号** | ASR 生成的词级时间戳 `[{start, end, text}]`，编码后注入 Cross-Attention |
-| **LLM 文本摘要** | DeepSeek API → 结构化 JSON（emotion + traits + context，≤512 tokens） |
-| **当前台词** | 角色正在说的那句对白文本 |
-| **对话上下文** | 当前台词前后各 2~3 句相邻对白 |
-| **角色概述** | 结构化 JSON：name, traits, current_emotion, background, notes |
+### 硬性约束（违反即不合规）
+
+- **配置**：Hydra 管理，3 组（`model/`、`data/`、`training/`），禁止硬编码参数
+- **格式化**：提交前必须通过 `ruff check` + `ruff format`
+- **类型注解**：所有 `nn.Module.forward()` 方法必须标注参数和返回值类型
+- **Git**：`main` → `develop` → `feature/xxx`，提交格式 `<类型>: <简述>`
 
 ## 实现状态
 
-**规划阶段已完成，尚未开始编写代码。** 实现顺序（见 `docs/ModelConstruction.md` §10.5）：
+**规划阶段已完成，尚未开始编写代码。** 实现顺序（详见 `docs/ModelConstruction.md` §10.5）：
 
 1. VQ-VAE + Dataset（最小闭环：blendshape 重建）
 2. 数据管线（MediaPipe 提取、ASR 对齐、LLM 摘要）
