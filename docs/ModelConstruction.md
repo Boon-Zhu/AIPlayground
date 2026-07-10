@@ -315,12 +315,15 @@ transformer_demo/
 
 ### 10.5 实现优先级
 
-| 批次 | 模块 | 优先级 |
-|------|------|--------|
-| **第一批** | 核心模型（Whisper封装、BERT-zh、Fusion、VQ-VAE、主模型组装） | P0 |
-| **第二批** | 数据处理管线（MediaPipe提取、ASR对齐、LLM摘要、Dataset） | P0 |
-| **第三批** | 训练脚本（VQ-VAE预训练、Transformer训练、损失函数、评估指标） | P1 |
-| **第四批** | 推理API（Python API、后处理、可视化导出） | P1 |
+| 批次 | 模块 | 优先级 | 依赖关系 |
+|------|------|--------|---------|
+| **第一批** | VQ-VAE + Dataset（blendshape 重建最小闭环） | P0 | 无外部依赖，仅需 blendshape 序列 |
+| **第二批** | 数据管线（MediaPipe 提取、ASR 对齐、LLM 摘要、preprocess） | P0 | 依赖第一批 Dataset 接口定义 |
+| **第三批** | 其余模型（Whisper 封装、BERT-zh、Fusion、主模型组装） | P0 | 依赖第二批产出真实样本后做端到端验证 |
+| **第四批** | 训练脚本（损失函数、评估指标、train_vqvae、train_transformer） | P1 | 依赖第一+三批模型就绪 |
+| **第五批** | 推理 API + 后处理（Savitzky-Golay 平滑、可视化导出） | P1 | 依赖第四批产出 checkpoint |
+
+> **排序逻辑**：先跑通"数据 → VQ-VAE 重建"最小闭环，验证码本质量和重建精度（MSE < 0.01），再堆其余模态模块。所有模型写完后有真实数据可做端到端验证，最后补训练脚本和推理。
 
 ### 10.6 验证方案
 
