@@ -1,0 +1,69 @@
+{
+  "description": "团队安全基线 —— 控制 Claude Code 在本仓库中的操作权限。注释说明每条规则的作用。",
+
+  "permissions": {
+    "allow": [
+      "Read",
+      "Glob",
+      "Grep",
+      "WebSearch",
+      "WebFetch",
+      "TodoWrite",
+      "TaskOutput",
+      "SendMessage",
+      "CronList",
+      "ExitPlanMode",
+      "EnterPlanMode",
+      "Skill(domain-modeling)",
+      "Skill(grilling)",
+      "Skill(deep-research)",
+      "Skill(update-config)"
+    ],
+
+    "deny": [
+      "Bash(curl *)",
+      "Bash(wget *)",
+      "Bash(rm -rf /*)",
+      "Bash(git push origin main*)",
+      "Bash(git push origin develop*)",
+      "Bash(git reset --hard origin*)",
+      "Bash(pip install --user*)",
+      "Bash(sudo *)",
+      "Bash(chmod 777 *)",
+      "Bash(shutdown *)",
+      "Bash(reboot *)",
+      "Bash(format *)",
+      "Bash(dd *)",
+      "Bash(* > /dev/sda*)",
+      "Bash(eval *)",
+      "Bash(mkfs *)",
+      "Bash(mount *)"
+    ],
+
+    "ask": [
+      "Bash(pip install*)",
+      "Bash(npm install*)",
+      "Bash(git push*)",
+      "Bash(git push --force*)",
+      "Bash(git commit*)",
+      "Bash(gh *)",
+      "Bash(sh -c *)",
+      "Bash(bash -c *)",
+      "Bash(python -m src.training.train_*)",
+      "Bash(python -c *)",
+      "Bash(docker *)",
+      "Write(**/.env*)",
+      "Write(**/secrets/**)",
+      "Write(**/credentials/**)",
+      "Write(**/*.pem)",
+      "Edit(**/.env*)",
+      "Edit(**/secrets/**)",
+      "Edit(**/credentials/**)",
+      "Edit(**/*.pem)",
+      "Skill(code-review:--fix)",
+      "Skill(simplify)"
+    ]
+  }
+}
+
+
