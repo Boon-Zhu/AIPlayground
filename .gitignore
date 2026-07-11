@@ -3,7 +3,7 @@
 venv/
 env/
 ENV/
-.claude/
+
 
 # Other common Python ignores (optional but recommended)
 __pycache__/
@@ -26,3 +26,7 @@ wheels/
 *.egg-info/
 .installed.cfg
 *.egg
+
+#Claude相关本地配置文件
+CLAUDE.local.md
+.claude/settings/local.json
