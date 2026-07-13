@@ -37,7 +37,20 @@
       "Bash(* > /dev/sda*)",
       "Bash(eval *)",
       "Bash(mkfs *)",
-      "Bash(mount *)"
+      "Bash(mount *)",
+      "Write(.git/config)",
+      "Edit(.git/config)",
+      "Write(.git/hooks/*)",
+      "Edit(.git/hooks/*)",
+      "Write(.claude/settings.json)",
+      "Write(.claude/settings.local.json)",
+      "Edit(.claude/settings.json)",
+      "Edit(.claude/settings.local.json)",
+      "Read(~/.ssh/*)",
+      "Read(~/.aws/*)",
+      "Read(~/.config/hub)",
+      "Read(/etc/passwd)",
+      "Read(/etc/shadow)"
     ],
 
     "ask": [
@@ -63,7 +76,20 @@
       "Skill(code-review:--fix)",
       "Skill(simplify)"
     ]
+  },
+
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo '{\"systemMessage\": \"已安装新包，请确认是否需要更新 requirements.txt 或 requirements-dev.txt\"}'",
+            "if": "Bash(pip install*)"
+          }
+        ]
+      }
+    ]
   }
 }
-
-
