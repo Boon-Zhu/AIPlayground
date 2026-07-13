@@ -36,6 +36,14 @@ _Avoid_: token、量化向量、code
 512 个可学习的嵌入向量，每个对应一种面部表情的"元状态"。通过最近邻查找将连续潜变量映射到离散码。
 _Avoid_: codebook（代码中可用英文）、词典
 
+**潜变量**:
+VQ-VAE Encoder 输出的连续中间表示向量（VQ-VAE 来源）。未经量化的原始编码结果，通过最近邻查找映射到码本中的离散码。维度 = 256，时间分辨率 = 30 FPS / 3 = 10 Hz。
+_Avoid_: 隐变量、encoding、latent code
+
+**重建**:
+VQ-VAE 的自编码过程——Encoder 将 Blendshape 序列压缩为潜变量，Quantizer 量化为离散码，Decoder 恢复为 Blendshape 序列。阶段 1 的训练任务，目标是重建 MSE < 0.01（VQ-VAE 来源）。
+_Avoid_: 复原、重构、autoencoding
+
 **时间对齐信号**:
 ASR 生成的词级时间戳（`[{start, end, text}]`），编码后与文本嵌入拼接，共同作为 Cross-Attention 的 Key/Value。使模型在生成每帧 Blendshape 时能同时关注语义内容和时间定位。
 _Avoid_: 时间戳、音文对齐信息

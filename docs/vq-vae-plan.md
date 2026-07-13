@@ -1,12 +1,28 @@
 # VQ-VAE 实现计划（§10.5 第一批）
 
-> 状态：待 Grilling | 日期：2026-07-13
+> 状态：Grilling 完成 | 日期：2026-07-13
 
 ## Context
 
 按照 §10.5 实现优先级，第一批实现 VQ-VAE 模型 + Dataset。这是整个项目的第一行代码，建立项目基础设施（包结构、Hydra 配置、依赖声明）。VQ-VAE 是表情生成管线中的解码骨干：将离散码索引 → 连续 52 维 Blendshape 序列。
 
 **目标**：VQ-VAE 模型可前向传播，合成数据可加载，测试可验证形状和梯度流。
+
+## Grilling 决议（2026-07-13）
+
+| # | 问题 | 决议 |
+|---|------|------|
+| 1 | Encoder 深度 | 5 层残差结构（替换原 3 层简单 Conv1d） |
+| 2 | Decoder 输出 | 加 Sigmoid，严格约束到 [0,1] |
+| 3 | ResBlock Normalization | 不加任何 Norm（仅 5 层，风险可控） |
+| 4 | EMA + Commitment Loss | 两者保留，互补关系（EMA 更新码本，Commitment 拉编码器） |
+| 5 | 合成数据集策略 | 正弦波叠加 + 噪声，不做通道间相关性建模 |
+| 6 | 配置粒度 | 平铺键（Option A），不嵌套 encoder/decoder 子组 |
+| 7 | 文件组织 | 单文件 `vq_vae.py`，4 个类（Encoder/Quantizer/Decoder 加 `_` 前缀） |
+| 8 | 码本初始化 | 随机 Uniform(-1/K, 1/K) |
+| 9 | encode() API | 保留，为 Phase 2 预留 |
+| 10 | VQVAE 构造函数 | 接受 `DictConfig`（OmegaConf），测试中用 `OmegaConf.create()` 构造 |
+| 11 | tensorboard 依赖 | 本批次移除，第四批加回 |
 
 ## 设计决策
 
@@ -20,7 +36,7 @@
 | 码本初始化 | 在 [-1/K, 1/K] 范围内均匀随机采样 | 标准做法 |
 | 直通估计器 | `z + (z_q - z).detach()` | VQ-VAE 标准反向传播 |
 | Encoder 最后一层 | 无激活函数（线性输出） | 潜空间需保持无界以进行最近邻量化 |
-| Decoder 最后一层 | 无激活函数（线性输出） | L1 loss 驱动输出接近训练数据范围，后处理裁剪 [0,1] |
+| Decoder 最后一层 | **Sigmoid** | 严格约束输出到 [0,1]（ARKit 硬性值域）；实际 Blendshape 值远离 0/1 极端，梯度饱和风险低 |
 
 ## 范围
 
@@ -42,12 +58,17 @@
 
 ## VQ-VAE 架构
 
-### Encoder
+### Encoder（5 层残差结构）
 ```
 Input:  (B, T, 52)
-Conv1d(52→128, k=7, p=3) → GELU    → (B, T, 128)
-Conv1d(128→256, k=3, s=3, p=0) → GELU  → (B, T//3, 256)  [3× temporal compress]
-Conv1d(256→256, k=3, p=1)           → (B, T_latent, 256)  [no activation]
+Conv1d(52→128, k=7, p=3) → GELU         → (B, T, 128)
+ResBlock(128→256, stride=3)              → (B, T//3, 256)  [3× downsample + skip]
+ResBlock(256→256, stride=1)              → (B, T//3, 256)
+ResBlock(256→256, stride=1)              → (B, T//3, 256)
+Conv1d(256→256, k=3, p=1)                → (B, T_latent, 256)  [no activation]
+
+ResBlock = Conv1d → GELU → Conv1d + skip connection（无 Normalization）
+  下采样时 skip 使用 1×1 Conv1d(stride=3) 匹配维度
 ```
 
 ### Quantizer (Codebook)
@@ -66,12 +87,16 @@ EMA 更新流程：
 7. codebook.weight = ema_embed_avg / smoothed_size
 ```
 
-### Decoder
+### Decoder（5 层残差结构，Encoder 镜像）
 ```
 Input:  (B, T_latent, 256)
-Conv1d(256→256, k=3, p=1) → GELU       → (B, T_latent, 256)
-ConvTranspose1d(256→128, k=3, s=3) → GELU  → (B, T, 128)  [3× temporal expand]
-Conv1d(128→52, k=7, p=3)                → (B, T, 52)     [no activation]
+Conv1d(256→256, k=3, p=1) → GELU            → (B, T_latent, 256)
+ResBlock(256→256, stride=1)                  → (B, T_latent, 256)
+ResBlock(256→256, stride=1)                  → (B, T_latent, 256)
+ResBlock(256→128, stride=3, transpose=True)  → (B, T, 128)  [3× upsample + skip]
+Conv1d(128→52, k=7, p=3) → Sigmoid           → (B, T, 52)   [constrained to [0,1]]
+
+ResBlock 上采样时使用 ConvTranspose1d(stride=3) + 1×1 ConvTranspose1d(stride=3) skip（无 Normalization）
 ```
 
 ### VQVAE（顶层组装）
@@ -80,6 +105,9 @@ class VQVAE(nn.Module):
     encoder: VQVAEEncoder
     quantizer: VQVAEQuantizer
     decoder: VQVAEDecoder
+
+    def __init__(self, cfg: DictConfig) -> None:
+        """从 Hydra DictConfig 读取所有参数，无默认值（配置集中管理）。"""
 
     def forward(x: Tensor) -> dict:
         """返回 {"reconstructed", "code_indices", "commitment_loss", "latent", "latent_q"}"""
@@ -94,7 +122,7 @@ class VQVAE(nn.Module):
 ## 文件清单
 
 ### 1. 依赖声明
-- `requirements.txt` — torch>=2.6, hydra-core>=1.3, omegaconf, numpy, tensorboard
+- `requirements.txt` — torch>=2.6, hydra-core>=1.3, omegaconf, numpy
 - `requirements-dev.txt` — ruff, pytest, pytest-cov
 
 ### 2. 包初始化（空文件）
@@ -150,4 +178,19 @@ print(f'In: {x.shape} → Recon: {out[\"reconstructed\"].shape}, Codes: {out[\"c
 | T 不能被 3 整除 | Dataset 中 pad 到 3 的倍数；Encoder 中 assert 检查 |
 | ConvTranspose1d 上采样尺寸不匹配 | 数学保证 k=3,s=3,p=0 时 out=3×in；Decoder 中 assert |
 | EMA 缓冲区未保存到 checkpoint | `register_buffer` 确保在 `state_dict()` 中 |
-| Decoder 输出超出 [0,1] | 故意不加 sigmoid；L1 loss 驱动输出接近训练数据；推理时 clip |
+| Decoder 输出超出 [0,1] | Sigmoid 天然约束；极端值梯度饱和风险低（Blendshape 通常在 0.1~0.8） |
+
+## 未决议事项（下次 Grilling 继续）
+
+以下决策尚未覆盖，将在后续 grilling 会话中逐一确认：
+
+| # | 事项 | 说明 |
+|---|------|------|
+| 12 | 合成数据集确定性 | SyntheticBlendshapeDataset 是否需要固定 seed 以保证测试可复现？ |
+| 13 | 真实数据集接口 | BlendshapeDataset 如何处理变长序列？padding / truncation / 滑动窗口？ |
+| 14 | 测试阈值 | codebook usage 测试中"足够多码被使用"的判断阈值是多少？(>50%? >30%?) |
+| 15 | ResBlock 内部参数 | 残差块内 Conv1d 的 kernel_size（建议全用 k=3）和 dropout？ |
+| 16 | 配置键结构 | `configs/model/default.yaml` 中确切键名列表？encoder_hidden 用 list 还是独立键？ |
+| 17 | 训练配置是否创建 | 本批次无训练脚本，`configs/training/default.yaml` 是否仍创建（骨架）还是推迟？ |
+| 18 | Commitment Loss 位置 | 在 Quantizer 内部计算 vs. VQVAE.forward() 中计算？ |
+| 19 | Smoketest 更新 | VQVAE 改为 DictConfig 后，冒烟测试需要用 OmegaConf 构造配置 |
