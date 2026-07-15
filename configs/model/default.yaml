@@ -1,0 +1,10 @@
+# VQ-VAE 模型关键超参数
+# Encoder/Decoder 内部通道数、层数、kernel_size 硬编码在 src/models/vq_vae.py 中（决议 #16）
+
+n_blendshape: 52
+latent_dim: 256
+codebook_size: 512
+commitment_cost: 0.25
+ema_decay: 0.99
+ema_epsilon: 1e-5
+activation: gelu

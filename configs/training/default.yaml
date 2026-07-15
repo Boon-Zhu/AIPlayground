@@ -1,0 +1,24 @@
+# VQ-VAE 训练超参数（决议 #17, #20）
+# 本文件作为已确认参数的文档记录，训练脚本在第四批实现
+
+epochs: 100
+lr: 1e-4
+batch_size: 32
+
+optimizer:
+  name: adamw
+  betas: [0.9, 0.999]
+  weight_decay: 1e-4
+
+grad_clip_norm: 1.0
+
+lr_scheduler:
+  name: cosine
+  warmup_steps: 1000
+  min_lr: 1e-6
+
+# 损失函数权重（VQ-VAE 阶段 1）
+loss_weights:
+  l1: 1.0
+  velocity: 10.0
+  commitment: 0.25
