@@ -4,6 +4,8 @@ seq_len: 90
 stride: 45
 
 # 合成数据配置（测试/开发阶段使用）
+# TODO(第四批): 训练脚本中读取 synthetic.seed 传入 SyntheticBlendshapeDataset，
+#   完成 YAML → 构造函数的桥接。当前构造函数使用 Python 默认值 seed=42。
 synthetic:
   enabled: true
   num_samples: 1000
