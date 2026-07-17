@@ -67,12 +67,21 @@ class BlendshapeDataset(Dataset[torch.Tensor]):
     def _load(self, filepath: str) -> np.ndarray:
         """加载单个数据文件，返回 (T, 52) 的 NumPy 数组。"""
         if filepath.endswith(".npy"):
-            return np.load(filepath)
+            data = np.load(filepath)
         else:
             data = torch.load(filepath, weights_only=True)
             if isinstance(data, torch.Tensor):
-                return data.numpy()
-            return np.asarray(data)
+                data = data.numpy()
+            else:
+                data = np.asarray(data)
+
+        # 校验数据形状为 (T, 52)，防止转置错误（决议 #21）
+        if data.ndim != 2 or data.shape[1] != 52:
+            raise ValueError(
+                f"数据文件 {filepath} 形状为 {data.shape}，期望 (T, 52)。"
+                f" 请检查 blendshape_extract.py 输出格式。"
+            )
+        return data
 
     def _get_file(self, file_idx: int) -> np.ndarray:
         """带缓存的文件加载。"""
