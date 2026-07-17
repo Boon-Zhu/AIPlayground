@@ -1,0 +1,525 @@
+# 第二批 数据管线 实现计划
+
+> 日期：2026-07-17 | 对应 §10.5 Batch 2
+
+---
+
+## 一、Context
+
+按 §10.5 实现优先级，第二批实现数据管线。三个脚本（`preprocess.py` 延后），产出 `.npy`、对齐 JSON、摘要 JSON，供第三批模型组装和第四批训练使用。
+
+**第一批已完成**的 `BlendshapeDataset._load()` 定义了数据格式契约 `(T, 52)`，`blendshape_extract.py` 必须严格遵循此格式。
+
+### 本次范围
+
+| 文件 | 职责 | 核心依赖 |
+|------|------|---------|
+| `src/data/blendshape_extract.py` | MediaPipe Face Mesh → `(T, 52)` `.npy` | `mediapipe`, `opencv-python` |
+| `src/data/asr_align.py` | Qwen3-ForcedAligner → 词级时间戳 JSON | `qwen-asr` |
+| `src/data/text_summarize.py` | DeepSeek API → 结构化摘要 JSON | `openai` (httpx) |
+
+### 延后项目
+
+- **`preprocess.py`**（视频切分 + demucs 人声分离）：输入格式（字幕/时间戳来源）需进一步明确
+- **时间平滑**（Catmull-Rom 插值 + 速度损失）：归入第五批（推理后处理）
+
+---
+
+## 二、设计决策
+
+| 决策编号 | 决策项 | 选择 | 理由 |
+|---------|--------|------|------|
+| B2-1 | 脚本组织方式 | **无状态函数 + 有状态类** | 函数供 `import` 调用；类封装模型生命周期（延迟初始化），避免重复加载 |
+| B2-2 | CLI 框架 | **argparse** | 标准库零依赖；三个脚本参数简单，不需要 Hydra CLI |
+| B2-3 | 便捷函数默认值 | **cfg=None 时从 `configs/pipeline/default.yaml` 加载** | 遵守 CodeStandards "所有参数必须在 YAML 中"；测试始终显式传 cfg（决议 #19） |
+| B2-4 | 配置存放 | **新建 `configs/pipeline/default.yaml`** | 第四配置组，与 model/data/training 平级；管线执行参数（model_path、timeout）与训练数据参数（seq_len、stride）语义解耦 |
+| B2-5 | 文件关联方案 | **统一 ID 前缀** | `{clip_id}_blendshape.npy` / `{clip_id}_alignment.json` / `{clip_id}_summary.json`。preprocess.py 后续分配 ID |
+| B2-6 | DeepSeek API Key | **环境变量 `DEEPSEEK_API_KEY`** | 标准安全实践；程序化调用可通过 DictConfig 覆盖 |
+| B2-7 | DeepSeek 模型 | **`deepseek-v4-flash`** | `deepseek-chat` 别名将于 2026-07-24 废弃 |
+| B2-8 | Qwen3 模型选择 | **ForcedAligner-0.6B（独立对齐器）** | 假设 v0.1 数据以配音为主（台词与音频高度一致），少量改词导致的对齐误差由训练自行鲁棒 |
+| B2-9 | 测试策略 | **Mock 外部依赖 + OmegaConf.create()** | 遵循第一批决议 #19；冒烟测试标记 `@pytest.mark.smoke`；无 YAML 文件依赖 |
+| B2-10 | 帧率重采样 | **归入 preprocess.py** | blendshape_extract 保持 `fps_target: null`，产出原始帧率；30fps 统一由 preprocess 切分时完成 |
+| B2-11 | 音轨提取 | **归入 preprocess.py** | 三个脚本各自接收独立输入文件，不假设来源相同；demucs 分离 + 16kHz 重采样由 preprocess.py 负责 |
+| B2-12 | 批量处理容错 | **脚本仅单文件职责** | 批量编排（遍历、错误恢复、进度条、断点续跑）是 preprocess.py 调用方的职责 |
+| B2-13 | 输出文件覆盖 | **跳过已存在文件，提供 `--force` 覆盖** | 重复运行不浪费算力，不意外覆盖；INFO 日志提示跳过 |
+
+---
+
+## 三、数据流
+
+```
+preprocess.py（本次不实现，仅设计调用接口）
+  │
+  ├── 视频片段 (.mp4) ──→ blendshape_extract.py ──→ {id}_blendshape.npy  (T, 52)
+  ├── 人声音频 (.wav) ──→ asr_align.py         ──→ {id}_alignment.json  [{start, end, text}]
+  └── 文本元数据       ──→ text_summarize.py    ──→ {id}_summary.json    {emotion, traits, context}
+```
+
+三个脚本间 **无代码依赖关系**，可并行开发。
+
+每个脚本导出无状态便捷函数，`preprocess.py`（后续批次）无需走 CLI 即可通过代码直接调用：
+
+```python
+from src.data.blendshape_extract import extract_blendshapes
+from src.data.asr_align import align_audio
+from src.data.text_summarize import summarize_text_sync
+
+blendshape = extract_blendshapes("clip_0001.mp4", cfg)
+alignment = align_audio("clip_0001.wav", "台词文本", cfg)
+summary = summarize_text_sync("台词", "上下文", "角色概述", cfg)
+```
+
+---
+
+## 四、脚本 1：blendshape_extract.py
+
+### 4.1 模块结构
+
+```
+BlendshapeExtractor (class)           ← 持有 MediaPipe FaceLanderker
+├── __init__(cfg: DictConfig)         ← 存储配置，不触发模型下载
+├── _ensure_model_loaded()           ← 延迟初始化（首次 extract 时触发）
+├── _process_frame(frame) → np.ndarray | None  ← 单帧处理，(52,) 或 None
+├── extract(video_path) → np.ndarray  ← 主函数：(T, 52) float32 [0, 1]
+└── extract_to_file(video_path, output_path) → np.ndarray
+
+extract_blendshapes(video_path, cfg) → np.ndarray  ← 便捷无状态函数
+main() → None                         ← CLI (argparse)
+```
+
+### 4.2 MediaPipe API 细节
+
+- **API**：`mediapipe.tasks.python.vision.FaceLandmarker`（Tasks API，非 solutions API）
+- **模型文件**：`face_landmarker_v2_with_blendshapes.task`（需单独从 Google 模型库下载，路径在配置中指定）
+- **运行模式**：`RunningMode.VIDEO`（视频流模式，逐帧传入递增毫秒时间戳，利用帧间追踪提升稳定性）
+- **输入格式**：BGR uint8 图像 `(H, W, 3)`，MediaPipe 内部处理分辨率
+- **输出提取**：
+  ```python
+  result = landmarker.detect(mp_image)
+  blendshapes = [bs.score for bs in result.face_blendshapes[0]]  # 52 floats
+  ```
+- **52 维顺序**：MediaPipe 遵循 ARKit 标准顺序（`_neutral`, `browDownLeft`, `browDownRight`, ..., `noseSneerRight`），代码中保留此顺序不重排
+
+### 4.3 缺失帧处理
+
+`missing_frame_strategy` 配置三种策略：
+
+| 策略 | 行为 |
+|------|------|
+| `"interpolate"`（默认） | 线性插值填充缺失帧 |
+| `"copy_last"` | 用最近一个有效帧填充 |
+| `"drop"` | 严格要求全部帧检出人脸，否则报 `ValueError` |
+
+### 4.4 错误处理
+
+| 场景 | 响应 |
+|------|------|
+| 视频文件不存在 | `FileNotFoundError` |
+| 视频无法打开 | `ValueError("视频无法打开: {path}")` |
+| 全部帧无人脸 | `ValueError("全部 {n} 帧未检出人脸")`，提示检查视频内容 |
+| 单帧无人脸 | 按 `missing_frame_strategy` 处理 + WARNING 日志 |
+| 模型文件不存在 | `FileNotFoundError`，提示下载地址 |
+
+### 4.5 配置参数
+
+```yaml
+# configs/pipeline/default.yaml
+blendshape_extract:
+  model_path: "models/face_landmarker_v2_with_blendshapes.task"
+  min_detection_confidence: 0.5
+  min_tracking_confidence: 0.5
+  missing_frame_strategy: "interpolate"
+  fps_target: null              # null = 保持原视频帧率；30fps 重采样由 preprocess.py 负责
+```
+
+### 4.6 测试计划
+
+```python
+# tests/test_blendshape_extract.py
+
+class TestConfig:
+    def test_default_config(self)
+    def test_invalid_missing_strategy_raises(self)
+
+class TestMocked:
+    """Mock MediaPipe FaceLandmarker"""
+    def test_output_shape_T_52(self)           # (T, 52)
+    def test_output_value_range_0_1(self)       # [0, 1]
+    def test_output_dtype_float32(self)
+    def test_missing_frames_interpolate(self)
+    def test_missing_frames_copy_last(self)
+    def test_all_frames_missing_raises(self)
+    def test_extract_to_file_saves_npy(self, tmp_path)
+    def test_video_not_found_raises(self)
+
+class TestCLI:
+    def test_required_args(self)
+    def test_optional_args(self)
+```
+
+---
+
+## 五、脚本 2：asr_align.py
+
+### 5.1 模块结构
+
+```
+ASRAligner (class)
+├── __init__(cfg: DictConfig)
+├── _ensure_model_loaded()
+├── _load_audio(audio_path) → tuple[Tensor, int]
+├── align(audio_path, reference_text) → list[dict]
+└── align_to_file(audio_path, reference_text, output_path) → list[dict]
+
+align_audio(audio_path, reference_text, cfg) → list[dict]  ← 便捷函数
+main() → None                          ← CLI (argparse)
+```
+
+### 5.2 Qwen3-ForcedAligner API 细节
+
+- **包**：`qwen-asr`（非 `transformers`）
+- **模型**：`Qwen/Qwen3-ForcedAligner-0.6B`（600M 参数，比完整 ASR-1.7B 更轻量）
+- **适用场景**：已知参考文本时的词级时间对齐（本项目 ASR 对齐步骤正是此场景）
+- **用法**：
+  ```python
+  from qwen_asr import Qwen3ForcedAligner
+
+  aligner = Qwen3ForcedAligner.from_pretrained(
+      "Qwen/Qwen3-ForcedAligner-0.6B",
+      dtype=torch.bfloat16,
+      device_map="cuda:0",
+  )
+  results = aligner.align(
+      audio="audio.wav",        # 16kHz 单声道
+      text="甚至出现交易几乎停滞的情况。",
+      language="Chinese",
+  )
+  # results[0] → [{text, start_time, end_time}, ...]
+  ```
+- **输入**：16kHz 单声道 WAV
+- **输出**：`[{text: str, start_time: float, end_time: float}, ...]`，start/end 单位为秒
+
+### 5.3 错误处理
+
+| 场景 | 响应 |
+|------|------|
+| 音频文件不存在 | `FileNotFoundError` |
+| 参考文本为空 | `ValueError("参考文本不能为空")` |
+| 音频非 16kHz | WARNING + torchaudio/librosa 自动重采样 |
+| 模型路径无效 | HFValidationError，提示检查路径 |
+| 对齐失败（低置信度） | WARNING，返回基于 ASR 的降级结果 |
+| 音频超长 (>30s) | WARNING + 自动截断 |
+
+### 5.4 配置参数
+
+```yaml
+# configs/pipeline/default.yaml
+asr_align:
+  model_name: "Qwen/Qwen3-ForcedAligner-0.6B"
+  device: "cuda"
+  sample_rate: 16000
+  language: "Chinese"
+  dtype: "bfloat16"
+  max_audio_duration: 30.0
+```
+
+### 5.5 测试计划
+
+```python
+# tests/test_asr_align.py
+
+class TestConfig:
+    def test_default_config(self)
+    def test_invalid_device_raises(self)
+
+class TestMocked:
+    """Mock Qwen3ForcedAligner"""
+    def test_align_returns_list_of_dicts(self)
+    def test_result_has_start_end_text_keys(self)
+    def test_start_less_than_end(self)
+    def test_timestamps_monotonic(self)
+    def test_align_to_file_writes_json(self, tmp_path)
+    def test_empty_reference_text_raises(self)
+    def test_audio_not_found_raises(self)
+
+class TestCLI:
+    def test_required_args(self)
+    def test_optional_args(self)
+```
+
+---
+
+## 六、脚本 3：text_summarize.py
+
+### 6.1 模块结构
+
+```
+TextSummarizer (class)
+├── __init__(cfg: DictConfig)          ← 存储配置，不建立 HTTP 连接
+├── _ensure_client() → httpx.AsyncClient
+├── _call_api(client, user_message) → dict  ← 带指数退避重试
+├── summarize(current_line, dialogue_context, character_overview) → dict  ← 异步
+├── summarize_sync(...) → dict          ← 同步封装 (asyncio.run)
+└── _validate_response(data) → dict    ← 校验 emotion/traits/context 三字段
+
+summarize_text(...) → dict             ← 便捷异步函数
+summarize_text_sync(...) → dict        ← 便捷同步函数
+main() → None                          ← CLI (argparse)
+```
+
+### 6.2 DeepSeek API 细节
+
+- **SDK**：`openai` 包（OpenAI-compatible SDK），`base_url="https://api.deepseek.com"`
+- **模型**：`deepseek-v4-flash`（⚠️ `deepseek-chat` 别名 2026-07-24 废弃）
+- **JSON 模式**：`response_format={"type": "json_object"}`，系统提示中必须含 "json" 字样
+- **关掉思考模式**：`extra_body={"thinking": {"type": "disabled"}}`（降本提速）
+- **温度**：`0.0`（确定性输出，摘要任务不需要多样性）
+- **重试策略**：指数退避 `delay × 2^retry`（1s → 2s → 4s，最多 3 次）
+- **成本估算**：~500 input + ~300 output tokens/次 → ~$0.00015/次 (deepseek-v4-flash)
+
+### 6.3 输出 Schema
+
+```json
+{
+  "emotion": "愤怒中带着无奈——语气逐渐升高但最后叹气收尾",
+  "traits": ["急躁", "重情义", "不善表达"],
+  "context": "角色试图说服好友放弃冒险计划，但发现自己无力改变对方决定"
+}
+```
+
+校验规则：三字段缺一即报 `ValueError`，不静默降级。
+
+### 6.4 错误处理
+
+| 场景 | 响应 |
+|------|------|
+| `DEEPSEEK_API_KEY` 未设 | `ValueError`，提示 `export DEEPSEEK_API_KEY=sk-...` |
+| API 返回 401/403 | `httpx.HTTPStatusError`，提示检查密钥 |
+| API 返回 429（限流） | 自动重试（指数退避），WARNING 日志 |
+| API 返回 5xx | 自动重试，max_retries 耗尽后 `RuntimeError` |
+| 请求超时 | 自动重试，WARNING 日志 |
+| 响应非 JSON | `json.JSONDecodeError` + 原始响应摘要 |
+| `current_line` 为空 | `ValueError("当前台词不能为空")` |
+
+### 6.5 配置参数
+
+```yaml
+# configs/pipeline/default.yaml
+text_summarize:
+  api_base_url: "https://api.deepseek.com"
+  api_key_env: "DEEPSEEK_API_KEY"      # 读取密钥的环境变量名
+  model: "deepseek-v4-flash"
+  max_tokens: 512
+  temperature: 0.0                      # 确定性输出
+  timeout: 30.0                         # 单次请求超时（秒）
+  max_retries: 3
+  retry_delay: 1.0                      # 指数退避基数（秒）
+```
+
+### 6.6 测试计划
+
+```python
+# tests/test_text_summarize.py
+
+class TestConfig:
+    def test_default_config(self)
+    def test_custom_system_prompt(self)
+    def test_missing_api_key_raises(self)
+
+class TestMocked:
+    """Mock httpx / openai"""
+    def test_summarize_returns_dict_with_required_keys(self)
+    def test_empty_current_line_raises(self)
+    def test_api_401_raises(self)
+    def test_api_retries_on_5xx(self)
+    def test_api_retries_on_timeout(self)
+    def test_retries_exhausted_raises_runtime_error(self)
+    def test_response_malformed_json_raises(self)
+    def test_summarize_sync_calls_async(self)
+    def test_prompt_contains_all_three_inputs(self)
+
+class TestCLI:
+    def test_required_args(self)
+    def test_text_file_input(self)
+```
+
+---
+
+## 七、配置完整变更
+
+### 7.1 新建 configs/pipeline/default.yaml
+
+与 model/data/training 平级的第四配置组。管线执行参数集中于此，与训练数据参数解耦。
+
+```yaml
+# configs/pipeline/default.yaml
+# 数据管线执行参数（第二批新增）
+# 以下参数供 blendshape_extract / asr_align / text_summarize 使用
+# 训练脚本不读取此文件（训练时多余的 Hydra 键被忽略）
+
+blendshape_extract:
+  model_path: "models/face_landmarker_v2_with_blendshapes.task"
+  min_detection_confidence: 0.5
+  min_tracking_confidence: 0.5
+  missing_frame_strategy: "interpolate"
+  fps_target: null              # null = 保持原帧率；30fps 重采样由 preprocess.py 负责
+
+asr_align:
+  model_name: "Qwen/Qwen3-ForcedAligner-0.6B"
+  device: "cuda"
+  sample_rate: 16000
+  language: "Chinese"
+  dtype: "bfloat16"
+  max_audio_duration: 30.0
+
+text_summarize:
+  api_base_url: "https://api.deepseek.com"
+  api_key_env: "DEEPSEEK_API_KEY"
+  model: "deepseek-v4-flash"
+  max_tokens: 512
+  temperature: 0.0
+  timeout: 30.0
+  max_retries: 3
+  retry_delay: 1.0
+```
+
+### 7.2 configs/config.yaml 变更
+
+```yaml
+defaults:
+  - model: default
+  - data: default
+  - pipeline: default    # 新增：管线执行参数
+  - training: default
+  - _self_
+
+seed: 42
+```
+
+### 7.3 configs/data/default.yaml
+
+保持不变。管线执行参数（model_path、timeout 等）迁移至 pipeline/default.yaml。
+
+### 7.4 requirements.txt 新增依赖
+
+```
+mediapipe>=0.10.14
+opencv-python>=4.10
+httpx>=0.27
+qwen-asr>=0.1.0
+openai>=1.0
+torchaudio>=2.6
+soundfile>=0.12
+librosa>=0.10
+```
+
+### 7.3 requirements-dev.txt 新增依赖
+
+```
+pytest-asyncio
+pytest-mock
+```
+
+---
+
+## 八、实现顺序
+
+```
+步骤 1: requirements.txt + requirements-dev.txt 更新
+步骤 2: 新建 configs/pipeline/default.yaml + 更新 configs/config.yaml
+步骤 3: blendshape_extract.py + tests/test_blendshape_extract.py
+        ↑ 最核心，定义 .npy 产出格式契约
+步骤 4: asr_align.py + tests/test_asr_align.py
+        ↑ 独立模块，与步骤 3/5 无依赖
+步骤 5: text_summarize.py + tests/test_text_summarize.py
+        ↑ 独立模块，与步骤 3/4 无依赖
+步骤 6: 全量回归测试 + ruff/pyright
+```
+
+步骤 3–5 间无代码依赖，理论上可并行开发。建议优先实现 `blendshape_extract.py`，尽早验证 `(T, 52)` 格式契约可在真实视频上产出。
+
+---
+
+## 九、验证步骤
+
+```bash
+# 代码质量
+ruff check src/data/ tests/
+ruff format src/data/ tests/
+pyright src/data/
+
+# 单元测试（Mock 外部依赖，任意环境可运行）
+pytest tests/test_blendshape_extract.py tests/test_asr_align.py tests/test_text_summarize.py -v
+
+# 全量回归（含第一批 19 项 VQ-VAE 测试）
+pytest tests/ -v
+
+# 模块导入
+python -c "from src.data.blendshape_extract import BlendshapeExtractor, extract_blendshapes; print('OK')"
+python -c "from src.data.asr_align import ASRAligner, align_audio; print('OK')"
+python -c "from src.data.text_summarize import TextSummarizer, summarize_text_sync; print('OK')"
+
+# CLI 帮助信息
+python -m src.data.blendshape_extract --help
+python -m src.data.asr_align --help
+python -m src.data.text_summarize --help
+```
+
+---
+
+## 十、风险与缓解
+
+| 风险 | 缓解 |
+|------|------|
+| MediaPipe `.task` 模型文件下载失败 | CLI 帮助信息注明下载 URL；配置支持自定义路径 |
+| Qwen3-ForcedAligner 首次下载 ~1.2GB | 文档注明模型大小；支持本地预下载路径 |
+| DeepSeek API 响应格式变更 | 强制校验 `emotion`/`traits`/`context` 三字段，缺失即报错 |
+| OpenCV 无法解码某些视频格式 | `extract()` 开头检测编解码器，不支持的格式明确报错 |
+| 大批量视频处理内存溢出 | Extractor 单例复用 MediaPipe 实例；逐帧 yield 处理，不持有全部帧 |
+
+---
+
+## 十一、Grilling 决议记录
+
+> 日期：2026-07-17 | 已决议 7 项，待续 13 项
+
+| # | 问题 | 决议 | 影响范围 |
+|---|------|------|---------|
+| G1 | 便捷函数 `cfg=None` 默认值来源 | 从 `configs/pipeline/default.yaml` 加载（B2-3） | 三个脚本的便捷函数 |
+| G2 | 帧率重采样谁负责 | 归入 preprocess.py；blendshape_extract 保持 `fps_target: null`（B2-10） | blendshape_extract §4.5 |
+| G3 | 视频音轨提取缺口 | 三个脚本各自接收独立输入；demucs + 16kHz 由 preprocess.py 负责（B2-11） | asr_align 输入约定 |
+| G4 | Qwen3-ForcedAligner 改词风险 | 仅用 ForcedAligner-0.6B；假设数据以配音为主（B2-8） | asr_align §5.2 |
+| G5 | 配置语义混淆 | 新建 `configs/pipeline/default.yaml` 第四配置组（B2-4） | §七全部配置 |
+| G6 | 批量处理容错策略 | 三个脚本仅单文件职责；批量编排归 preprocess.py（B2-12） | 架构约定 |
+| G7 | 输出文件覆盖行为 | 跳过已存在文件，提供 `--force` 覆盖（B2-13） | 三个 CLI 的 `-o` 行为 |
+
+---
+
+## 十二、待续 Grilling 事项
+
+> 以下问题尚未讨论，留待下次 `/grill-with-docs` 继续。
+
+| # | 问题 | 风险等级 |
+|---|------|---------|
+| G8 | **MediaPipe 帧间追踪状态**：同一 Extractor 实例连续处理两个视频，Tracking 状态是否跨视频污染？ | 中 |
+| G9 | **CLI ↔ YAML 桥接**：argparse CLI 如何让用户指定"用 pipeline/default.yaml 的默认值但覆盖 model_path"？ | 中 |
+| G10 | **CONTEXT.md 命名合规**：`ASRAligner` 是否应改为 `TemporalAlignmentExtractor`？`TextSummarizer` 是否应改为 `LLMTextSummarizer`？ | 低 |
+| G11 | **多人脸场景处理**：`max_num_faces=1` 时 MediaPipe 选择哪个脸（最大？最正？最先检测到？） | 中 |
+| G12 | **Qwen3 API 字段命名**：输出用 `start`/`end` 还是 `start_time`/`end_time`？需对齐 `qwen-asr` 实际字段名 | 中 |
+| G13 | **text_summarize 输入截断**：三字段拼接后超长时谁来截断？截断策略（头/尾/均匀）？ | 低 |
+| G14 | **DeepSeek 全局限流**：`max_retries=3` 仅覆盖单次请求。批量调用是否需要主动限速（如 1 req/s）？ | 低 |
+| G15 | **进度条（tqdm）**：三个脚本处理单文件是否需要进度条？还是仅 preprocess.py 需要？ | 低 |
+| G16 | **dtype fallback**：`bfloat16` 在 CPU/旧 GPU 上不可用，需自动降级到 float32 | 中 |
+| G17 | **device auto-detect**：`device: "cuda"` 在无 GPU 环境下应自动降级为 `"cpu"` | 中 |
+| G18 | **`asyncio.run()` 嵌套风险**：`summarize_sync()` 在已有 event loop 的环境中（Jupyter、异步 Web Server）会崩溃 | 低 |
+| G19 | **`extra_body` 兼容性**：`extra_body={"thinking": {"type": "disabled"}}` 是否被 `openai` SDK 官方支持？ | 低 |
+| G20 | **多视频文件并行**：三个脚本均单线程。50 小时视频需要多进程/多 GPU 加速吗？ | 低 |
+
+---
+
+## 十三、不在本次范围
+
+- ❌ `preprocess.py`（视频切分 + demucs 人声分离）— 输入格式待进一步明确
+- ❌ 时间平滑（Catmull-Rom 插值 + 速度损失）— 归入第五批推理后处理
+- ❌ `BlendshapeDataset` 多模态扩展（同时加载音频/对齐 JSON/摘要 JSON）— 第三批需要时扩展
+- ❌ Whisper 音频特征预提取 — ADR 0001，归入第三批
