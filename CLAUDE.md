@@ -9,15 +9,32 @@
 ## 开发命令
 
 ```bash
-# 代码质量（Ruff）
-ruff check src/ tests/
-ruff format src/ tests/
+# 代码质量
+ruff check src/ tests/                   # Lint 检查
+ruff format src/ tests/                  # 自动格式化
+pyright src/ tests/                      # 类型检查
 
 # 运行测试
-pytest tests/ -v
-pytest tests/test_vq_vae.py -v          # 单个测试文件
+pytest tests/ -v                         # 全量测试
+pytest tests/test_vq_vae.py -v           # VQ-VAE 测试（19 项）
 
-# 训练（Hydra 驱动，配置文件见 configs/）
+# 冒烟测试（无需真实数据，验证 VQ-VAE 端到端）
+python -c "
+from omegaconf import OmegaConf
+from src.data.dataset import SyntheticBlendshapeDataset
+from src.models.vq_vae import VQVAE
+cfg = OmegaConf.create({
+    'n_blendshape': 52, 'latent_dim': 256, 'codebook_size': 512,
+    'commitment_cost': 0.25, 'ema_decay': 0.99, 'ema_epsilon': 1e-5,
+    'activation': 'gelu',
+})
+ds = SyntheticBlendshapeDataset(num_samples=4, seq_len=90, seed=42)
+model = VQVAE(cfg)
+out = model(ds[0].unsqueeze(0))
+print(f'In: (1,90,52) → Recon: {out[\"reconstructed\"].shape}, Codes: {out[\"code_indices\"].shape}')
+"
+
+# 训练（Hydra 驱动，配置文件见 configs/）— 第四批实现
 python -m src.training.train_vqvae       # 阶段1：VQ-VAE 预训练
 python -m src.training.train_transformer # 阶段2：Transformer 训练
 
@@ -49,6 +66,7 @@ ASR 对齐 JSON → 对齐嵌入层 ──────────────�
 | [docs/CodeStandards.md](docs/CodeStandards.md) | 代码规范（目录结构、配置、类型注解、命名、Git、测试） | 编写任何代码前 |
 | [docs/ADR.md](docs/ADR.md) | 架构决策记录（3 条 ADR） | 涉及架构选型或变更时 |
 | [docs/ModelConstruction.md](docs/ModelConstruction.md) | 完整架构设计、模块规格、训练策略 | 理解模块边界或训练流程时 |
+| [docs/vq-vae-plan.md](docs/vq-vae-plan.md) | VQ-VAE 实现计划 + 22 项 Grilling 决议 | 修改 VQ-VAE 或查阅设计决策时 |
 
 ### ⚠️ CONTEXT.md —— 命名唯一权威来源
 
@@ -63,10 +81,27 @@ CONTEXT.md 定义了本项目的**标准术语映射**。所有代码中的变�
 
 ## 实现状态
 
-**规划阶段已完成，尚未开始编写代码。** 实现顺序（详见 `docs/ModelConstruction.md` §10.5）：
+**第一批（VQ-VAE + Dataset）已完成 ✅** | 日期：2026-07-17
 
-1. VQ-VAE + Dataset（最小闭环：blendshape 重建）
-2. 数据管线（MediaPipe 提取、ASR 对齐、LLM 摘要）
-3. 其余模型（Whisper、BERT-zh、Fusion、主模型组装）
-4. 训练脚本（损失函数、评估指标、训练循环）
-5. 推理 API + 后处理
+实现计划及 22 项设计决议详见 [docs/vq-vae-plan.md](docs/vq-vae-plan.md)。
+
+### 已完成文件
+
+| 文件 | 内容 |
+|------|------|
+| `src/models/vq_vae.py` | `_VQVAEEncoder` / `_VQVAEQuantizer` / `_VQVAEDecoder` / `VQVAE`，5层残差，K=512，EMA 码本 |
+| `src/data/dataset.py` | `BlendshapeDataset`（滑动窗口） + `SyntheticBlendshapeDataset`（正弦波+噪声，seed 可配置） |
+| `configs/config.yaml` | Hydra 入口，引用 model/data/training |
+| `configs/model/default.yaml` | VQ-VAE 超参数（52 / 256 / 512 / EMA 0.99 / GELU） |
+| `configs/data/default.yaml` | 数据参数（30 FPS, seq_len=90, stride=45, 合成数据配置） |
+| `configs/training/default.yaml` | 训练参数（epochs=100, lr=1e-4, AdamW, cosine scheduler）— 文档用途，桥接代码留待第四批 |
+| `tests/test_vq_vae.py` | 19 项测试（形状 / 量化 / EMA / 码本使用率 / 梯度流 / 合成数据） |
+| `requirements.txt` / `requirements-dev.txt` | torch>=2.6, hydra-core>=1.3, omegaconf, numpy / ruff, pytest, pytest-cov |
+
+### 待实现（按 §10.5 顺序）
+
+1. ~~VQ-VAE + Dataset（最小闭环：blendshape 重建）~~ ✅
+2. **数据管线**（MediaPipe 提取、ASR 对齐、LLM 摘要）— 下一批
+3. **其余模型**（Whisper、BERT-zh、Fusion、主模型组装）
+4. **训练脚本**（损失函数、评估指标、训练循环）
+5. **推理 API + 后处理**
