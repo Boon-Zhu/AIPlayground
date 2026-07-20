@@ -62,11 +62,11 @@ preprocess.py（本次不实现，仅设计调用接口）
 ```python
 from src.data.blendshape_extract import extract_blendshapes
 from src.data.asr_align import align_audio
-from src.data.text_summarize import summarize_text_sync
+from src.data.text_summarize import summarize_text  # LLMTextSummarizer 便捷函数
 
 blendshape = extract_blendshapes("clip_0001.mp4", cfg)
 alignment = align_audio("clip_0001.wav", "台词文本", cfg)
-summary = summarize_text_sync("台词", "上下文", "角色概述", cfg)
+summary = summarize_text("台词", "上下文", "角色概述", cfg)
 ```
 
 ---
@@ -76,11 +76,13 @@ summary = summarize_text_sync("台词", "上下文", "角色概述", cfg)
 ### 4.1 模块结构
 
 ```
-BlendshapeExtractor (class)           ← 持有 MediaPipe FaceLanderker
+BlendshapeExtractor (class)           ← 持有模型路径，不持有 FaceLandmarker 实例
 ├── __init__(cfg: DictConfig)         ← 存储配置，不触发模型下载
-├── _ensure_model_loaded()           ← 延迟初始化（首次 extract 时触发）
-├── _process_frame(frame) → np.ndarray | None  ← 单帧处理，(52,) 或 None
+├── _ensure_model_loaded()           ← 验证 .task 文件存在（延迟检查）
+├── _create_landmarker()             ← 新建 FaceLandmarker 实例（每次 extract 调用）
+├── _process_frame(landmarker, frame, ts) → np.ndarray | None  ← 单帧处理，(52,) 或 None
 ├── extract(video_path) → np.ndarray  ← 主函数：(T, 52) float32 [0, 1]
+│                                       ↑ 每次调用新建 FaceLandmarker + close()，隔离追踪状态 (G8)
 └── extract_to_file(video_path, output_path) → np.ndarray
 
 extract_blendshapes(video_path, cfg) → np.ndarray  ← 便捷无状态函数
@@ -118,6 +120,8 @@ main() → None                         ← CLI (argparse)
 | 视频无法打开 | `ValueError("视频无法打开: {path}")` |
 | 全部帧无人脸 | `ValueError("全部 {n} 帧未检出人脸")`，提示检查视频内容 |
 | 单帧无人脸 | 按 `missing_frame_strategy` 处理 + WARNING 日志 |
+| 单帧多人脸（≥2） | ERROR 日志 + 该帧视为缺失，走 `missing_frame_strategy`（G11） |
+| 多人脸帧占比 >50% | `ValueError("多人脸帧占比 {pct}%，超过 50% 阈值")`（G11） |
 | 模型文件不存在 | `FileNotFoundError`，提示下载地址 |
 
 ### 4.5 配置参数
@@ -198,6 +202,7 @@ main() → None                          ← CLI (argparse)
   ```
 - **输入**：16kHz 单声道 WAV
 - **输出**：`[{text: str, start_time: float, end_time: float}, ...]`，start/end 单位为秒
+- **映射**：`ASRAligner.align()` 内部将 qwen-asr 的 `start_time`/`end_time` 映射为 CONTEXT.md 标准格式 `start`/`end`（G12）
 
 ### 5.3 错误处理
 
@@ -254,16 +259,16 @@ class TestCLI:
 ### 6.1 模块结构
 
 ```
-TextSummarizer (class)
+LLMTextSummarizer (class)              ← G10: 加 LLM 前缀对齐 CONTEXT.md
 ├── __init__(cfg: DictConfig)          ← 存储配置，不建立 HTTP 连接
-├── _ensure_client() → httpx.AsyncClient
+├── _ensure_client() → httpx.Client    ← 同步客户端（G18: 无需 asyncio）
 ├── _call_api(client, user_message) → dict  ← 带指数退避重试
-├── summarize(current_line, dialogue_context, character_overview) → dict  ← 异步
-├── summarize_sync(...) → dict          ← 同步封装 (asyncio.run)
+├── summarize(current_line, dialogue_context, character_overview) → dict  ← 同步主方法
+├── summarize_async(...) → dict        ← 异步版本（可选，供高并发场景）
 └── _validate_response(data) → dict    ← 校验 emotion/traits/context 三字段
 
-summarize_text(...) → dict             ← 便捷异步函数
-summarize_text_sync(...) → dict        ← 便捷同步函数
+summarize_text(...) → dict             ← 便捷同步函数
+summarize_text_async(...) → dict       ← 便捷异步函数（可选）
 main() → None                          ← CLI (argparse)
 ```
 
@@ -309,11 +314,13 @@ text_summarize:
   api_base_url: "https://api.deepseek.com"
   api_key_env: "DEEPSEEK_API_KEY"      # 读取密钥的环境变量名
   model: "deepseek-v4-flash"
+  max_input_tokens: 2048                # G13: 输入截断阈值（优先级：台词 > 角色 > 上下文）
   max_tokens: 512
   temperature: 0.0                      # 确定性输出
   timeout: 30.0                         # 单次请求超时（秒）
   max_retries: 3
   retry_delay: 1.0                      # 指数退避基数（秒）
+  requests_per_second: null             # G14: 限速（null=不限速），由调用方控制
 ```
 
 ### 6.6 测试计划
@@ -335,8 +342,9 @@ class TestMocked:
     def test_api_retries_on_timeout(self)
     def test_retries_exhausted_raises_runtime_error(self)
     def test_response_malformed_json_raises(self)
-    def test_summarize_sync_calls_async(self)
+    def test_summarize_sync_no_event_loop_issues(self)   # G18: 纯同步，无 asyncio 嵌套风险
     def test_prompt_contains_all_three_inputs(self)
+    def test_input_truncation_at_max_tokens(self)         # G13: 截断行为
 
 class TestCLI:
     def test_required_args(self)
@@ -376,11 +384,13 @@ text_summarize:
   api_base_url: "https://api.deepseek.com"
   api_key_env: "DEEPSEEK_API_KEY"
   model: "deepseek-v4-flash"
+  max_input_tokens: 2048                # G13: 输入截断阈值
   max_tokens: 512
   temperature: 0.0
   timeout: 30.0
   max_retries: 3
   retry_delay: 1.0
+  requests_per_second: null             # G14: 限速（null=不限速）
 ```
 
 ### 7.2 configs/config.yaml 变更
@@ -457,7 +467,7 @@ pytest tests/ -v
 # 模块导入
 python -c "from src.data.blendshape_extract import BlendshapeExtractor, extract_blendshapes; print('OK')"
 python -c "from src.data.asr_align import ASRAligner, align_audio; print('OK')"
-python -c "from src.data.text_summarize import TextSummarizer, summarize_text_sync; print('OK')"
+python -c "from src.data.text_summarize import LLMTextSummarizer, summarize_text; print('OK')"
 
 # CLI 帮助信息
 python -m src.data.blendshape_extract --help
@@ -475,13 +485,13 @@ python -m src.data.text_summarize --help
 | Qwen3-ForcedAligner 首次下载 ~1.2GB | 文档注明模型大小；支持本地预下载路径 |
 | DeepSeek API 响应格式变更 | 强制校验 `emotion`/`traits`/`context` 三字段，缺失即报错 |
 | OpenCV 无法解码某些视频格式 | `extract()` 开头检测编解码器，不支持的格式明确报错 |
-| 大批量视频处理内存溢出 | Extractor 单例复用 MediaPipe 实例；逐帧 yield 处理，不持有全部帧 |
+| 大批量视频处理内存溢出 | 逐帧 yield 处理，不持有全部帧；FaceLandmarker 每次 extract 新建并 close（G8） |
 
 ---
 
 ## 十一、Grilling 决议记录
 
-> 日期：2026-07-17 | 已决议 7 项，待续 13 项
+> 日期：2026-07-17（G1–G7）/ 2026-07-20（G8–G20） | 已决议 20 项
 
 | # | 问题 | 决议 | 影响范围 |
 |---|------|------|---------|
@@ -492,32 +502,23 @@ python -m src.data.text_summarize --help
 | G5 | 配置语义混淆 | 新建 `configs/pipeline/default.yaml` 第四配置组（B2-4） | §七全部配置 |
 | G6 | 批量处理容错策略 | 三个脚本仅单文件职责；批量编排归 preprocess.py（B2-12） | 架构约定 |
 | G7 | 输出文件覆盖行为 | 跳过已存在文件，提供 `--force` 覆盖（B2-13） | 三个 CLI 的 `-o` 行为 |
+| G8 | MediaPipe 帧间追踪状态污染 | 每次 `extract()` 新建 FaceLandmarker 实例，隔离帧间追踪状态 | blendshape_extract §4.1 |
+| G9 | CLI ↔ YAML 桥接 | argparse `default=None` + dict.update 三层优先级（CLI > YAML > 代码默认值） | 三个 CLI 的 argparse 定义 |
+| G10 | CONTEXT.md 命名合规 | `ASRAligner` 保留；`TextSummarizer` → `LLMTextSummarizer` | asr_align §5.1 / text_summarize §6.1 |
+| G11 | 多人脸场景处理 | `max_num_faces=1`；≥2 人脸 → ERROR 日志 + 视为缺失帧；占比 >50% → `ValueError` | blendshape_extract §4.4 |
+| G12 | Qwen3 API 字段命名 | 输出 JSON 使用 `start`/`end`/`text`，映射自 qwen-asr 的 `start_time`/`end_time` | asr_align §5.2 输出格式 |
+| G13 | text_summarize 输入截断 | `LLMTextSummarizer` 内部截断；`max_input_tokens: 2048`；优先级：当前台词 > 角色概述 > 对话上下文 | text_summarize §6.5 |
+| G14 | DeepSeek 全局限流 | 限速归调用方（preprocess.py）；`LLMTextSummarizer` 仅负责重试；配置加 `requests_per_second: null` | text_summarize §6.5 |
+| G15 | 进度条（tqdm） | 三个脚本不加 tqdm；仅用 `logging.info` 状态提示；进度条留给 preprocess.py | 三个脚本的实现 |
+| G16 | dtype fallback | 自动检测 + 降级链 `bfloat16 → float16 → float32` + WARNING 日志；提取为 `src/data/utils.py` 工具函数 | asr_align §5.4 + 新建 utils.py |
+| G17 | device auto-detect | CUDA 不可用直接 `RuntimeError`（不降级 CPU，因项目整体需要 GPU） | asr_align §5.4 + utils.py |
+| G18 | `asyncio.run()` 嵌套风险 | `summarize_sync()` 使用同步 `httpx.Client` 实现，不依赖 `asyncio.run()` | text_summarize §6.1 |
+| G19 | `extra_body` 兼容性 | 保留 `extra_body` + TypeError fallback，不兼容时静默跳过 | text_summarize §6.2 |
+| G20 | 多视频文件并行 | 当前版本不做并行；三个脚本保持无状态/线程安全，并行留给 preprocess.py | 架构约定 |
 
 ---
 
-## 十二、待续 Grilling 事项
-
-> 以下问题尚未讨论，留待下次 `/grill-with-docs` 继续。
-
-| # | 问题 | 风险等级 |
-|---|------|---------|
-| G8 | **MediaPipe 帧间追踪状态**：同一 Extractor 实例连续处理两个视频，Tracking 状态是否跨视频污染？ | 中 |
-| G9 | **CLI ↔ YAML 桥接**：argparse CLI 如何让用户指定"用 pipeline/default.yaml 的默认值但覆盖 model_path"？ | 中 |
-| G10 | **CONTEXT.md 命名合规**：`ASRAligner` 是否应改为 `TemporalAlignmentExtractor`？`TextSummarizer` 是否应改为 `LLMTextSummarizer`？ | 低 |
-| G11 | **多人脸场景处理**：`max_num_faces=1` 时 MediaPipe 选择哪个脸（最大？最正？最先检测到？） | 中 |
-| G12 | **Qwen3 API 字段命名**：输出用 `start`/`end` 还是 `start_time`/`end_time`？需对齐 `qwen-asr` 实际字段名 | 中 |
-| G13 | **text_summarize 输入截断**：三字段拼接后超长时谁来截断？截断策略（头/尾/均匀）？ | 低 |
-| G14 | **DeepSeek 全局限流**：`max_retries=3` 仅覆盖单次请求。批量调用是否需要主动限速（如 1 req/s）？ | 低 |
-| G15 | **进度条（tqdm）**：三个脚本处理单文件是否需要进度条？还是仅 preprocess.py 需要？ | 低 |
-| G16 | **dtype fallback**：`bfloat16` 在 CPU/旧 GPU 上不可用，需自动降级到 float32 | 中 |
-| G17 | **device auto-detect**：`device: "cuda"` 在无 GPU 环境下应自动降级为 `"cpu"` | 中 |
-| G18 | **`asyncio.run()` 嵌套风险**：`summarize_sync()` 在已有 event loop 的环境中（Jupyter、异步 Web Server）会崩溃 | 低 |
-| G19 | **`extra_body` 兼容性**：`extra_body={"thinking": {"type": "disabled"}}` 是否被 `openai` SDK 官方支持？ | 低 |
-| G20 | **多视频文件并行**：三个脚本均单线程。50 小时视频需要多进程/多 GPU 加速吗？ | 低 |
-
----
-
-## 十三、不在本次范围
+## 十二、不在本次范围
 
 - ❌ `preprocess.py`（视频切分 + demucs 人声分离）— 输入格式待进一步明确
 - ❌ 时间平滑（Catmull-Rom 插值 + 速度损失）— 归入第五批推理后处理
