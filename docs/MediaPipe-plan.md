@@ -51,7 +51,7 @@
 preprocess.py（本次不实现，仅设计调用接口）
   │
   ├── 视频片段 (.mp4) ──→ blendshape_extract.py ──→ {id}_blendshape.npy  (T, 52)
-  ├── 人声音频 (.wav) ──→ asr_align.py         ──→ {id}_alignment.json  [{start, end, text}]
+  ├── 人声音频 (.wav) ──→ asr_align.py         ──→ {id}_alignment.json  [{start, end, text, score}]
   └── 文本元数据       ──→ text_summarize.py    ──→ {id}_summary.json    {emotion, traits, context}
 ```
 
@@ -112,6 +112,8 @@ main() → None                         ← CLI (argparse)
 | `"copy_last"` | 用最近一个有效帧填充 |
 | `"drop"` | 严格要求全部帧检出人脸，否则报 `ValueError` |
 
+**连续缺失保护**（N2）：无论哪种策略，当连续缺失帧数超过 `max_interpolation_gap`（默认 15 帧 = 0.5 秒）时，抛出 `ValueError`，防止大段空洞被盲目填充。`interpolate` 和 `copy_last` 受此限制；`drop` 本就不容忍任何缺失，此参数对其无影响。
+
 ### 4.4 错误处理
 
 | 场景 | 响应 |
@@ -121,8 +123,9 @@ main() → None                         ← CLI (argparse)
 | 全部帧无人脸 | `ValueError("全部 {n} 帧未检出人脸")`，提示检查视频内容 |
 | 单帧无人脸 | 按 `missing_frame_strategy` 处理 + WARNING 日志 |
 | 单帧多人脸（≥2） | ERROR 日志 + 该帧视为缺失，走 `missing_frame_strategy`（G11） |
-| 多人脸帧占比 >50% | `ValueError("多人脸帧占比 {pct}%，超过 50% 阈值")`（G11） |
+| 多人脸帧占比 >50% | `ValueError("多人脸帧占比 {pct}%，超过 50% 阈值")`；分母 = 至少检测到一张脸的帧数（N1） |
 | 模型文件不存在 | `FileNotFoundError`，提示下载地址 |
+| FaceLandmarker 创建失败 | `RuntimeError` 包装，含文件路径 + 可能原因 + 下载地址（N5） |
 
 ### 4.5 配置参数
 
@@ -133,6 +136,7 @@ blendshape_extract:
   min_detection_confidence: 0.5
   min_tracking_confidence: 0.5
   missing_frame_strategy: "interpolate"
+  max_interpolation_gap: 15              # N2: 连续缺失帧上限（超限→ValueError）
   fps_target: null              # null = 保持原视频帧率；30fps 重采样由 preprocess.py 负责
 ```
 
@@ -152,7 +156,11 @@ class TestMocked:
     def test_output_dtype_float32(self)
     def test_missing_frames_interpolate(self)
     def test_missing_frames_copy_last(self)
-    def test_all_frames_missing_raises(self)
+    def test_all_frames_no_face_raises(self)  # 全帧无人脸 → ValueError
+    def test_multi_face_ratio_denominator(self)         # N1: 分母 = 有脸帧数
+    def test_multi_face_ratio_exceeds_threshold_raises(self)  # G11: >50% → ValueError
+    def test_max_interpolation_gap_exceeded_raises(self) # N2: 连续缺失超限 → ValueError
+    def test_landmarker_creation_failure_wraps_error(self) # N5: RuntimeError 包装
     def test_extract_to_file_saves_npy(self, tmp_path)
     def test_video_not_found_raises(self)
 
@@ -202,7 +210,7 @@ main() → None                          ← CLI (argparse)
   ```
 - **输入**：16kHz 单声道 WAV
 - **输出**：`[{text: str, start_time: float, end_time: float}, ...]`，start/end 单位为秒
-- **映射**：`ASRAligner.align()` 内部将 qwen-asr 的 `start_time`/`end_time` 映射为 CONTEXT.md 标准格式 `start`/`end`（G12）
+- **映射**：`ASRAligner.align()` 内部将 qwen-asr 的 `start_time`/`end_time` 映射为 CONTEXT.md 标准格式 `start`/`end`，同时保留 `score` 字段不做过滤（G12 + N7）
 
 ### 5.3 错误处理
 
@@ -221,10 +229,10 @@ main() → None                          ← CLI (argparse)
 # configs/pipeline/default.yaml
 asr_align:
   model_name: "Qwen/Qwen3-ForcedAligner-0.6B"
-  device: "cuda"
+  device: "cuda"                        # 运行时经 utils.resolve_device() 解析（G17）
   sample_rate: 16000
   language: "Chinese"
-  dtype: "bfloat16"
+  dtype: "bfloat16"                     # 运行时经 utils.resolve_dtype() 解析（G16）
   max_audio_duration: 30.0
 ```
 
@@ -243,6 +251,8 @@ class TestMocked:
     def test_result_has_start_end_text_keys(self)
     def test_start_less_than_end(self)
     def test_timestamps_monotonic(self)
+    def test_output_keys_use_standard_names(self)    # N12: start/end/text 而非 start_time/end_time
+    def test_output_includes_score_field(self)        # N7+N12: score 字段存在且值域 [0,1]
     def test_align_to_file_writes_json(self, tmp_path)
     def test_empty_reference_text_raises(self)
     def test_audio_not_found_raises(self)
@@ -263,14 +273,14 @@ LLMTextSummarizer (class)              ← G10: 加 LLM 前缀对齐 CONTEXT.md
 ├── __init__(cfg: DictConfig)          ← 存储配置，不建立 HTTP 连接
 ├── _ensure_client() → httpx.Client    ← 同步客户端（G18: 无需 asyncio）
 ├── _call_api(client, user_message) → dict  ← 带指数退避重试
-├── summarize(current_line, dialogue_context, character_overview) → dict  ← 同步主方法
-├── summarize_async(...) → dict        ← 异步版本（可选，供高并发场景）
+├── summarize(current_line, dialogue_context, character_overview) → dict  ← 同步主方法（httpx.Client）
 └── _validate_response(data) → dict    ← 校验 emotion/traits/context 三字段
 
 summarize_text(...) → dict             ← 便捷同步函数
-summarize_text_async(...) → dict       ← 便捷异步函数（可选）
 main() → None                          ← CLI (argparse)
 ```
+
+> N8: 异步版本不在第二批范围内，并发需求由 preprocess.py 通过 ThreadPoolExecutor 处理。
 
 ### 6.2 DeepSeek API 细节
 
@@ -280,6 +290,7 @@ main() → None                          ← CLI (argparse)
 - **关掉思考模式**：`extra_body={"thinking": {"type": "disabled"}}`（降本提速）
 - **温度**：`0.0`（确定性输出，摘要任务不需要多样性）
 - **重试策略**：指数退避 `delay × 2^retry`（1s → 2s → 4s，最多 3 次）
+- **extra_body 容错**：`extra_body={"thinking": {"type": "disabled"}}` 包裹在 `openai.BadRequestError` 捕获中，仅当错误消息含 "thinking" 或 "extra_body" 关键词时回退重试（N9）
 - **成本估算**：~500 input + ~300 output tokens/次 → ~$0.00015/次 (deepseek-v4-flash)
 
 ### 6.3 输出 Schema
@@ -305,6 +316,7 @@ main() → None                          ← CLI (argparse)
 | 请求超时 | 自动重试，WARNING 日志 |
 | 响应非 JSON | `json.JSONDecodeError` + 原始响应摘要 |
 | `current_line` 为空 | `ValueError("当前台词不能为空")` |
+| 输入字符数 > `max_input_chars` | `ValueError("LLM 摘要输入 {n} 字符超过上限 {m}")`（G13 修正） |
 
 ### 6.5 配置参数
 
@@ -314,7 +326,7 @@ text_summarize:
   api_base_url: "https://api.deepseek.com"
   api_key_env: "DEEPSEEK_API_KEY"      # 读取密钥的环境变量名
   model: "deepseek-v4-flash"
-  max_input_tokens: 2048                # G13: 输入截断阈值（优先级：台词 > 角色 > 上下文）
+  max_input_chars: 4000                 # G13(修正): 输入字符数上限，超限→ValueError
   max_tokens: 512
   temperature: 0.0                      # 确定性输出
   timeout: 30.0                         # 单次请求超时（秒）
@@ -344,7 +356,7 @@ class TestMocked:
     def test_response_malformed_json_raises(self)
     def test_summarize_sync_no_event_loop_issues(self)   # G18: 纯同步，无 asyncio 嵌套风险
     def test_prompt_contains_all_three_inputs(self)
-    def test_input_truncation_at_max_tokens(self)         # G13: 截断行为
+    def test_input_exceeds_max_input_chars_raises(self)   # G13(修正): 超限抛 ValueError
 
 class TestCLI:
     def test_required_args(self)
@@ -370,6 +382,7 @@ blendshape_extract:
   min_detection_confidence: 0.5
   min_tracking_confidence: 0.5
   missing_frame_strategy: "interpolate"
+  max_interpolation_gap: 15              # N2: 连续缺失帧上限
   fps_target: null              # null = 保持原帧率；30fps 重采样由 preprocess.py 负责
 
 asr_align:
@@ -384,7 +397,7 @@ text_summarize:
   api_base_url: "https://api.deepseek.com"
   api_key_env: "DEEPSEEK_API_KEY"
   model: "deepseek-v4-flash"
-  max_input_tokens: 2048                # G13: 输入截断阈值
+  max_input_chars: 4000                 # G13(修正): 输入字符数上限
   max_tokens: 512
   temperature: 0.0
   timeout: 30.0
@@ -423,7 +436,7 @@ soundfile>=0.12
 librosa>=0.10
 ```
 
-### 7.3 requirements-dev.txt 新增依赖
+### 7.5 requirements-dev.txt 新增依赖
 
 ```
 pytest-asyncio
@@ -491,7 +504,7 @@ python -m src.data.text_summarize --help
 
 ## 十一、Grilling 决议记录
 
-> 日期：2026-07-17（G1–G7）/ 2026-07-20（G8–G20） | 已决议 20 项
+> 日期：2026-07-17（G1–G7）/ 2026-07-20（G8–G20）/ 2026-07-21（N1–N13） | 已决议 33 项
 
 | # | 问题 | 决议 | 影响范围 |
 |---|------|------|---------|
@@ -507,14 +520,27 @@ python -m src.data.text_summarize --help
 | G10 | CONTEXT.md 命名合规 | `ASRAligner` 保留；`TextSummarizer` → `LLMTextSummarizer` | asr_align §5.1 / text_summarize §6.1 |
 | G11 | 多人脸场景处理 | `max_num_faces=1`；≥2 人脸 → ERROR 日志 + 视为缺失帧；占比 >50% → `ValueError` | blendshape_extract §4.4 |
 | G12 | Qwen3 API 字段命名 | 输出 JSON 使用 `start`/`end`/`text`，映射自 qwen-asr 的 `start_time`/`end_time` | asr_align §5.2 输出格式 |
-| G13 | text_summarize 输入截断 | `LLMTextSummarizer` 内部截断；`max_input_tokens: 2048`；优先级：当前台词 > 角色概述 > 对话上下文 | text_summarize §6.5 |
+| G13 | text_summarize 输入截断 | （已由 N3+N4 修正）改为 `MAX_INPUT_CHARS=4000` 上限校验 + 超限 `ValueError`，不做截断 | text_summarize §6.5 |
 | G14 | DeepSeek 全局限流 | 限速归调用方（preprocess.py）；`LLMTextSummarizer` 仅负责重试；配置加 `requests_per_second: null` | text_summarize §6.5 |
 | G15 | 进度条（tqdm） | 三个脚本不加 tqdm；仅用 `logging.info` 状态提示；进度条留给 preprocess.py | 三个脚本的实现 |
 | G16 | dtype fallback | 自动检测 + 降级链 `bfloat16 → float16 → float32` + WARNING 日志；提取为 `src/data/utils.py` 工具函数 | asr_align §5.4 + 新建 utils.py |
 | G17 | device auto-detect | CUDA 不可用直接 `RuntimeError`（不降级 CPU，因项目整体需要 GPU） | asr_align §5.4 + utils.py |
 | G18 | `asyncio.run()` 嵌套风险 | `summarize_sync()` 使用同步 `httpx.Client` 实现，不依赖 `asyncio.run()` | text_summarize §6.1 |
-| G19 | `extra_body` 兼容性 | 保留 `extra_body` + TypeError fallback，不兼容时静默跳过 | text_summarize §6.2 |
+| G19 | `extra_body` 兼容性 | 保留 `extra_body` + `openai.BadRequestError` fallback（N9 修正），不兼容时回退重试 | text_summarize §6.2 |
 | G20 | 多视频文件并行 | 当前版本不做并行；三个脚本保持无状态/线程安全，并行留给 preprocess.py | 架构约定 |
+| N1 | 多人脸占比分母（G11 细化） | 分母 = 至少检测到一张脸的帧数（非总帧数） | blendshape_extract §4.4 |
+| N2 | G8×G11 插值级联风险 | 新增 `max_interpolation_gap: 15`，连续缺失超限 → `ValueError` | blendshape_extract §4.5 |
+| N3 | G13 截断的 token 计数方法 | （已撤销）随 G13 改为字符数上限校验，无需 token 计数 | — |
+| N4 | current_line 自身超限 | （已撤销）随 G13 改为字符数上限校验，超限即 ValueError | — |
+| N5 | FaceLandmarker 创建失败处理 | `_create_landmarker()` 中对 RuntimeError 包装友好提示（含下载地址） | blendshape_extract §4.1 |
+| N6 | `src/data/utils.py` API | 仅导出 `resolve_dtype` + `resolve_device` 两个函数，含 docstring | 新建 utils.py |
+| N7 | Qwen3 `score` 字段是否保留 | 保留 `score` 字段（0-1 float），不做阈值过滤 | asr_align §5.2 输出格式 |
+| N8 | `summarize_async()` 是否实现 | 第二批不实现，从模块结构移除；并发由 preprocess.py 负责 | text_summarize §6.1 |
+| N9 | TypeError fallback 过于宽泛 | 改为 `openai.BadRequestError` + 错误消息关键词检查（"thinking"/"extra_body"） | text_summarize §6.2 |
+| N10 | dtype 降级日志级别 | 降级时 WARNING（原因）+ INFO（最终值），成功时不打日志 | utils.py |
+| N11 | FaceLandmarker 每次新建预热成本 | 不做优化，~100-500ms 创建开销可接受 | blendshape_extract §4.1 |
+| N12 | G12 字段映射测试用例缺失 | 新增 `test_output_keys_use_standard_names` + `test_output_includes_score_field` | asr_align §5.5 |
+| N13 | MPS 错误提示 | 区分 CUDA/MPS 两种 RuntimeError 消息，均不降级 | utils.py |
 
 ---
 
