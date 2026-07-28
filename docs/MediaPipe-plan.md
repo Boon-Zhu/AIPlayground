@@ -429,7 +429,7 @@ seed: 42
 mediapipe>=0.10.14
 opencv-python>=4.10
 httpx>=0.27
-qwen-asr>=0.1.0
+qwen-asr>=0.0.6
 openai>=1.0
 torchaudio>=2.6
 soundfile>=0.12
