@@ -1,0 +1,31 @@
+# 实现状态（详细）
+
+## 第一批（VQ-VAE + Dataset）✅ | 2026-07-17
+
+设计决议见 [docs/vq-vae-plan.md](../../docs/vq-vae-plan.md)。
+
+## 第二批（数据管线）✅ | 2026-07-28
+
+设计决议见 [docs/MediaPipe-plan.md](../../docs/MediaPipe-plan.md)。
+
+## 已完成文件
+
+| 文件 | 内容 |
+|------|------|
+| `src/models/vq_vae.py` | `_VQVAEEncoder` / `_VQVAEQuantizer` / `_VQVAEDecoder` / `VQVAE`，5层残差，K=512，EMA 码本 |
+| `src/data/dataset.py` | `BlendshapeDataset`（滑动窗口） + `SyntheticBlendshapeDataset`（正弦波+噪声，seed 可配置） |
+| `src/data/utils.py` | `resolve_dtype`（bfloat16→float16→float32 降级链）+ `resolve_device`（CUDA 缺失时 RuntimeError） |
+| `src/data/blendshape_extract.py` | `BlendshapeExtractor` — MediaPipe FaceLandmarker → (T, 52) .npy，支持插值/copy_last/drop |
+| `src/data/asr_align.py` | `ASRAligner` — Qwen3-ForcedAligner-0.6B → 词级时间戳 [{start, end, text, score}] |
+| `src/data/text_summarize.py` | `LLMTextSummarizer` — DeepSeek API → {emotion, traits, context}，同步 httpx + 指数退避重试 |
+| `configs/config.yaml` | Hydra 入口，引用 model/data/pipeline/training |
+| `configs/model/default.yaml` | VQ-VAE 超参数（52 / 256 / 512 / EMA 0.99 / GELU） |
+| `configs/data/default.yaml` | 数据参数（30 FPS, seq_len=90, stride=45, 合成数据配置） |
+| `configs/pipeline/default.yaml` | 管线参数（blendshape_extract / asr_align / text_summarize 三节） |
+| `configs/training/default.yaml` | 训练参数（epochs=100, lr=1e-4, AdamW, cosine scheduler）— 桥接代码留待第四批 |
+| `tests/test_vq_vae.py` | 19 项测试（形状 / 量化 / EMA / 码本使用率 / 梯度流 / 合成数据） |
+| `tests/test_blendshape_extract.py` | 18 项测试（输出形状 / 值域 / 缺失帧 / 多人脸 / N2 间隙 / 文件 I/O / CLI） |
+| `tests/test_asr_align.py` | 12 项测试（输出格式 / N12 命名 / N7 score / 时间单调 / 文件 I/O / CLI） |
+| `tests/test_text_summarize.py` | 13 项测试（三字段 / G13 超长 / 401/5xx 重试 / JSON 解析 / G18 同步 / CLI） |
+| `requirements.txt` | 新增 mediapipe, opencv-python, httpx, qwen-asr, openai, torchaudio, soundfile, librosa |
+| `requirements-dev.txt` | 新增 pytest-mock |
