@@ -1,6 +1,7 @@
 defaults:
   - model: default
   - data: default
+  - pipeline: default
   - training: default
   - _self_
 

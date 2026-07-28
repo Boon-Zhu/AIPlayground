@@ -1,0 +1,31 @@
+# 数据管线执行参数（第二批新增）
+# 以下参数供 blendshape_extract / asr_align / text_summarize 使用
+# 训练脚本不读取此文件（训练时多余的 Hydra 键被忽略）
+
+blendshape_extract:
+  model_path: "models/face_landmarker_v2_with_blendshapes.task"
+  min_detection_confidence: 0.5
+  min_tracking_confidence: 0.5
+  missing_frame_strategy: "interpolate"
+  max_interpolation_gap: 15              # N2: 连续缺失帧上限
+  fps_target: null              # null = 保持原帧率；30fps 重采样由 preprocess.py 负责
+
+asr_align:
+  model_name: "Qwen/Qwen3-ForcedAligner-0.6B"
+  device: "cuda"                        # 运行时经 utils.resolve_device() 解析（G17）
+  sample_rate: 16000
+  language: "Chinese"
+  dtype: "bfloat16"                     # 运行时经 utils.resolve_dtype() 解析（G16）
+  max_audio_duration: 30.0
+
+text_summarize:
+  api_base_url: "https://api.deepseek.com"
+  api_key_env: "DEEPSEEK_API_KEY"
+  model: "deepseek-v4-flash"
+  max_input_chars: 4000                 # G13(修正): 输入字符数上限
+  max_tokens: 512
+  temperature: 0.0
+  timeout: 30.0
+  max_retries: 3
+  retry_delay: 1.0
+  requests_per_second: null             # G14: 限速（null=不限速）
