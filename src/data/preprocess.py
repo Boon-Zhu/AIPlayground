@@ -1,0 +1,839 @@
+"""预处理批量编排器：原始视频片段 → 训练就绪数据。
+
+串联三个管线脚本（blendshape_extract / asr_align / text_summarize），
+提供音视频预处理、批量编排、断点续跑、并发 LLM 调用。
+
+Usage:
+    # CLI
+    python -m src.data.preprocess data/raw/ -o data/processed/
+
+    # Python API（便捷函数）
+    from src.data.preprocess import preprocess_clips
+    reports = preprocess_clips("data/raw/", "data/processed/", cfg)
+
+    # Python API（有状态类，复用配置）
+    from src.data.preprocess import ClipPreprocessor
+    preprocessor = ClipPreprocessor(cfg)
+    reports = preprocessor.process("data/raw/", "data/processed/")
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
+from pathlib import Path
+from threading import Lock
+from typing import Any, cast
+
+import numpy as np
+import torch
+import torchaudio
+from omegaconf import DictConfig, OmegaConf
+from tqdm import tqdm
+
+logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# 异常类
+# ---------------------------------------------------------------------------
+
+
+class PreprocessError(Exception):
+    """预处理过程中不可恢复的错误。"""
+
+
+# ---------------------------------------------------------------------------
+# 数据结构
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class ClipInfo:
+    """单个片段的元数据。
+
+    G-P5: character_overview 为 JSON 字符串，由嵌套对象经 json.dumps() 序列化。
+    """
+
+    clip_id: str
+    video_path: Path  # video.mp4 路径
+    transcript: str  # current_line（来自 transcript.txt）
+    dialogue_context: str  # 对话上下文（来自 context.json）
+    character_overview: str  # 角色概述 JSON 字符串（来自 context.json）
+
+
+# ---------------------------------------------------------------------------
+# 预处理编排器
+# ---------------------------------------------------------------------------
+
+
+class ClipPreprocessor:
+    """批量预处理编排器。
+
+    接收已切好的 {clip_id}/ 目录，串行处理音视频（GPU 安全），
+    仅 LLM 摘要跨片段并发（G-P3）。
+
+    G-P4: 片段级 checkpoint（完成即追加）。
+    G-P8: checkpoint（机读）+ report（人读）分离。
+    """
+
+    def __init__(self, cfg: DictConfig) -> None:
+        """存储配置，验证关键值。
+
+        Args:
+            cfg: pipeline preprocess 配置节。
+        """
+        # 输入/输出默认值（process() 实参可覆盖）
+        self._default_input_dir: str = cfg.get("input_dir", "data/raw")
+        self._default_output_dir: str = cfg.get("output_dir", "data/processed")
+
+        # 音视频处理
+        self._demucs_model: str = cfg.get("demucs_model", "htdemucs")
+        self._skip_demucs: bool = cfg.get("skip_demucs", False)
+        self._keep_video: bool = cfg.get("keep_video", False)
+        self._target_fps: int = cfg.get("target_fps", 30)
+        self._target_sr: int = cfg.get("target_sr", 16000)
+
+        # 批量编排
+        self._max_workers: int = cfg.get("max_workers", 4)
+        self._requests_per_second: int | None = cfg.get("requests_per_second", 5)
+        self._checkpoint_filename: str = cfg.get(
+            "checkpoint_file", "preprocess_checkpoint.json"
+        )
+
+        # 验证
+        if self._max_workers < 1:
+            raise ValueError(f"max_workers 必须 >= 1，当前: {self._max_workers}")
+
+        # 懒加载
+        self._separator: Any = None  # demucs Separator
+        self._pipeline_cfg: DictConfig | None = None
+
+        # 限速状态（线程安全）
+        self._rate_limit_lock: Lock = Lock()
+        self._last_request_time: float = 0.0
+
+    # ---- 配置懒加载 ---------------------------------------------------------
+
+    def _get_pipeline_cfg(self) -> DictConfig:
+        """懒加载完整管线配置，供子脚本使用。"""
+        if self._pipeline_cfg is None:
+            self._pipeline_cfg = cast(
+                DictConfig, OmegaConf.load("configs/pipeline/default.yaml")
+            )
+        return self._pipeline_cfg
+
+    # ---- 音频管线 -----------------------------------------------------------
+
+    def _extract_audio(self, video_path: Path) -> Path:
+        """PyAV 从视频容器提取音频流，保存为 WAV 中间文件。
+
+        保持原始采样率，不做重采样（重采样在 demucs 之后统一处理）。
+
+        Args:
+            video_path: 输入视频路径。
+
+        Returns:
+            提取的 WAV 文件路径。
+
+        Raises:
+            FileNotFoundError: 视频文件不存在。
+            ValueError: 视频中无音频流。
+        """
+        import av
+
+        video_str = str(video_path)
+        if not os.path.isfile(video_str):
+            raise FileNotFoundError(f"视频文件不存在: {video_str}")
+
+        output_path = video_path.parent / f"{video_path.stem}_raw.wav"
+        container = av.open(video_str)
+
+        try:
+            audio_stream = container.streams.audio[0]
+        except (IndexError, KeyError):
+            container.close()
+            raise ValueError(f"视频中未找到音频流: {video_str}")
+
+        # 解码所有音频帧
+        frames: list[np.ndarray] = []
+        for frame in container.decode(audio=0):
+            arr = frame.to_ndarray()  # (channels, samples)
+            frames.append(arr)
+
+        container.close()
+
+        if not frames:
+            raise ValueError(f"音频流无有效帧: {video_str}")
+
+        audio = np.concatenate(frames, axis=1)  # (C, total_samples)
+
+        # 转换为单声道
+        if audio.shape[0] > 1:
+            audio = audio.mean(axis=0, keepdims=True)
+
+        waveform = torch.from_numpy(audio).float()
+        torchaudio.save(str(output_path), waveform, audio_stream.rate)
+
+        logger.debug(f"音频提取完成: {output_path} ({waveform.shape[1]} 采样点)")
+        return output_path
+
+    def _get_separator(self) -> Any:
+        """懒加载 demucs Separator（首次调用触发模型下载 ~80MB）。"""
+        if self._separator is None:
+            from demucs.api import (  # pyright: ignore[reportMissingImports]
+                Separator,
+            )
+
+            logger.info(f"加载 demucs 模型: {self._demucs_model}")
+            self._separator = Separator(model=self._demucs_model)
+        return self._separator
+
+    def _separate_vocals(self, audio_path: Path) -> Path:
+        """demucs 人声分离，输出人声 WAV。
+
+        Args:
+            audio_path: 输入音频 WAV 路径。
+
+        Returns:
+            人声 WAV 文件路径（保存在同目录）。
+        """
+        output_path = audio_path.parent / f"{audio_path.stem}_vocals.wav"
+
+        separator = self._get_separator()
+        _, separated = separator.separate_audio_file(str(audio_path))
+
+        # demucs 返回: {sources: OrderedDict, model_output: ...}
+        # 实际 API: (origin, separated_dict)
+        vocals = separated["vocals"]  # (channels, samples) tensor
+
+        torchaudio.save(str(output_path), vocals.cpu(), separator.samplerate)
+
+        logger.debug(f"人声分离完成: {output_path}")
+        return output_path
+
+    def _resample_audio(self, audio_path: Path, output_path: Path) -> Path:
+        """torchaudio 音频重采样 → 目标采样率。
+
+        Args:
+            audio_path: 输入音频 WAV 路径。
+            output_path: 输出路径。
+
+        Returns:
+            output_path。
+        """
+        waveform, sr = torchaudio.load(str(audio_path))
+
+        if waveform.shape[0] > 1:
+            waveform = waveform.mean(dim=0, keepdim=True)  # → 单声道
+
+        if sr != self._target_sr:
+            resampler = torchaudio.transforms.Resample(sr, self._target_sr)
+            waveform = resampler(waveform)
+
+        os.makedirs(str(output_path.parent), exist_ok=True)
+        torchaudio.save(str(output_path), waveform, self._target_sr)
+
+        logger.debug(f"音频重采样完成: {output_path} ({self._target_sr}Hz)")
+        return output_path
+
+    # ---- 视频管线 -----------------------------------------------------------
+
+    def _resample_video(self, video_path: Path) -> Path:
+        """OpenCV 帧率重采样 → target_fps。
+
+        逐帧读取原始视频，按时间戳选取最接近的帧写入新视频。
+
+        Args:
+            video_path: 输入视频路径。
+
+        Returns:
+            重采样后的视频路径（同目录，`{stem}_30fps.mp4`）。
+        """
+        import cv2
+
+        cap = cv2.VideoCapture(str(video_path))
+        if not cap.isOpened():
+            raise ValueError(f"视频无法打开: {video_path}")
+
+        src_fps = cap.get(cv2.CAP_PROP_FPS)
+        if src_fps <= 0:
+            src_fps = 30.0
+        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+
+        output_path = video_path.parent / f"{video_path.stem}_30fps.mp4"
+
+        fourcc = cv2.VideoWriter_fourcc(*"mp4v")  # type: ignore[attr-defined]
+        writer = cv2.VideoWriter(
+            str(output_path), fourcc, self._target_fps, (width, height)
+        )
+
+        src_duration = total_frames / src_fps
+        target_frames = int(src_duration * self._target_fps)
+
+        current_frame: np.ndarray | None = None
+        src_idx = 0
+
+        for t in range(target_frames):
+            target_time = t / self._target_fps
+            target_src_idx = min(int(target_time * src_fps), total_frames - 1)
+
+            # 读取到目标帧位置
+            while src_idx <= target_src_idx:
+                ret, frame = cap.read()
+                if not ret:
+                    break
+                current_frame = frame
+                src_idx += 1
+
+            if current_frame is not None:
+                writer.write(current_frame)
+
+        cap.release()
+        writer.release()
+
+        logger.debug(
+            f"帧率重采样完成: {output_path} "
+            f"({total_frames}@{src_fps:.1f}fps -> {target_frames}@{self._target_fps}fps)"
+        )
+        return output_path
+
+    # ---- 片段扫描 -----------------------------------------------------------
+
+    def _scan_clips(self, input_dir: Path) -> list[ClipInfo]:
+        """扫描输入目录，收集所有有效片段。
+
+        每个子目录为一个片段，需包含 video.mp4 和 transcript.txt。
+        context.json 为可选，缺失时对话上下文和角色概述为空字符串。
+
+        Args:
+            input_dir: 数据根目录（含 {clip_id}/ 子目录）。
+
+        Returns:
+            ClipInfo 列表（按 clip_id 排序）。
+
+        Raises:
+            FileNotFoundError: input_dir 不存在或没有有效片段。
+        """
+        if not input_dir.is_dir():
+            raise FileNotFoundError(f"输入目录不存在: {input_dir}")
+
+        clips: list[ClipInfo] = []
+
+        for entry in sorted(input_dir.iterdir()):
+            if not entry.is_dir():
+                continue
+
+            clip_id = entry.name
+            video_path = entry / "video.mp4"
+            transcript_path = entry / "transcript.txt"
+            context_path = entry / "context.json"
+
+            if not video_path.is_file():
+                logger.warning(f"跳过 {clip_id}: 缺少 video.mp4")
+                continue
+
+            if not transcript_path.is_file():
+                raise FileNotFoundError(
+                    f"{clip_id}: 缺少 transcript.txt。"
+                    f"每个片段目录必须包含 video.mp4 + transcript.txt"
+                )
+
+            transcript = transcript_path.read_text(encoding="utf-8").strip()
+            if not transcript:
+                raise ValueError(f"{clip_id}: transcript.txt 为空")
+
+            # context.json 可选
+            dialogue_context = ""
+            character_overview = ""
+            if context_path.is_file():
+                try:
+                    ctx = json.loads(context_path.read_text(encoding="utf-8"))
+                    dialogue_context = ctx.get("dialogue_context", "")
+                    # G-P5: 嵌套对象 → JSON 字符串
+                    char_ov = ctx.get("character_overview", {})
+                    if isinstance(char_ov, dict):
+                        character_overview = json.dumps(char_ov, ensure_ascii=False)
+                    elif isinstance(char_ov, str):
+                        character_overview = char_ov
+                except json.JSONDecodeError as e:
+                    logger.warning(f"{clip_id}: context.json 解析失败: {e}，使用空值")
+
+            clips.append(
+                ClipInfo(
+                    clip_id=clip_id,
+                    video_path=video_path,
+                    transcript=transcript,
+                    dialogue_context=dialogue_context,
+                    character_overview=character_overview,
+                )
+            )
+
+        if not clips:
+            raise FileNotFoundError(
+                f"输入目录 {input_dir} 中未找到有效片段（需包含 video.mp4 + transcript.txt）"
+            )
+
+        logger.info(f"扫描到 {len(clips)} 个片段")
+        return clips
+
+    # ---- 单片段处理 ---------------------------------------------------------
+
+    def _process_one(
+        self,
+        clip: ClipInfo,
+        output_dir: Path,
+        force: bool,
+    ) -> dict[str, Any]:
+        """处理单个片段的音视频管线（GPU 安全，不含 LLM 摘要）。
+
+        流程: 音频提取 → 人声分离 → 音频重采样 → 视频重采样 → Blendshape → ASR 对齐
+
+        Args:
+            clip: 片段元数据。
+            output_dir: 输出根目录。
+            force: 是否覆盖已存在的输出文件。
+
+        Returns:
+            片段处理报告（不含 LLM 摘要结果）。
+        """
+        clip_out = output_dir / clip.clip_id
+        clip_out.mkdir(parents=True, exist_ok=True)
+
+        report: dict[str, Any] = {"clip_id": clip.clip_id, "steps": {}}
+
+        # ---- 音频管线 ----
+        raw_audio = self._extract_audio(clip.video_path)
+        vocals_out: Path | None = None
+
+        try:
+            if self._skip_demucs:
+                logger.info(f"{clip.clip_id}: 跳过人声分离（skip_demucs=true）")
+                vocals_path = raw_audio
+            else:
+                vocals_path = self._separate_vocals(raw_audio)
+
+            vocals_out = clip_out / f"{clip.clip_id}_vocals.wav"
+            self._resample_audio(vocals_path, vocals_out)
+            report["steps"]["audio"] = str(vocals_out)
+        finally:
+            # 清理中间文件
+            if raw_audio.exists():
+                raw_audio.unlink()
+            if not self._skip_demucs:
+                vocals_raw = raw_audio.parent / f"{raw_audio.stem}_vocals.wav"
+                if (
+                    vocals_raw.exists()
+                    and vocals_out is not None
+                    and vocals_raw != vocals_out
+                ):
+                    vocals_raw.unlink()
+
+        # vocals_out 在此处一定非 None（异常已在 process() 中捕获）
+        assert vocals_out is not None, "audio pipeline must produce vocals_out"
+
+        # ---- 视频管线 ----
+        video_30fps = self._resample_video(clip.video_path)
+
+        try:
+            # Blendshape 提取
+            from src.data.blendshape_extract import BlendshapeExtractor
+
+            blendshape_cfg = self._get_pipeline_cfg().blendshape_extract
+            blend_out = clip_out / f"{clip.clip_id}_blendshape.npy"
+            extractor = BlendshapeExtractor(blendshape_cfg)
+            extractor.extract_to_file(str(video_30fps), str(blend_out), force=force)
+            report["steps"]["blendshape"] = str(blend_out)
+        finally:
+            # G-P6: 默认删除重采样视频
+            if not self._keep_video and video_30fps.exists():
+                video_30fps.unlink()
+
+        # ---- ASR 对齐 ----
+        from src.data.asr_align import ASRAligner
+
+        alignment_out = clip_out / f"{clip.clip_id}_alignment.json"
+        asr_cfg = self._get_pipeline_cfg().asr_align
+        aligner = ASRAligner(asr_cfg)
+        aligner.align_to_file(
+            str(vocals_out), clip.transcript, str(alignment_out), force=force
+        )
+        report["steps"]["alignment"] = str(alignment_out)
+
+        return report
+
+    # ---- LLM 摘要 -----------------------------------------------------------
+
+    def _call_summarize(
+        self,
+        clip: ClipInfo,
+        output_dir: Path,
+        force: bool,
+    ) -> dict[str, Any]:
+        """带限速的 LLM 摘要调用（线程安全，G14）。
+
+        Args:
+            clip: 片段元数据。
+            output_dir: 输出根目录。
+            force: 是否覆盖已存在的输出。
+
+        Returns:
+            LLM 摘要结果。
+        """
+        from src.data.text_summarize import LLMTextSummarizer
+
+        # 限速（线程安全）
+        if self._requests_per_second:
+            with self._rate_limit_lock:
+                now = time.monotonic()
+                min_interval = 1.0 / self._requests_per_second
+                elapsed = now - self._last_request_time
+                if elapsed < min_interval:
+                    time.sleep(min_interval - elapsed)
+                self._last_request_time = time.monotonic()
+
+        # B2-13: 跳过已存在
+        summary_out = output_dir / clip.clip_id / f"{clip.clip_id}_summary.json"
+        if summary_out.is_file() and not force:
+            logger.info(f"LLM 摘要已存在，跳过: {summary_out}")
+            return json.loads(summary_out.read_text(encoding="utf-8"))
+
+        summarize_cfg = self._get_pipeline_cfg().text_summarize
+        summarizer = LLMTextSummarizer(summarize_cfg)
+
+        result = summarizer.summarize(
+            clip.transcript,
+            clip.dialogue_context,
+            clip.character_overview,
+        )
+
+        # 保存
+        summary_out.parent.mkdir(parents=True, exist_ok=True)
+        summary_out.write_text(
+            json.dumps(result, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+
+        return result
+
+    # ---- 断点续跑 -----------------------------------------------------------
+
+    def _checkpoint_load(self, output_dir: Path) -> set[str]:
+        """加载已完成片段集合。
+
+        G-P4: checkpoint 为 clip_id JSON 数组。不存在则返回空集。
+        """
+        checkpoint_path = output_dir / self._checkpoint_filename
+        if not checkpoint_path.is_file():
+            return set()
+
+        try:
+            data = json.loads(checkpoint_path.read_text(encoding="utf-8"))
+            if isinstance(data, list):
+                return {str(cid) for cid in data}
+        except (json.JSONDecodeError, TypeError) as e:
+            logger.warning(f"checkpoint 文件损坏，忽略: {e}")
+
+        return set()
+
+    def _checkpoint_save(self, clip_id: str, output_dir: Path) -> None:
+        """追加 clip_id 到 checkpoint 文件（G-P4）。"""
+        checkpoint_path = output_dir / self._checkpoint_filename
+        completed = self._checkpoint_load(output_dir)
+        completed.add(clip_id)
+        checkpoint_path.write_text(
+            json.dumps(sorted(completed), ensure_ascii=False),
+            encoding="utf-8",
+        )
+
+    # ---- 报告 ---------------------------------------------------------------
+
+    def _write_report(self, output_dir: Path, reports: list[dict[str, Any]]) -> None:
+        """写入人类可读的处理报告（G-P8: 与 checkpoint 分离）。"""
+        report_path = output_dir / "preprocess_report.json"
+        report_path.write_text(
+            json.dumps(
+                {
+                    "output_dir": str(output_dir),
+                    "total": len(reports),
+                    "succeeded": sum(1 for r in reports if r.get("status") == "ok"),
+                    "failed": sum(1 for r in reports if r.get("status") == "error"),
+                    "clips": reports,
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        logger.info(f"处理报告已保存: {report_path}")
+
+    # ---- 主编排 -------------------------------------------------------------
+
+    def process(
+        self,
+        input_dir: str | Path | None = None,
+        output_dir: str | Path | None = None,
+        force: bool = False,
+    ) -> list[dict[str, Any]]:
+        """批量预处理主编排方法（G-P3: 串行 GPU + LLM 线程池并发）。
+
+        Args:
+            input_dir: 输入目录（含 {clip_id}/ 子目录）。None 时用配置默认值。
+            output_dir: 输出目录。None 时用配置默认值。
+            force: 覆盖已存在的输出文件（B2-13）。
+
+        Returns:
+            所有片段的处理报告列表。
+        """
+        in_dir = Path(input_dir if input_dir is not None else self._default_input_dir)
+        out_dir = Path(
+            output_dir if output_dir is not None else self._default_output_dir
+        )
+        out_dir.mkdir(parents=True, exist_ok=True)
+
+        # 扫描片段
+        clips = self._scan_clips(in_dir)
+
+        # 断点续跑
+        completed = self._checkpoint_load(out_dir)
+        pending = [c for c in clips if c.clip_id not in completed]
+
+        if not pending:
+            logger.info("所有片段已完成，无需处理")
+            return []
+
+        logger.info(f"待处理: {len(pending)}/{len(clips)} 个片段")
+
+        # ---- Phase 1: 音视频管线（逐片段串行，GPU 安全） ----
+        phase1_reports: list[dict[str, Any]] = []
+        llm_clips: list[ClipInfo] = []
+
+        with tqdm(
+            total=len(pending),
+            desc="音视频处理",
+            unit="clip",
+            dynamic_ncols=True,
+        ) as pbar:
+            for clip in pending:
+                try:
+                    report = self._process_one(clip, out_dir, force)
+                    report["status"] = "pending_llm"
+                    phase1_reports.append(report)
+                    llm_clips.append(clip)
+                    logger.info(
+                        f"{clip.clip_id}: 音视频处理完成（{len(report['steps'])} 步）"
+                    )
+                except Exception:
+                    logger.exception(f"{clip.clip_id}: 音视频处理失败，跳过")
+                    phase1_reports.append(
+                        {
+                            "clip_id": clip.clip_id,
+                            "status": "error",
+                            "error": f"音视频处理失败: {sys.exc_info()[1]}",
+                        }
+                    )
+                    # 失败也记 checkpoint（不再重试）
+                    self._checkpoint_save(clip.clip_id, out_dir)
+                pbar.update(1)
+
+        # ---- Phase 2: LLM 摘要（ThreadPoolExecutor 跨片段并发） ----
+        if llm_clips:
+            logger.info(
+                f"开始 LLM 摘要（{len(llm_clips)} 个片段，"
+                f"max_workers={self._max_workers}）"
+            )
+
+            def _summarize_wrapper(c: ClipInfo) -> tuple[str, dict[str, Any] | None]:
+                """包装 _call_summarize 以隔离异常。"""
+                try:
+                    result = self._call_summarize(c, out_dir, force)
+                    return c.clip_id, {"status": "ok", "summary": result}
+                except Exception:
+                    logger.exception(f"{c.clip_id}: LLM 摘要失败")
+                    return c.clip_id, {
+                        "status": "error",
+                        "error": f"LLM 摘要失败: {sys.exc_info()[1]}",
+                    }
+
+            with ThreadPoolExecutor(max_workers=self._max_workers) as executor:
+                futures = {
+                    executor.submit(_summarize_wrapper, clip): clip
+                    for clip in llm_clips
+                }
+
+                with tqdm(
+                    total=len(llm_clips),
+                    desc="LLM 摘要",
+                    unit="clip",
+                    dynamic_ncols=True,
+                ) as pbar:
+                    for future in as_completed(futures):
+                        clip_id, llm_result = future.result()
+                        # 合并到 phase1 报告
+                        for r in phase1_reports:
+                            if r["clip_id"] == clip_id:
+                                r.pop("status", None)
+                                if llm_result and llm_result.get("status") == "ok":
+                                    r["status"] = "ok"
+                                    r["steps"]["summary"] = (
+                                        f"{out_dir}/{clip_id}/{clip_id}_summary.json"
+                                    )
+                                else:
+                                    r["status"] = "error"
+                                    r["error"] = (
+                                        llm_result.get("error")
+                                        if llm_result
+                                        else "未知错误"
+                                    )
+                                break
+                        # 记 checkpoint
+                        self._checkpoint_save(clip_id, out_dir)
+                        pbar.update(1)
+
+        # 统一写入报告
+        self._write_report(out_dir, phase1_reports)
+
+        succeeded = sum(1 for r in phase1_reports if r.get("status") == "ok")
+        failed = len(phase1_reports) - succeeded
+        logger.info(f"处理完成: {succeeded} 成功, {failed} 失败")
+
+        return phase1_reports
+
+
+# ---------------------------------------------------------------------------
+# 便捷函数
+# ---------------------------------------------------------------------------
+
+
+def preprocess_clips(
+    input_dir: str | Path | None = None,
+    output_dir: str | Path | None = None,
+    cfg: DictConfig | None = None,
+    force: bool = False,
+) -> list[dict[str, Any]]:
+    """批量预处理（无状态便捷函数）。
+
+    Args:
+        input_dir: 输入目录（含 {clip_id}/ 子目录）。None 时用配置默认值。
+        output_dir: 输出目录。None 时用配置默认值。
+        cfg: 管线配置。None 时从 configs/pipeline/default.yaml 加载 preprocess 节。
+        force: 覆盖已存在的输出。
+
+    Returns:
+        处理报告列表。
+    """
+    if cfg is None:
+        full_cfg = cast(DictConfig, OmegaConf.load("configs/pipeline/default.yaml"))
+        cfg = cast(DictConfig, full_cfg.preprocess)
+
+    return ClipPreprocessor(cfg).process(input_dir, output_dir, force)
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+
+
+def main() -> None:
+    """CLI 入口（argparse，G9: CLI 参数覆盖 YAML 默认值）。"""
+    parser = argparse.ArgumentParser(
+        description="批量预处理：原始视频片段 → 训练就绪数据",
+    )
+    parser.add_argument(
+        "input_dir",
+        nargs="?",
+        default=None,
+        help="原始数据目录（含 {clip_id}/ 子目录）",
+    )
+    parser.add_argument(
+        "-o",
+        "--output_dir",
+        default=None,
+        help="输出目录（默认: data/processed/）",
+    )
+    parser.add_argument(
+        "--cfg",
+        default="configs/pipeline/default.yaml",
+        help="管线配置文件路径",
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="覆盖已存在的输出文件（B2-13）",
+    )
+    parser.add_argument(
+        "--keep_video",
+        action="store_true",
+        default=None,
+        help="保留重采样后的视频文件（默认删除，G-P6）",
+    )
+    parser.add_argument(
+        "--max_workers",
+        type=int,
+        default=None,
+        help="LLM 摘要并发线程数",
+    )
+    parser.add_argument(
+        "--skip_demucs",
+        action="store_true",
+        default=None,
+        help="跳过人声分离（G-P2）",
+    )
+
+    args = parser.parse_args()
+
+    # 配置日志
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    )
+
+    # G9: 加载 YAML，CLI 参数覆盖（None 不覆盖）
+    if not os.path.isfile(args.cfg):
+        print(f"错误: 配置文件不存在: {args.cfg}", file=sys.stderr)
+        sys.exit(1)
+
+    full_cfg = OmegaConf.load(args.cfg)
+    cfg_dict: dict[str, object] = OmegaConf.to_container(  # type: ignore[assignment]
+        full_cfg.preprocess, resolve=True
+    )
+
+    cli_overrides: dict[str, Any] = {
+        "input_dir": args.input_dir,
+        "output_dir": args.output_dir,
+        "keep_video": args.keep_video,
+        "max_workers": args.max_workers,
+        "skip_demucs": args.skip_demucs,
+    }
+    cfg_dict.update({k: v for k, v in cli_overrides.items() if v is not None})
+    final_cfg = cast(DictConfig, OmegaConf.create(cfg_dict))
+
+    # 确定输入目录
+    if args.input_dir:
+        input_dir = args.input_dir
+    else:
+        input_dir = final_cfg.get("input_dir", "data/raw")
+
+    # 执行
+    preprocessor = ClipPreprocessor(final_cfg)
+    reports = preprocessor.process(
+        input_dir,
+        args.output_dir,
+        force=args.force,
+    )
+
+    succeeded = sum(1 for r in reports if r.get("status") == "ok")
+    failed = len(reports) - succeeded
+    print(f"\n完成: {succeeded} 成功, {failed} 失败")
+
+
+if __name__ == "__main__":
+    main()
