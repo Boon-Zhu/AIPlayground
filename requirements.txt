@@ -11,3 +11,8 @@ openai>=1.0
 torchaudio>=2.6
 soundfile>=0.12
 librosa>=0.10
+# 第二批收尾：preprocess.py
+demucs>=4.0          # 人声分离
+tqdm>=4.65           # 进度条
+scipy>=1.10          # 帧插值
+av                   # 音视频 I/O（PyAV）
