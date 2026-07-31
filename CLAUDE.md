@@ -22,6 +22,7 @@ pytest tests/ -v                         # 全量测试（62 项）
 python -m src.data.blendshape_extract video.mp4 -o blendshape.npy
 python -m src.data.asr_align audio.wav -t "台词文本" -o alignment.json
 python -m src.data.text_summarize -l "台词" -c "上下文" -r "角色概述"
+python -m src.data.preprocess data/raw/ -o data/processed/  # 批量预处理编排器
 
 # 训练（Hydra 驱动）— 第四批实现
 python -m src.training.train_vqvae       # 阶段1：VQ-VAE 预训练
@@ -72,4 +73,4 @@ CONTEXT.md 定义了本项目的**标准术语映射**。所有代码中的变�
 4. **训练脚本**（损失函数、评估指标、训练循环）
 5. **推理 API + 后处理**
 
-### 测试总计：62 项（19 VQ-VAE + 43 数据管线）
+### 测试总计：85 项（19 VQ-VAE + 43 数据管线 + 23 preprocess）

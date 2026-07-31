@@ -4,7 +4,7 @@
 transformer_demo/
 ├── src/
 │   ├── data/                    # 数据处理管线
-│   │   ├── preprocess.py        # 视频切分、音频分离 (demucs)
+│   │   ├── preprocess.py        # 批量编排器（音轨提取 + demucs 人声分离 + 帧率重采样 + 三脚本串联）
 │   │   ├── asr_align.py         # Qwen3-ASR-1.7B 词级对齐
 │   │   ├── blendshape_extract.py # MediaPipe Face Mesh 提取
 │   │   ├── text_summarize.py    # 远程 LLM API 文本摘要
@@ -23,12 +23,14 @@ transformer_demo/
 │   │   └── metrics.py           # 评估指标 (MSE, MAE, Velocity)
 │   └── inference/
 │       └── api.py               # Python 推理 API
-├── configs/                     # Hydra 配置 (model / data / training 三组)
+├── configs/                     # Hydra 配置 (model / data / pipeline / training 四组)
 │   ├── config.yaml              # Hydra 入口
 │   ├── model/
 │   │   └── default.yaml         # 模型架构超参数
 │   ├── data/
-│   │   └── default.yaml         # 数据管线参数
+│   │   └── default.yaml         # 数据参数
+│   ├── pipeline/
+│   │   └── default.yaml         # 管线参数（blendshape_extract / asr_align / text_summarize / preprocess）
 │   └── training/
 │       └── default.yaml         # 训练超参数 (epochs, lr, batch_size, optimizer)
 ├── tests/                       # pytest 测试 (镜像 src/ 结构)
@@ -36,6 +38,10 @@ transformer_demo/
 │   ├── test_text_encoder.py
 │   ├── test_fusion.py
 │   ├── test_vq_vae.py
+│   ├── test_blendshape_extract.py
+│   ├── test_asr_align.py
+│   ├── test_text_summarize.py
+│   ├── test_preprocess.py
 │   └── test_dataset.py
 ├── scripts/                     # 工具脚本
 ├── docs/                        # 项目文档
