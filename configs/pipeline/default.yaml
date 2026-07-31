@@ -29,3 +29,20 @@ text_summarize:
   max_retries: 3
   retry_delay: 1.0
   requests_per_second: null             # G14: 限速（null=不限速）
+
+preprocess:
+  # 输入/输出
+  input_dir: "data/raw"
+  output_dir: "data/processed"
+
+  # 音视频处理
+  demucs_model: "htdemucs"        # demucs 模型（htdemucs / htdemucs_ft）
+  skip_demucs: false              # 跳过人声分离（当音频已是纯人声时，G-P2）
+  keep_video: false               # 保留重采样视频（默认删除，G-P6）
+  target_fps: 30                  # 帧率重采样目标
+  target_sr: 16000                # 音频重采样目标
+
+  # 批量编排
+  max_workers: 4                  # ThreadPoolExecutor 线程数（N8）
+  requests_per_second: 5          # DeepSeek API 限速（G14）
+  checkpoint_file: "preprocess_checkpoint.json"  # 断点续跑（G-P4）
