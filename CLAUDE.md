@@ -15,7 +15,7 @@ ruff format src/ tests/                  # 自动格式化
 pyright src/ tests/                      # 类型检查
 
 # 测试
-pytest tests/ -v                         # 全量测试（62 项）
+pytest tests/ -v                         # 全量测试（111 项）
 # 冒烟测试（VQ-VAE 端到端，无需真实数据）见 .claude/rules/smoke-test.md
 
 # 数据管线 CLI
@@ -23,6 +23,7 @@ python -m src.data.blendshape_extract video.mp4 -o blendshape.npy
 python -m src.data.asr_align audio.wav -t "台词文本" -o alignment.json
 python -m src.data.text_summarize -l "台词" -c "上下文" -r "角色概述"
 python -m src.data.preprocess data/raw/ -o data/processed/  # 批量预处理编排器
+python -m src.data.video_splitter segments.json -o data/raw/  # 视频切分（源在 manifest 内指定，Q13）
 
 # 训练（Hydra 驱动）— 第四批实现
 python -m src.training.train_vqvae       # 阶段1：VQ-VAE 预训练
@@ -46,6 +47,7 @@ python -m src.training.train_transformer # 阶段2：Transformer 训练
 | [docs/ModelConstruction.md](docs/ModelConstruction.md) | 完整架构设计、模块规格、训练策略 | 理解模块边界或训练流程时 |
 | [docs/vq-vae-plan.md](docs/vq-vae-plan.md) | VQ-VAE 实现计划 + 22 项 Grilling 决议 | 修改 VQ-VAE 或查阅设计决策时 |
 | [docs/MediaPipe-plan.md](docs/MediaPipe-plan.md) | 数据管线实现计划 + 33 项 Grilling 决议 | 修改数据管线或查阅设计决策时 |
+| [docs/video-splitter-plan.md](docs/video-splitter-plan.md) | 视频切分实现计划 + 13 项 Grilling 决议 | 修改 video_splitter 或查阅设计决策时 |
 
 ### ⚠️ CONTEXT.md —— 命名唯一权威来源
 
@@ -73,4 +75,4 @@ CONTEXT.md 定义了本项目的**标准术语映射**。所有代码中的变�
 4. **训练脚本**（损失函数、评估指标、训练循环）
 5. **推理 API + 后处理**
 
-### 测试总计：85 项（19 VQ-VAE + 43 数据管线 + 23 preprocess）
+### 测试总计：111 项（19 VQ-VAE + 43 数据管线 + 23 preprocess + 26 video_splitter）

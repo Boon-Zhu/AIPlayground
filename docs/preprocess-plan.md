@@ -303,7 +303,7 @@ def preprocessor(default_cfg) -> ClipPreprocessor:
 | character_overview 格式 | `context.json` 中为嵌套对象，preprocess.py 内部 `json.dumps()` 序列化（G-P5） | 人工编写友好，避免转义错误 |
 | 视频中间文件 | 默认删除，`--keep_video` 保留（G-P6） | 训练阶段不消费视频，节省磁盘 |
 | 报告格式 | checkpoint（机器读，片段 ID 列表）+ report（人读，完整结构）分离（G-P8） | 职责分离；报告最后统一写入 |
-| video_splitter.py | 延后实现（G-P9） | 先完成 preprocess.py，打通链路 |
+| video_splitter.py | 已实现 ✅（G-P9 闭环） | 第二批收尾补齐（2026-08-10），见 docs/video-splitter-plan.md |
 | 输入结构 | `{clip_id}/` 子目录含 video.mp4 + transcript.txt + context.json | 遵循 B2-5 `{clip_id}` 约定 |
 | 配置位置 | `configs/pipeline/default.yaml` 新增 `preprocess` 节 | 与现有三节平级 |
 
@@ -335,7 +335,7 @@ def preprocessor(default_cfg) -> ClipPreprocessor:
 | G-P6 | `video_30fps.mp4` 是否保留 | **默认删除**（训练阶段不消费视频），新增 `--keep_video` flag 供调试 | 输出结构 §4.2、处理流程 §4.3、CLI §3.4 |
 | G-P7 | PyAV vs OpenCV 帧率重采样 | **PyAV 管音频 + OpenCV 管视频**：PyAV 提取音轨，OpenCV 做帧率重采样（团队已熟悉） | 处理流程 §4.3、决策表 §8 |
 | G-P8 | 报告格式 schema | **checkpoint（机器读，clip_id 列表）+ report（人读，完整结构含 error 详情）分离**；报告最后统一写入；失败不删中间文件 | 实现步骤 §7 |
-| G-P9 | `video_splitter.py` 是否纳入本批次 | **延后**：先完成 preprocess.py，打通链路后再追加 video_splitter.py | 不在本批次范围 |
+| G-P9 | `video_splitter.py` 是否纳入本批次 | **已闭环 ✅**：先完成 preprocess.py 打通链路；2026-08-10 追加 video_splitter.py | 不在本批次范围；第二批收尾项 |
 
 ---
 

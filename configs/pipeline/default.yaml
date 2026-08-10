@@ -46,3 +46,7 @@ preprocess:
   max_workers: 4                  # ThreadPoolExecutor 线程数（N8）
   requests_per_second: 5          # DeepSeek API 限速（G14）
   checkpoint_file: "preprocess_checkpoint.json"  # 断点续跑（G-P4）
+
+video_splitter:
+  output_dir: "data/raw"               # {clip_id}/ 的父目录
+  clip_id_template: "clip_{:04d}"      # 缺省 clip_id 生成模板（决策3）
