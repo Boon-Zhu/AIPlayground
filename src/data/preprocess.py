@@ -718,6 +718,7 @@ def preprocess_clips(
     output_dir: str | Path | None = None,
     cfg: DictConfig | None = None,
     force: bool = False,
+    manifest_path: str | Path | None = None,
 ) -> list[dict[str, Any]]:
     """批量预处理（无状态便捷函数）。
 
@@ -726,6 +727,8 @@ def preprocess_clips(
         output_dir: 输出目录。None 时用配置默认值。
         cfg: 管线配置。None 时从 configs/pipeline/default.yaml 加载 preprocess 节。
         force: 覆盖已存在的输出。
+        manifest_path: segments.json 路径。提供时先调用 video_splitter 切分视频，
+            产出写入 input_dir（或配置默认目录），再执行预处理。
 
     Returns:
         处理报告列表。
@@ -733,6 +736,28 @@ def preprocess_clips(
     if cfg is None:
         full_cfg = cast(DictConfig, OmegaConf.load("configs/pipeline/default.yaml"))
         cfg = cast(DictConfig, full_cfg.preprocess)
+    else:
+        full_cfg = cast(DictConfig, OmegaConf.load("configs/pipeline/default.yaml"))
+
+    # —— manifest → video_splitter（先切分，后处理） ——
+    if manifest_path is not None:
+        from src.data.video_splitter import VideoSplitter
+
+        in_dir = str(
+            input_dir if input_dir is not None else cfg.get("input_dir", "data/raw")
+        )
+
+        splitter_cfg_dict: dict[str, object] = OmegaConf.to_container(
+            full_cfg.video_splitter, resolve=True
+        )  # type: ignore[assignment]
+        splitter_cfg_dict["output_dir"] = in_dir
+        splitter = VideoSplitter(cast(DictConfig, OmegaConf.create(splitter_cfg_dict)))
+        split_reports = splitter.run(manifest_path, force=force)
+
+        ok = sum(1 for r in split_reports if r["status"] == "ok")
+        err = sum(1 for r in split_reports if r["status"] == "error")
+        skip = sum(1 for r in split_reports if r["status"] == "skipped")
+        logger.info(f"视频切分完成: {ok} 成功, {err} 失败, {skip} 跳过")
 
     return ClipPreprocessor(cfg).process(input_dir, output_dir, force)
 
@@ -787,6 +812,11 @@ def main() -> None:
         default=None,
         help="跳过人声分离（G-P2）",
     )
+    parser.add_argument(
+        "--manifest",
+        default=None,
+        help="segments.json 路径。提供时先调用 video_splitter 切分视频，再执行预处理。",
+    )
 
     args = parser.parse_args()
 
@@ -821,6 +851,28 @@ def main() -> None:
         input_dir = args.input_dir
     else:
         input_dir = final_cfg.get("input_dir", "data/raw")
+
+    # —— --manifest: 先调 video_splitter 切分，再预处理 ——
+    if args.manifest:
+        from src.data.video_splitter import VideoSplitter
+
+        splitter_cfg_dict: dict[str, object] = OmegaConf.to_container(
+            full_cfg.video_splitter, resolve=True
+        )  # type: ignore[assignment]
+        splitter_cfg_dict["output_dir"] = str(input_dir)
+        splitter = VideoSplitter(cast(DictConfig, OmegaConf.create(splitter_cfg_dict)))
+
+        logger.info(f"先执行视频切分: {args.manifest}")
+        split_reports = splitter.run(args.manifest, force=args.force)
+
+        split_ok = sum(1 for r in split_reports if r["status"] == "ok")
+        split_err = sum(1 for r in split_reports if r["status"] == "error")
+        split_skip = sum(1 for r in split_reports if r["status"] == "skipped")
+        logger.info(
+            f"视频切分完成: {split_ok} 成功, {split_err} 失败, {split_skip} 跳过"
+        )
+        if split_err > 0:
+            logger.warning(f"{split_err} 个片段切分失败，将继续处理成功的片段")
 
     # 执行
     preprocessor = ClipPreprocessor(final_cfg)

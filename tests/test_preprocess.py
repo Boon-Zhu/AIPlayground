@@ -505,6 +505,125 @@ class TestMocked:
 
         assert video_30fps.exists()
 
+    # ---- manifest → video_splitter 集成 -----------------------------------
+
+    def test_manifest_calls_video_splitter(self, tmp_path, preprocessor):
+        """--manifest 应调用 VideoSplitter.run()，产出至 input_dir。"""
+        in_dir = tmp_path / "clips"
+        out_dir = tmp_path / "out"
+        _make_clip_dir(in_dir, "clip_001")
+        manifest = tmp_path / "segments.json"
+        manifest.write_text(
+            json.dumps(
+                {
+                    "source_video": str(tmp_path / "source.mp4"),
+                    "segments": [
+                        {
+                            "start": 0,
+                            "end": 5,
+                            "transcript": "台词",
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        # 创建源视频空文件（Q3 fail-fast 校验）
+        (tmp_path / "source.mp4").touch()
+
+        # Mock _process_one + LLM 以避免真实管线调用
+        p_scan = mock.patch.object(
+            preprocessor,
+            "_scan_clips",
+            return_value=[
+                ClipInfo("clip_001", in_dir / "clip_001" / "video.mp4", "台词", "", ""),
+            ],
+        )
+        p_process_one = mock.patch.object(
+            preprocessor,
+            "_process_one",
+            return_value={"clip_id": "clip_001", "status": "pending_llm", "steps": {}},
+        )
+        p_call_summarize = mock.patch.object(
+            preprocessor,
+            "_call_summarize",
+            return_value={"emotion": "测试", "traits": ["沉着"], "context": "测试"},
+        )
+        p_checkpoint = mock.patch.object(
+            preprocessor, "_checkpoint_load", return_value=set()
+        )
+        p_checkpoint_save = mock.patch.object(preprocessor, "_checkpoint_save")
+        p_write_report = mock.patch.object(preprocessor, "_write_report")
+
+        with (
+            p_scan,
+            p_process_one,
+            p_call_summarize,
+            p_checkpoint,
+            p_checkpoint_save,
+            p_write_report,
+        ):
+            reports = preprocessor.process(
+                in_dir,
+                out_dir,
+                force=False,
+            )
+
+        # clip_001 应成功处理
+        statuses = {r["clip_id"]: r.get("status") for r in reports}
+        assert statuses.get("clip_001") == "ok"
+
+    def test_preprocess_clips_with_manifest(self, tmp_path):
+        """preprocess_clips(manifest_path=...) 应先调 VideoSplitter 再处理。"""
+        from src.data.preprocess import preprocess_clips
+
+        in_dir = tmp_path / "clips"
+        out_dir = tmp_path / "out"
+        _make_clip_dir(in_dir, "clip_001")
+        manifest = tmp_path / "segments.json"
+        (tmp_path / "source.mp4").touch()
+        manifest.write_text(
+            json.dumps(
+                {
+                    "source_video": str(tmp_path / "source.mp4"),
+                    "segments": [
+                        {
+                            "start": 0,
+                            "end": 5,
+                            "transcript": "台词",
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        with mock.patch("src.data.video_splitter.VideoSplitter") as MockSplitter:
+            mock_splitter = mock.MagicMock()
+            mock_splitter.run.return_value = [
+                {
+                    "status": "ok",
+                    "clip_id": "clip_001",
+                    "video": str(in_dir / "clip_001" / "video.mp4"),
+                    "transcript": str(in_dir / "clip_001" / "transcript.txt"),
+                },
+            ]
+            MockSplitter.return_value = mock_splitter
+
+            preprocess_clips(
+                str(in_dir),
+                str(out_dir),
+                force=False,
+                manifest_path=str(manifest),
+            )
+
+        # VideoSplitter 应被构造，output_dir 应指向 input_dir
+        MockSplitter.assert_called_once()
+        splitter_cfg = MockSplitter.call_args[0][0]
+        assert splitter_cfg.output_dir == str(in_dir)
+        # run() 应被调用
+        mock_splitter.run.assert_called_once_with(str(manifest), force=False)
+
 
 # ---------------------------------------------------------------------------
 # TestCLI
@@ -524,6 +643,7 @@ class TestCLI:
         assert r.returncode == 0
         assert "input_dir" in r.stdout
         assert "keep_video" in r.stdout
+        assert "manifest" in r.stdout
 
     def test_missing_config_file(self) -> None:
         import subprocess
