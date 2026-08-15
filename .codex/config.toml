@@ -1,0 +1,22 @@
+# 项目级 Codex 配置（.codex/config.toml）
+#
+# 配置合并顺序（后者覆盖前者）：
+#   内置默认值 → ~/.codex/config.toml（个人） → 本文件（项目） → profile → CLI 参数 → 环境变量
+# 因此这里只放"团队共享"的项目级设置；模型 / provider / 密钥等个人偏好请放个人配置。
+#
+# 本文件依据 .claude/settings.json 的安全基线翻译而来：
+# - approval_policy: Claude 的 ask 模式 → on-request（由模型判断何时请求审批）
+# - sandbox_mode: 工作区可写、其余只读（对应 Claude 的默认文件权限）
+# - 命令级 allow / deny / ask 规则见 .codex/execpolicy.rules
+
+approval_policy = "on-request"
+sandbox_mode = "workspace-write"
+
+# 允许 Codex 使用 web 搜索（对应 Claude 的 WebSearch 权限）；cached 表示优先使用缓存结果
+web_search = "cached"
+
+[tools]
+web_search = true
+
+# 注意：不要在本文件中放置任何密钥或令牌。敏感值请使用环境变量或个人 ~/.codex/config.toml。
+

@@ -1,0 +1,171 @@
+# 项目级 Codex 执行策略（.codex/execpolicy.rules）
+#
+# 由 .claude/settings.json 的 deny / ask 规则翻译而来。
+# 决策优先级：forbidden > prompt > allow；规则按命令 token 前缀匹配。
+#
+# 说明：
+# - 文件读写类限制（如 Write/Edit .git/config、Read ~/.ssh/*）由沙箱/权限系统处理，
+#   无法用 prefix_rule 表达，故不在此文件内。
+# - `* > /dev/sda*` 之类的重定向规则无法用 token 前缀表达，由沙箱兜底。
+# - 验证：codex execpolicy check --rules .codex/execpolicy.rules <command>
+
+# --- forbidden（对应 Claude 的 deny） ---
+
+prefix_rule(
+    pattern = ["sudo"],
+    decision = "forbidden",
+    justification = "禁止提权。请以普通用户运行 Codex。",
+    not_match = [["sudoku"]],
+)
+
+prefix_rule(
+    pattern = ["rm", "-rf", ["/", "/*"]],
+    decision = "forbidden",
+    justification = "禁止递归删除根目录。删除前请确认目标路径。",
+)
+
+prefix_rule(
+    pattern = ["git", "push", "origin", ["main", "develop"]],
+    decision = "forbidden",
+    justification = "禁止直接推送 main/develop。请通过 feature 分支 + PR 合并。",
+)
+
+prefix_rule(
+    pattern = ["git", "reset", "--hard", "origin"],
+    decision = "forbidden",
+    justification = "禁止硬重置到远程分支（数据不可恢复）。注意：命令按空格切分为 token，`origin/main` 是单个 token，无法用 `origin*` 前缀表达，因此 `git reset --hard origin/main` 等会命中下方的 prompt 规则（仍需人工确认）。",
+)
+
+prefix_rule(
+    pattern = ["pip", "install", "--user"],
+    decision = "forbidden",
+    justification = "禁止 --user 安装。请使用项目虚拟环境（.venv）。",
+)
+
+prefix_rule(
+    pattern = ["chmod", "777"],
+    decision = "forbidden",
+    justification = "禁止 777 权限。",
+)
+
+prefix_rule(
+    pattern = ["shutdown"],
+    decision = "forbidden",
+    justification = "禁止关机操作。",
+)
+
+prefix_rule(
+    pattern = ["reboot"],
+    decision = "forbidden",
+    justification = "禁止重启操作。",
+)
+
+prefix_rule(
+    pattern = ["format"],
+    decision = "forbidden",
+    justification = "禁止磁盘格式化操作。",
+)
+
+prefix_rule(
+    pattern = ["dd"],
+    decision = "forbidden",
+    justification = "禁止直接磁盘读写操作。",
+)
+
+prefix_rule(
+    pattern = ["eval"],
+    decision = "forbidden",
+    justification = "禁止 eval 执行。",
+)
+
+prefix_rule(
+    pattern = ["mkfs"],
+    decision = "forbidden",
+    justification = "禁止创建文件系统。",
+)
+
+prefix_rule(
+    pattern = ["mount"],
+    decision = "forbidden",
+    justification = "禁止挂载操作。",
+)
+
+prefix_rule(
+    pattern = ["curl"],
+    decision = "forbidden",
+    justification = "禁止 curl 网络访问。需要联网时请使用沙箱/审批机制。",
+)
+
+prefix_rule(
+    pattern = ["wget"],
+    decision = "forbidden",
+    justification = "禁止 wget 网络访问。需要联网时请使用沙箱/审批机制。",
+)
+
+# --- prompt（对应 Claude 的 ask） ---
+
+prefix_rule(
+    pattern = ["pip", "install"],
+    decision = "prompt",
+    justification = "安装新包前请确认，并同步更新 requirements.txt / requirements-dev.txt。",
+)
+
+prefix_rule(
+    pattern = ["npm", "install"],
+    decision = "prompt",
+    justification = "安装 npm 依赖前请确认。",
+)
+
+prefix_rule(
+    pattern = ["git", "push"],
+    decision = "prompt",
+    justification = "推送前请确认。",
+)
+
+prefix_rule(
+    pattern = ["git", "commit"],
+    decision = "prompt",
+    justification = "提交前请确认（提交格式 <类型>: <简述>）。",
+)
+
+prefix_rule(
+    pattern = ["git", "reset", "--hard"],
+    decision = "prompt",
+    justification = "硬重置有数据丢失风险，请确认。",
+)
+
+prefix_rule(
+    pattern = ["gh"],
+    decision = "prompt",
+    justification = "GitHub CLI 操作前请确认。",
+)
+
+prefix_rule(
+    pattern = ["sh", "-c"],
+    decision = "prompt",
+    justification = "复合 shell 命令请确认。",
+)
+
+prefix_rule(
+    pattern = ["bash", "-c"],
+    decision = "prompt",
+    justification = "复合 shell 命令请确认。",
+)
+
+prefix_rule(
+    pattern = ["python", "-m", ["src.training.train_vqvae", "src.training.train_transformer"]],
+    decision = "prompt",
+    justification = "训练脚本耗时/耗资源，启动前请确认。",
+)
+
+prefix_rule(
+    pattern = ["python", "-c"],
+    decision = "prompt",
+    justification = "内联 Python 执行前请确认。",
+)
+
+prefix_rule(
+    pattern = ["docker"],
+    decision = "prompt",
+    justification = "Docker 操作前请确认。",
+)

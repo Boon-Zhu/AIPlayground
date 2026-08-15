@@ -1,0 +1,35 @@
+# 开发命令
+
+## 代码质量
+
+```bash
+ruff check src/ tests/                   # Lint 检查
+ruff format src/ tests/                  # 自动格式化
+pyright src/ tests/                      # 类型检查
+```
+
+## 测试
+
+```bash
+pytest tests/ -v                         # 全量测试（111 项）
+```
+
+冒烟测试（VQ-VAE 端到端，无需真实数据）见 [smoke-test.md](smoke-test.md)。
+
+## 数据管线 CLI
+
+```bash
+python -m src.data.blendshape_extract video.mp4 -o blendshape.npy
+python -m src.data.asr_align audio.wav -t "台词文本" -o alignment.json
+python -m src.data.text_summarize -l "台词" -c "上下文" -r "角色概述"
+python -m src.data.preprocess data/raw/ -o data/processed/  # 批量预处理编排器
+python -m src.data.video_splitter segments.json -o data/raw/  # 视频切分（源在 manifest 内指定，Q13）
+```
+
+## 训练（Hydra 驱动）— 第四批实现
+
+```bash
+python -m src.training.train_vqvae       # 阶段1：VQ-VAE 预训练
+python -m src.training.train_transformer # 阶段2：Transformer 训练
+```
+
