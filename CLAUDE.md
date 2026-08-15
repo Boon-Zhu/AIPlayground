@@ -15,7 +15,7 @@ ruff format src/ tests/                  # 自动格式化
 pyright src/ tests/                      # 类型检查
 
 # 测试
-pytest tests/ -v                         # 全量测试（111 项）
+pytest tests/ -v                         # 全量测试（139 项）
 # 冒烟测试（VQ-VAE 端到端，无需真实数据）见 .claude/rules/smoke-test.md
 
 # 数据管线 CLI
@@ -64,6 +64,7 @@ CONTEXT.md 定义了本项目的**标准术语映射**。所有代码中的变�
 
 **第一批（VQ-VAE + Dataset）✅** | 2026-07-17 | 详见 [docs/vq-vae-plan.md](docs/vq-vae-plan.md)
 **第二批（数据管线）✅** | 2026-07-28 | 详见 [docs/MediaPipe-plan.md](docs/MediaPipe-plan.md)
+**第三批前半（Whisper 音频编码器 + BERT-zh 文本编码器 + 时间对齐嵌入层）✅** | 2026-08-15 | 详见 [docs/model-encoders-plan.md](docs/model-encoders-plan.md)
 
 已完成文件清单见 [.claude/rules/implementation-status.md](.claude/rules/implementation-status.md)。
 
@@ -71,8 +72,8 @@ CONTEXT.md 定义了本项目的**标准术语映射**。所有代码中的变�
 
 1. ~~VQ-VAE + Dataset~~ ✅
 2. ~~数据管线（MediaPipe 提取、ASR 对齐、LLM 摘要）~~ ✅
-3. **其余模型**（Whisper、BERT-zh、Fusion、主模型组装）— 下一批
+3. **第三批后半**（Fusion Transformer、主模型组装、多模态 Dataset）— 下一批
 4. **训练脚本**（损失函数、评估指标、训练循环）
 5. **推理 API + 后处理**
 
-### 测试总计：111 项（19 VQ-VAE + 43 数据管线 + 23 preprocess + 26 video_splitter）
+### 测试总计：139 项（19 VQ-VAE + 43 数据管线 + 25 preprocess + 26 video_splitter + 26 第三批前半）

@@ -8,10 +8,17 @@
 
 设计决议见 [docs/MediaPipe-plan.md](../../docs/MediaPipe-plan.md)；video_splitter 见 [docs/video-splitter-plan.md](../../docs/video-splitter-plan.md)。
 
+## 第三批前半（Whisper 音频编码器 + BERT-zh 文本编码器 + 时间对齐嵌入层）✅ | 2026-08-15
+
+设计决议见 [docs/model-encoders-plan.md](../../docs/model-encoders-plan.md)（B3-1…B3-14）。
+
 ## 已完成文件
 
 | 文件 | 内容 |
 |------|------|
+| `src/models/audio_encoder.py` | `WhisperAudioEncoder` — `extract()` 离线提取 1280 维特征（ADR 0001）+ `forward()` 投影 1280→d_model + 插值到 30 FPS（B3-10/B3-11） |
+| `src/models/text_encoder.py` | `BertTextEncoder` — [CLS] 池化 + Linear(768,512)，保留序列维=1；模块级 `summary_to_text()`（B3-13） |
+| `src/models/alignment.py` | `AlignmentEmbedding` — 词级 (start,end) 固定正弦频率基（64 freq）+ Linear(256,512)，无预训练模型（B3-12） |
 | `src/models/vq_vae.py` | `_VQVAEEncoder` / `_VQVAEQuantizer` / `_VQVAEDecoder` / `VQVAE`，5层残差，K=512，EMA 码本 |
 | `src/data/dataset.py` | `BlendshapeDataset`（滑动窗口） + `SyntheticBlendshapeDataset`（正弦波+噪声，seed 可配置） |
 | `src/data/utils.py` | `resolve_dtype`（bfloat16→float16→float32 降级链）+ `resolve_device`（CUDA 缺失时 RuntimeError） |
@@ -21,7 +28,7 @@
 | `src/data/preprocess.py` | `ClipPreprocessor` — 批量编排器，PyAV 音轨提取 + demucs 人声分离 + OpenCV 帧率重采样 + 三脚本串联 + 断点续跑 + LLM 线程池并发 |
 | `src/data/video_splitter.py` | `VideoSplitter` — PyAV stream copy → {clip_id}/（video.mp4 + transcript.txt + context.json），2 层源优先级（Q13），B2-12 错误隔离 + Q4 失败清理 |
 | `configs/config.yaml` | Hydra 入口，引用 model/data/pipeline/training |
-| `configs/model/default.yaml` | VQ-VAE 超参数（52 / 256 / 512 / EMA 0.99 / GELU） |
+| `configs/model/default.yaml` | VQ-VAE 超参数（52 / 256 / 512 / EMA 0.99 / GELU）+ 第三批前半三节（audio_encoder / text_encoder / alignment，B3-7） |
 | `configs/data/default.yaml` | 数据参数（30 FPS, seq_len=90, stride=45, 合成数据配置） |
 | `configs/pipeline/default.yaml` | 管线参数（blendshape_extract / asr_align / text_summarize / preprocess / video_splitter 五节） |
 | `configs/training/default.yaml` | 训练参数（epochs=100, lr=1e-4, AdamW, cosine scheduler）— 桥接代码留待第四批 |
@@ -31,16 +38,18 @@
 | `tests/test_text_summarize.py` | 13 项测试（三字段 / G13 超长 / 401/5xx 重试 / JSON 解析 / G18 同步 / CLI） |
 | `tests/test_preprocess.py` | 23 项测试（配置 / 片段扫描 / 处理管线 / B2-13 skip-force / B2-12 错误恢复 / checkpoint / 报告 / 限速 / keep_video / CLI） |
 | `tests/test_video_splitter.py` | 26 项测试（配置校验 / manifest 解析 / PyAV mock 切分 / 契约文件 / Q4 失败清理 / CLI） |
-| `requirements.txt` | 新增 mediapipe, opencv-python, httpx, qwen-asr, openai, torchaudio, soundfile, librosa, demucs, tqdm, scipy, av |
+| `tests/test_audio_encoder.py` | 10 项测试（extract/forward 形状 / 冻结 / 懒加载 / 梯度流 / device-dtype 传递 / 加载失败包装） |
+| `tests/test_text_encoder.py` | 10 项测试（形状 / [CLS] 池化 / 冻结 / 截断 / summary_to_text / 加载失败包装） |
+| `tests/test_alignment.py` | 6 项测试（形状 / 确定性 / 时间敏感 / 空序列 / 梯度流 / 频率基 buffer） |
+| `requirements.txt` | 新增 transformers>=4.50, mediapipe, opencv-python, httpx, qwen-asr, openai, torchaudio, soundfile, librosa, demucs, tqdm, scipy, av |
 | `requirements-dev.txt` | 新增 pytest-mock |
 
 ## 待实现
 
 1. ~~VQ-VAE + Dataset~~ ✅
 2. ~~数据管线（MediaPipe 提取、ASR 对齐、LLM 摘要）~~ ✅
-3. **其余模型**（Whisper、BERT-zh、Fusion、主模型组装）— 下一批
+3. **第三批后半**（Fusion Transformer、主模型组装、多模态 Dataset）— 下一批
 4. **训练脚本**（损失函数、评估指标、训练循环）
 5. **推理 API + 后处理**
 
-### 测试总计：111 项（19 VQ-VAE + 43 数据管线 + 23 preprocess + 26 video_splitter）
-
+### 测试总计：139 项（19 VQ-VAE + 43 数据管线 + 25 preprocess + 26 video_splitter + 26 第三批前半）

@@ -30,7 +30,7 @@ transformer_demo/
 │   ├── data/default.yaml        # 数据参数
 │   ├── pipeline/default.yaml    # 管线参数（五节）
 │   └── training/default.yaml    # 训练超参数
-├── tests/                       # pytest 测试（镜像 src/ 结构，111 项）
+├── tests/                       # pytest 测试（镜像 src/ 结构，139 项）
 ├── scripts/                     # 工具脚本
 ├── docs/                        # 项目文档（ModelConstruction / CodeStandards / ADR / 各计划）
 ├── requirements.txt
@@ -39,4 +39,3 @@ transformer_demo/
 ├── .claude/                     # Claude Code 配置（settings + rules + skills）
 └── .codex/                      # Codex 配置（config.toml + execpolicy.rules + rules + skills）
 ```
-

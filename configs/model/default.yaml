@@ -8,3 +8,24 @@ commitment_cost: 0.25
 ema_decay: 0.99
 ema_epsilon: 1e-5
 activation: gelu
+
+# 第三批前半：三个编码器/嵌入层模块（B3-7，d_model 节内自包含且保持一致 = 512）
+audio_encoder:
+  model_name: "openai/whisper-large-v3"
+  sample_rate: 16000
+  d_model: 512
+  freeze: true
+  device: "cuda"            # 运行时经 resolve_device() 解析（G17）
+  dtype: "bfloat16"         # 运行时经 resolve_dtype() 解析（G16）
+  max_audio_duration: 30.0  # 校验上限，与 asr_align 一致（B3-8）
+
+text_encoder:
+  model_name: "bert-base-chinese"
+  d_model: 512
+  max_length: 512
+  freeze: true
+  device: "cuda"
+  dtype: "bfloat16"
+
+alignment:
+  d_model: 512
