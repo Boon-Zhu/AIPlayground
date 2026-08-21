@@ -26,9 +26,7 @@ def _mock_video_capture(n_frames: int, fps: float = 30.0) -> mock.MagicMock:
     """创建 Mock cv2.VideoCapture。"""
     cap = mock.MagicMock()
     frame = np.random.randint(0, 255, (64, 64, 3), dtype=np.uint8)
-    reads = [
-        (True, frame.copy()) for _ in range(n_frames)
-    ] + [(False, None)]
+    reads = [(True, frame.copy()) for _ in range(n_frames)] + [(False, None)]
 
     cap.read.side_effect = reads  # type: ignore[assignment]
     cap.get.side_effect = lambda prop: {5: fps, 7: n_frames}.get(prop, 0.0)

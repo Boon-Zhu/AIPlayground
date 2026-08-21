@@ -30,3 +30,7 @@ wheels/
 #Claude相关本地配置文件
 CLAUDE.local.md
 .claude/settings/local.json
+
+# Generated data and downloaded model assets
+/data/
+/models/

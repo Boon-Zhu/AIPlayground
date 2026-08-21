@@ -210,7 +210,7 @@ class BlendshapeExtractor:
         # 提取有效帧的索引和值
         valid_indices = np.where(valid_mask)[0]
         valid_values = np.stack(
-            [raw_sequence[i] for i in valid_indices]
+            [f for f in raw_sequence if f is not None]
         )  # (n_valid, 52)
 
         # N2: 检查连续缺失长度
