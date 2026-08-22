@@ -151,9 +151,7 @@ class LLMTextSummarizer:
 
     # ---- 重试 ---------------------------------------------------------------
 
-    def _call_api_with_retry(
-        self, client: Any, user_message: str
-    ) -> dict[str, object]:
+    def _call_api_with_retry(self, client: Any, user_message: str) -> dict[str, object]:
         """指数退避重试（G14）。"""
         last_error: Exception | None = None
 
