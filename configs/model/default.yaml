@@ -1,6 +1,8 @@
 # VQ-VAE 模型关键超参数
 # Encoder/Decoder 内部通道数、层数、kernel_size 硬编码在 src/models/vq_vae.py 中（决议 #16）
 
+# 共享隐维度：Fusion Transformer 的 d_model，是四个模块共同的投影目标（B3-22，四处必须相等）
+d_model: 512
 n_blendshape: 52
 latent_dim: 256
 codebook_size: 512
@@ -9,11 +11,11 @@ ema_decay: 0.99
 ema_epsilon: 1e-5
 activation: gelu
 
-# 第三批前半：三个编码器/嵌入层模块（B3-7，d_model 节内自包含且保持一致 = 512）
+# 第三批前半：三个编码器/嵌入层模块（B3-7，d_model 经 ${..d_model} 相对插值引用共享键）
 audio_encoder:
   model_name: "openai/whisper-large-v3"
   sample_rate: 16000
-  d_model: 512
+  d_model: ${..d_model}
   freeze: true
   device: "cuda"            # 运行时经 resolve_device() 解析（G17）
   dtype: "bfloat16"         # 运行时经 resolve_dtype() 解析（G16）
@@ -21,11 +23,21 @@ audio_encoder:
 
 text_encoder:
   model_name: "bert-base-chinese"
-  d_model: 512
+  d_model: ${..d_model}
   max_length: 512
   freeze: true
   device: "cuda"
   dtype: "bfloat16"
 
 alignment:
-  d_model: 512
+  d_model: ${..d_model}
+
+# 第三批后半：Fusion Transformer（B3-15…B3-24，设计决议见 docs/fusion-model-plan.md）
+fusion:
+  d_model: ${..d_model}
+  n_layers: 6
+  n_heads: 8
+  dim_ff: 2048
+  dropout: 0.1
+  activation: relu
+  max_input_len: 1024       # 拼接后输入长度上限（30s 音频 → 2T=600，留余量，B3-17/B3-24）

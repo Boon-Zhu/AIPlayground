@@ -1,0 +1,186 @@
+"""主模型 BlendshapeGenerator：编码器组装 + 离散码预测 + VQ-VAE 冻结解码。
+
+训练路径（forward）：Whisper 音频特征 + LLM 摘要文本 + 词级时间戳 →
+教师强制预测离散码 logits（B3-20）。
+推理路径（generate）：逐码 argmax 自回归 → VQ-VAE 解码 → 连续 Blendshape
+（B, 3*max_codes, 52），Savitzky-Golay 平滑属第五批后处理。
+
+架构决议：B3-15…B3-24（docs/fusion-model-plan.md）。
+"""
+
+from __future__ import annotations
+
+import logging
+
+import torch
+from omegaconf import DictConfig
+from torch import nn
+
+from src.models.alignment import AlignmentEmbedding
+from src.models.audio_encoder import WhisperAudioEncoder
+from src.models.fusion import FusionTransformer
+from src.models.text_encoder import BertTextEncoder
+from src.models.vq_vae import VQVAE
+
+logger = logging.getLogger(__name__)
+
+
+class BlendshapeGenerator(nn.Module):
+    """主模型：四件套组装 + 离散码预测 + VQ-VAE 冻结解码（B3-20/B3-21/B3-23）。"""
+
+    def __init__(self, cfg: DictConfig, vqvae: VQVAE) -> None:
+        """组装主模型并冻结 VQ-VAE。
+
+        Args:
+            cfg: 完整 model 配置（cfg.model），需包含 d_model 及 audio_encoder /
+                 text_encoder / alignment / fusion 子节。
+            vqvae: 已构造的 VQVAE 实例；阶段 1 checkpoint 由 load_vqvae_checkpoint
+                   加载（B3-21）。
+        """
+        super().__init__()
+        self.d_model: int = cfg.d_model
+        self.audio_encoder = WhisperAudioEncoder(cfg.audio_encoder)
+        self.text_encoder = BertTextEncoder(cfg.text_encoder)
+        self.alignment = AlignmentEmbedding(cfg.alignment)
+        self.fusion = FusionTransformer(cfg.fusion)
+        # B3-18：码嵌入 = 冻结码本向量 + 可训练投影 Linear(256→512)
+        self.code_proj = nn.Linear(vqvae.latent_dim, self.d_model)
+        # B3-19：独立码预测头 Linear(512→512)
+        self.code_head = nn.Linear(self.d_model, vqvae.quantizer.K)
+        # B3-20：可学习 start 嵌入（右移输入的首位置）
+        self.start = nn.Parameter(torch.zeros(self.d_model))
+
+        # B3-21：VQ-VAE 全冻结并保持 eval（防止量化器 EMA 缓冲在阶段 2 漂移）
+        self.vqvae = vqvae
+        for p in self.vqvae.parameters():
+            p.requires_grad_(False)
+        self.vqvae.eval()
+
+    def forward(
+        self,
+        audio_features_1280: torch.Tensor,
+        text: str | list[str],
+        timestamps: torch.Tensor,
+        codes: torch.Tensor,
+    ) -> dict[str, torch.Tensor]:
+        """训练/评估路径：教师强制预测离散码。
+
+        Args:
+            audio_features_1280: 离线 .pt 里的 Whisper 原始特征 (B, T_feat, 1280)
+                                 （ADR 0001）。
+            text: LLM 摘要文本（单条或批量）。
+            timestamps: 词级时间戳 (B, N_words, 2)，[..., 0]=start、[..., 1]=end（秒）。
+            codes: 目标离散码 (B, T)，来自 VQVAE.encode（值域 [0, K-1]）。
+        Returns:
+            {"logits": (B, T, K)}。
+        Raises:
+            ValueError: 码长度与音频码长度不一致（B3-16 训练等长契约）。
+        """
+        audio = self.audio_encoder.forward(audio_features_1280)  # (B, T30, d_model)
+        text_emb = self.text_encoder.forward(text)  # (B, 1, d_model)
+        align_emb = self.alignment.forward(timestamps)  # (B, N, d_model)
+        memory = torch.cat([text_emb, align_emb], dim=1)  # (B, 1+N, d_model)
+
+        T_code = codes.shape[1]
+        if T_code != audio.shape[1] // 3:
+            raise ValueError(
+                f"码长度 T_code={T_code} 与音频码长度 {audio.shape[1] // 3} 不一致"
+                f"（每个离散码覆盖 3 帧 @30FPS，B3-16）"
+            )
+
+        code_emb = self.code_proj(
+            self.vqvae.quantizer.decode_from_codes(codes)
+        )  # (B, T, d_model)，码本冻结（B3-18）
+        start_emb = self.start[None, None].expand(codes.shape[0], 1, self.d_model)
+        code_input = torch.cat([start_emb, code_emb[:, :-1]], dim=1)  # (B, T, d_model)
+
+        hidden = self.fusion(audio, code_input, memory)  # (B, 2T, d_model)
+        logits = self.code_head(hidden[:, T_code:, :])  # (B, T, K)
+        return {"logits": logits}
+
+    def generate(
+        self,
+        audio_features_1280: torch.Tensor,
+        text: str | list[str],
+        timestamps: torch.Tensor,
+        max_codes: int,
+    ) -> torch.Tensor:
+        """推理路径：逐码 argmax 自回归生成 → VQ-VAE 解码 → Blendshape。
+
+        Args:
+            audio_features_1280: 离线 Whisper 原始特征 (B, T_feat, 1280)。
+            text: LLM 摘要文本。
+            timestamps: 词级时间戳 (B, N_words, 2)。
+            max_codes: 生成离散码数量，须 ≤ 音频码长度 T（B3-24）。
+        Returns:
+            Blendshape 序列 (B, 3*max_codes, 52)，值域 [0, 1]（平滑属第五批）。
+        Raises:
+            ValueError: max_codes 超过音频码长度。
+        """
+        with torch.inference_mode():
+            audio = self.audio_encoder.forward(audio_features_1280)  # (B, T30, d_model)
+            text_emb = self.text_encoder.forward(text)
+            align_emb = self.alignment.forward(timestamps)
+            memory = torch.cat([text_emb, align_emb], dim=1)
+
+            T30 = audio.shape[1]
+            # B3-24：非 3 整数倍余帧截断 + WARNING（推理路径兜底，≤2 帧）
+            remainder = T30 % 3
+            if remainder:
+                audio = audio[:, : T30 - remainder, :]
+                logger.warning(
+                    f"generate: 音频帧数 T30={T30} 非 3 整数倍，"
+                    f"截断尾部 {remainder} 帧（B3-24）"
+                )
+            T = (T30 - remainder) // 3
+            if max_codes > T:
+                raise ValueError(f"max_codes={max_codes} 超过音频码长度 T={T}（B3-24）")
+
+            B = audio.shape[0]
+            device = audio.device
+            dtype = audio.dtype
+            code_embs = torch.empty(B, 0, self.d_model, device=device, dtype=dtype)
+            codes_list: list[torch.Tensor] = []
+            for _ in range(max_codes):
+                start_emb = self.start[None, None].expand(B, 1, self.d_model)
+                code_input = torch.cat([start_emb, code_embs], dim=1)  # (B, k+1, d)
+                hidden = self.fusion(audio, code_input, memory)
+                # 码块恒在拼接序列尾部，最后位置即最新码位置
+                logits = self.code_head(hidden[:, -1])  # (B, K)
+                next_code = logits.argmax(dim=-1)  # (B,)
+                codes_list.append(next_code)
+                next_emb = self.code_proj(
+                    self.vqvae.quantizer.decode_from_codes(next_code.unsqueeze(1))
+                )  # (B, 1, d_model)
+                code_embs = torch.cat([code_embs, next_emb], dim=1)
+
+            codes = torch.stack(codes_list, dim=1)  # (B, max_codes)
+            return self.decode_codes(codes)
+
+    def decode_codes(self, codes: torch.Tensor) -> torch.Tensor:
+        """离散码 → Blendshape 序列（供损失/评估复用，B3-20）。
+
+        Args:
+            codes: 离散码 (B, T_latent)，值域 [0, K-1]。
+        Returns:
+            Blendshape (B, 3*T_latent, 52)，值域 [0, 1]。
+        """
+        return self.vqvae.decode_from_codes(codes)
+
+    def load_vqvae_checkpoint(self, path: str) -> None:
+        """加载 VQ-VAE checkpoint（裸 state_dict），加载后保持冻结 + eval（B3-21）。
+
+        Args:
+            path: VQVAE 裸 state_dict 的 .pt 文件路径。
+        """
+        state = torch.load(path, weights_only=True)
+        self.vqvae.load_state_dict(state)
+        for p in self.vqvae.parameters():
+            p.requires_grad_(False)
+        self.vqvae.eval()
+
+    def train(self, mode: bool = True) -> BlendshapeGenerator:
+        """覆写：VQ-VAE 恒为 eval()，防止量化器 EMA 在阶段 2 训练时漂移（B3-21）。"""
+        super().train(mode)
+        self.vqvae.eval()
+        return self

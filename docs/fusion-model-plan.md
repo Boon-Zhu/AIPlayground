@@ -16,8 +16,8 @@
 | `src/models/fusion.py` | `FusionTransformer` — 平均池化 + 输入拼接 + Sinusoidal 位置 + 块掩码 + 6 层 Decoder | torch（无预训练模型、无外部依赖） |
 | `src/models/model.py` | `BlendshapeGenerator` — 四件套组装 + start 嵌入 + code_proj + 码预测头 + VQ-VAE 冻结 + 三入口 | 三个编码器 + fusion + vqvae |
 | `configs/model/default.yaml` | 提取共享 `d_model` + 新增 `fusion` 节 | — |
-| `tests/test_fusion.py` | fusion 测试（约 10 项） | pytest |
-| `tests/test_model.py` | 主模型测试（约 8 项） | pytest-mock |
+| `tests/test_fusion.py` | fusion 测试（14 项） | pytest |
+| `tests/test_model.py` | 主模型测试（12 项） | pytest-mock |
 
 ### 延后项目（❌ 见 §十一）
 
@@ -100,7 +100,7 @@ fusion:
   max_input_len: 1024           # 拼接后输入长度上限（30s 音频 → 2T=600，留余量，B3-17/B3-24）
 ```
 
-### 4.4 测试计划（`tests/test_fusion.py`，约 10 项）
+### 4.4 测试计划（`tests/test_fusion.py`，14 项）
 
 - 平均池化 30→10Hz：`(B, 90, d)` → 音频段长度 30，数值 = 每 3 帧均值（构造已知值）
 - `T_30fps % 3 != 0` → `ValueError`
@@ -167,7 +167,7 @@ class BlendshapeGenerator(nn.Module):
 
 无新增独立节；全部维度由 `model.d_model`、`model.latent_dim`、`model.codebook_size` 与 `model.fusion` 推导。`vqvae_checkpoint` 路径为运行期配置，放第四批 training 组（B3-21）。
 
-### 5.4 测试计划（`tests/test_model.py`，约 8 项）
+### 5.4 测试计划（`tests/test_model.py`，12 项）
 
 - `forward` 返回 `{"logits": (B, T, 512)}`
 - 教师强制右移语义：改最后一个输入码，前 T-1 位置 logits 不变（端到端掩码验证）
@@ -229,7 +229,7 @@ fusion:
 ruff check src/ tests/          # Lint
 ruff format src/ tests/         # 格式化
 pyright src/ tests/             # 类型检查（forward 全标注）
-pytest tests/ -v                # 全量回归：139 + 新增约 18 ≈ 157 项
+pytest tests/ -v                # 全量回归：139 + 新增 26 = 165 项
 ```
 
 - 冒烟（无需真实数据）：随机初始化 VQVAE + mock whisper/bert，验证 `BlendshapeGenerator.forward` 与 `generate` 端到端形状正确
@@ -292,5 +292,5 @@ pytest tests/ -v                # 全量回归：139 + 新增约 18 ≈ 157 项
 8. **插值一致性测试**：明确用 `hydra.initialize` + `compose` 组合 `config.yaml` 后断言（现有测试均手写 `OmegaConf.create`，不走 YAML）。
 9. **术语登记**：收尾时按 domain-modeling 流程将「码嵌入 / 码预测头 / 起始嵌入 / 码块」补入 `CONTEXT.md`（AGENTS.md：CONTEXT.md 为命名唯一权威）。
 10. **代码片段修正**：`start.expand(B,1,512)` → `self.start[None, None].expand(B, 1, self.d_model)`（一维参数不能直接 expand 到三维）；`hidden[:, -1]` 显式注明依赖「码块在拼接尾部」。
-11. **测试计数**：统一为「139 + 新增约 18 ≈ 157（实现后按实际数量收尾）」。
+11. **测试计数**：实现后按实际数量收尾 → 139 + 新增 26 = 165 项（fusion 14 + model 12）。
 12. **配置命名**：`max_seq_len` → `max_input_len`（语义为拼接后输入长度上限，避免误读为单侧长度）。

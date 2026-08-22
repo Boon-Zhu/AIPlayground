@@ -52,6 +52,6 @@ CONTEXT.md 定义本项目**标准术语映射**。所有变量名、类名、�
 
 ## 实现状态
 
-**第一批（VQ-VAE + Dataset）✅** 2026-07-17 ｜ **第二批（数据管线）✅** 2026-07-28 ｜ **第三批前半（Whisper 音频编码器 + BERT-zh 文本编码器 + 时间对齐嵌入层）✅** 2026-08-15
+**第一批（VQ-VAE + Dataset）✅** 2026-07-17 ｜ **第二批（数据管线）✅** 2026-07-28 ｜ **第三批前半（Whisper 音频编码器 + BERT-zh 文本编码器 + 时间对齐嵌入层）✅** 2026-08-15 ｜ **第三批后半（Fusion Transformer + 主模型组装）✅** 2026-08-22
 
-待实现：第三批后半（Fusion / 主模型组装 / 多模态 Dataset）、训练脚本、推理 API。测试总计 139 项。详细清单见 [.codex/rules/implementation-status.md](.codex/rules/implementation-status.md)。
+待实现：多模态 Dataset、训练脚本、推理 API。测试总计 165 项。详细清单见 [.codex/rules/implementation-status.md](.codex/rules/implementation-status.md)。

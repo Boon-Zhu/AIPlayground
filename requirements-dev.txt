@@ -1,4 +1,5 @@
 ruff==0.15.21
+pyright[nodejs]
 pytest
 pytest-cov
 pytest-mock

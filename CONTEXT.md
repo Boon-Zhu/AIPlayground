@@ -60,6 +60,22 @@ _Avoid_: text embedding、文本特征
 多层 Transformer Decoder（d_model=512, n_heads=8, n_layers=6, dim_ff=2048, dropout=0.1）。每层包含 Self-Attention + Cross-Attention（音频 attend 文本嵌入+对齐信号），使用 Sinusoidal 位置编码。
 _Avoid_: 融合层、跨模态模块
 
+**码嵌入**:
+离散码经码本查表并投影到 d_model 的向量表示，构成 Fusion Transformer 输入序列的码块部分。
+_Avoid_: token embedding、code embedding
+
+**码预测头**:
+将 Fusion Transformer 码块隐状态映射为离散码 logits 的分类层，输出维度 = 码本大小。
+_Avoid_: 分类头、输出层
+
+**起始嵌入**:
+右移离散码序列首位置的可学习占位向量，使模型从零开始逐码预测。
+_Avoid_: BOS、起始 token
+
+**码块**:
+Fusion Transformer 输入序列中由码嵌入组成的后半段（块内因果掩码），与音频块在序列维度拼接。
+_Avoid_: token 段、code segment
+
 ## 数据处理
 
 **LLM 文本摘要**:
