@@ -4,6 +4,8 @@ Whisper large-v3 encoder（~600M 参数）在训练前对所有音频全量提�
 
 **Considered Options**: 在线 frozen（每 epoch 重算浪费 GPU）、在线可微调（显存压力大）。
 
+**延伸（2026-08-26）**：离散码同样在训练前由冻结 VQ-VAE 对整片段 Blendshape 编码并缓存（B3-25，见 [multimodal-dataset-plan.md](docs/multimodal-dataset-plan.md)），与音频特征同一离线预提取哲学；VQ-VAE 重训后需重跑 feature_extract。
+
 ---
 
 # ADR 0002: 文本嵌入采用单向量 [CLS] Pooling
