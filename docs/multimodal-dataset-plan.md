@@ -117,17 +117,18 @@ def multimodal_collate(batch: list[dict[str, object]]) -> dict[str, object]: ...
 ### 5.2 API 细节（MultimodalDataset）
 
 - 构造：`clip_ids` 显式列表（B3-27），重复 id 抛 `ValueError`；校验 `seq_len % 3 == 0`（B3-16 契约）；`max_cached_clips` 控制有界 LRU 容量（B3-35）。
-- 窗口索引：按 `clip_ids` 顺序 + 帧起始位置构建 `(clip_idx, start_frame)` 列表，复用 BlendshapeDataset 的滑动 / 尾部补窗 / 短片段单窗逻辑（决议 #13）；**所有窗口起点为 3 的倍数**——尾部补窗起点 `T - seq_len` 向下取整到 3 的倍数，若与已有窗口重复则跳过（B3-30）。
+- 窗口索引：按 `clip_ids` 顺序 + 帧起始位置构建 `(clip_idx, start_frame)` 列表，复用 BlendshapeDataset 的滑动 / 尾部补窗 / 短片段单窗逻辑（决议 #13）；**所有窗口起点为 3 的倍数**——尾部补窗起点 `T - seq_len` 向下取整到 3 的倍数，若与已有窗口重复则跳过（B3-30）。`__len__` 返回窗口总数。
+- 辅助方法（与 §5.1 结构一一对应）：`_window_timestamps(words, start, end)` 负责重叠词过滤与 `max_words` 截断（B3-26）、`_window_audio(features, start)` 负责按时间切片与补零（B3-29）、`_window_codes(codes, start)` 负责码切片与补零（B3-30），三者均被 `__getitem__` 复用。
 - `__getitem__` 返回（B3-33）：
-  - `audio_features`：`(150, 1280)`，切片 `[round(start·50), round(start·50)+150)`，不足补零（B3-29）
+  - `audio_features`：`(150, 1280)`，切片 `[round(start·audio_feature_fps), round(start·audio_feature_fps) + round(seq_len / fps · audio_feature_fps))`（默认 150 帧），不足补零（B3-29）
   - `text`：`summary_to_text({emotion, traits, context})`（B3-13），片段级同一文本
   - `timestamps`：`(N, 2)` float32，仅与窗口重叠的词（B3-26），N ≤ max_words（超限截尾）
-  - `codes`：`(30,)` int64，`codes[start//3 : start//3+30]`，不足补零（B3-30，起点已对齐）
-  - `blendshape`：`(90, 52)`，窗口切片 + zero-pad（决议 #21）
+  - `codes`：`(seq_len//3,)` int64（默认 30），`codes[start//3 : start//3 + seq_len//3]`，不足补零（B3-30，起点已对齐）
+  - `blendshape`：`(seq_len, 52)`（默认 90），窗口切片 + zero-pad（决议 #21）
   - `valid_frames`：int，`min(seq_len, clip_T - start)`（B3-31）
   - `valid_codes`：int，`min(len(codes) - start//3, seq_len//3)`，供第四批 CE 损失掩码（B3-31）
   - `clip_id` / `start_frame`：样本元数据，供按片段聚合指标与定位异常（B3-33）
-- 加载与缓存：每个 clip 一次性加载四个文件，按 clip_id 存入**有界 LRU 缓存**（超 `max_cached_clips` 淘汰最久未用，B3-35）；缺失 / 形状非法（blendshape 非 `(T,52)`、特征非 1280 维、codes 非 1 维）抛明确错误。
+- 加载与缓存：每个 clip 一次性加载四个文件，按 clip_id 存入**有界 LRU 缓存**（超 `max_cached_clips` 淘汰最久未用，B3-35）；缺失 / 形状非法（blendshape 非 `(T,52)`、特征非 `audio_feature_dim` 维、codes 非 1 维）抛明确错误。
 - 空词窗口：`timestamps` 为 `(0, 2)`，`AlignmentEmbedding.forward` 已支持（B3-9）。
 
 ### 5.3 API 细节（SyntheticMultimodalDataset / multimodal_collate）
@@ -146,7 +147,7 @@ def multimodal_collate(batch: list[dict[str, object]]) -> dict[str, object]: ...
 ## 七、配置
 
 ```yaml
-# configs/data/default.yaml 新增键（B3-29/B3-32/B3-35 契约）
+# configs/data/default.yaml 新增键（B3-26/B3-29/B3-35 契约）
 max_words: 200            # 时间戳批处理/padding 上界（B3-8）
 audio_feature_dim: 1280   # Whisper large-v3 特征维度（ADR 0001）
 audio_feature_fps: 50.0   # Whisper 特征帧率，与 WhisperAudioEncoder.FEATURE_FPS 一致
@@ -157,7 +158,7 @@ max_cached_clips: 32      # Dataset 有界 LRU 缓存容量（B3-35）
 
 ## 八、实施顺序
 
-1. `configs/data/default.yaml`：新增三个键
+1. `configs/data/default.yaml`：新增四个键（§七）
 2. `src/models/model.py`：memory_mask 透传（最小改动，先固化接口）
 3. `src/data/feature_extract.py`（依赖 `WhisperAudioEncoder.extract` + `VQVAE`）
 4. `src/data/dataset.py`（MultimodalDataset → multimodal_collate → SyntheticMultimodalDataset）
@@ -174,8 +175,11 @@ pyright src/ tests/             # 类型检查（forward 全标注）
 pytest tests/ -v                # 全量回归：165 + 新增 ≈ 200 项
 ```
 
-- 冒烟（无需真实数据）：临时 fixture 目录造 2 个片段 → `MultimodalDataset` → `multimodal_collate` → `BlendshapeGenerator.forward`（mock whisper/bert）全链路形状正确
-- 新增重点测试：窗口起点对齐（尾部取整 + 去重）、`valid_codes`、LRU 淘汰、原子写入与断点续跑（模拟残留产物 → 覆盖重算）、元数据字段
+- 冒烟（无需真实数据）：临时 fixture 目录造 2 个片段 → `MultimodalDataset` → `multimodal_collate` → `BlendshapeGenerator.forward`（mock whisper/bert）全链路形状正确（B3-33/B3-32/B3-16）
+- 测试矩阵（每条对应已声明的功能点）：
+  - `tests/test_feature_extract.py`：`.pt`/`.npy` 产物形状与 dtype（B3-28）、T%3 截尾编码（B3-30）、原子写入与最长完整前缀续跑（模拟残留 `.npy` → 覆盖重算）（B3-36）、`--force` 整片段重算（B3-36）、缺输入报错（B3-28/B3-36）、CLI 参数覆盖（B3-36）
+  - `tests/test_dataset.py`：窗口计数/stride 与窗口起点 %3 对齐、尾部取整 + 去重（B3-30）、短片段 zero-pad + `valid_frames`（B3-31/#13）、`valid_codes`（B3-31）、时间戳重叠过滤与 `max_words` 截断（B3-26）、音频切片与补零（B3-29）、codes 切片与补零（B3-30）、`clip_ids` 过滤与缺失/非法文件报错（B3-27）、有界 LRU 淘汰（B3-35）、元数据字段（B3-33）、collate 形状与 `memory_mask`（B3-32）、Synthetic 确定性与形状（B3-34）
+  - `tests/test_model.py`：`forward`/`generate` `memory_mask` 透传、默认 None 兼容（B3-32）
 - 真实样本端到端冒烟（§10.5.1 第 4 步）需真实数据 + GPU + 外部模型，留待数据就绪后单独执行
 
 ## 十、决策记录
