@@ -78,7 +78,7 @@ class FeatureExtractor:
 - `__init__(model_cfg, vqvae_checkpoint)`：持有 `WhisperAudioEncoder`（懒加载，extract 路径）与 `VQVAE`（构造 + `load_state_dict(checkpoint)`，`eval()` + `no_grad`）。cfg 来自 `configs/model/default.yaml`（镜像 `_get_pipeline_cfg` 模式），`vqvae_checkpoint` 为 CLI 必填。
 - `_extract_audio_features(wav_path)`：torchaudio 加载 `{clip_id}_vocals.wav`（16kHz 单声道）→ `whisper.extract(waveform[None])` → `(1, 1500, 1280)`（恒 1500 帧：`WhisperFeatureExtractor` 默认补零到 30s，B3-28）→ `.cpu()` → squeeze 为 `(1500, 1280)`。
 - `_encode_codes(blendshape_path)`：加载 `(T, 52)`；`T % 3 != 0` 时截尾 `T - T % 3`（B3-30）→ `vqvae.encode(x[None])` → int64 numpy `(T//3,)`。
-- `process_clip(clip_dir, force)`：校验 `_vocals.wav` 与 `_blendshape.npy` 存在（缺一抛错）；产物写临时文件后 `os.replace()` 原子改名（B3-36）。续跑规则：片段完成 = `.pt` 与 `.npy` 都存在；不完整片段按最长完整前缀续跑（N=2 时保留 `.pt`、覆盖重算 `.npy`）；`--force` 时两个产物全部重算。
+- `process_clip(clip_dir, force)`：校验 `_vocals.wav` 与 `_blendshape.npy` 存在（缺一抛错）；产物写临时文件后 `os.replace()` 原子改名（B3-36）。续跑规则：片段完成 = `.pt` 与 `.npy` 都存在；不完整片段按最长完整前缀续跑（N=2 时：`.pt` 存在 → 只重算 `.npy`；`.pt` 缺失 → 两个产物全部重算并覆盖陈旧 `.npy`）；`--force` 时两个产物全部重算。
 - `process(input_dir, output_dir, force)`：串行遍历 `data_dir/*/`（GPU 安全，同 preprocess），单片段失败 → ERROR 日志 + 继续（B2-12），返回报告列表。
 - CLI：`python -m src.data.feature_extract data/processed/ -o data/processed/ --vqvae-checkpoint models/vqvae.pt [--force] [--device cuda] [--dtype bfloat16]`，CLI 覆盖 YAML（G9 模式）。
 

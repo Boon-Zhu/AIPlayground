@@ -62,6 +62,7 @@ class BlendshapeGenerator(nn.Module):
         text: str | list[str],
         timestamps: torch.Tensor,
         codes: torch.Tensor,
+        memory_mask: torch.Tensor | None = None,
     ) -> dict[str, torch.Tensor]:
         """训练/评估路径：教师强制预测离散码。
 
@@ -71,6 +72,8 @@ class BlendshapeGenerator(nn.Module):
             text: LLM 摘要文本（单条或批量）。
             timestamps: 词级时间戳 (B, N_words, 2)，[..., 0]=start、[..., 1]=end（秒）。
             codes: 目标离散码 (B, T)，来自 VQVAE.encode（值域 [0, K-1]）。
+            memory_mask: Cross-Attention K/V 的 padding 掩码 (B, 1+N_words)，
+                         True = 忽略（多模态 Dataset collate 产出，B3-32）。
         Returns:
             {"logits": (B, T, K)}。
         Raises:
@@ -94,7 +97,9 @@ class BlendshapeGenerator(nn.Module):
         start_emb = self.start[None, None].expand(codes.shape[0], 1, self.d_model)
         code_input = torch.cat([start_emb, code_emb[:, :-1]], dim=1)  # (B, T, d_model)
 
-        hidden = self.fusion(audio, code_input, memory)  # (B, 2T, d_model)
+        hidden = self.fusion(
+            audio, code_input, memory, memory_key_padding_mask=memory_mask
+        )  # (B, 2T, d_model)
         logits = self.code_head(hidden[:, T_code:, :])  # (B, T, K)
         return {"logits": logits}
 
@@ -104,6 +109,7 @@ class BlendshapeGenerator(nn.Module):
         text: str | list[str],
         timestamps: torch.Tensor,
         max_codes: int,
+        memory_mask: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """推理路径：逐码 argmax 自回归生成 → VQ-VAE 解码 → Blendshape。
 
@@ -112,6 +118,8 @@ class BlendshapeGenerator(nn.Module):
             text: LLM 摘要文本。
             timestamps: 词级时间戳 (B, N_words, 2)。
             max_codes: 生成离散码数量，须 ≤ 音频码长度 T（B3-24）。
+            memory_mask: Cross-Attention K/V 的 padding 掩码 (B, 1+N_words)，
+                         True = 忽略（与 forward 对称，B3-32）。
         Returns:
             Blendshape 序列 (B, 3*max_codes, 52)，值域 [0, 1]（平滑属第五批）。
         Raises:
@@ -144,7 +152,9 @@ class BlendshapeGenerator(nn.Module):
             for _ in range(max_codes):
                 start_emb = self.start[None, None].expand(B, 1, self.d_model)
                 code_input = torch.cat([start_emb, code_embs], dim=1)  # (B, k+1, d)
-                hidden = self.fusion(audio, code_input, memory)
+                hidden = self.fusion(
+                    audio, code_input, memory, memory_key_padding_mask=memory_mask
+                )
                 # 码块恒在拼接序列尾部，最后位置即最新码位置
                 logits = self.code_head(hidden[:, -1])  # (B, K)
                 next_code = logits.argmax(dim=-1)  # (B,)

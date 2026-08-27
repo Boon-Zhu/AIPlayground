@@ -15,7 +15,7 @@ ruff format src/ tests/                  # 自动格式化
 pyright src/ tests/                      # 类型检查
 
 # 测试
-pytest tests/ -v                         # 全量测试（165 项）
+pytest tests/ -v                         # 全量测试（201 项）
 # 冒烟测试（VQ-VAE 端到端，无需真实数据）见 .claude/rules/smoke-test.md
 
 # 数据管线 CLI
@@ -23,6 +23,7 @@ python -m src.data.blendshape_extract video.mp4 -o blendshape.npy
 python -m src.data.asr_align audio.wav -t "台词文本" -o alignment.json
 python -m src.data.text_summarize -l "台词" -c "上下文" -r "角色概述"
 python -m src.data.preprocess data/raw/ -o data/processed/  # 批量预处理编排器
+python -m src.data.feature_extract data/processed/ --vqvae-checkpoint models/vqvae.pt  # 离线特征提取（音频特征 + 离散码）
 python -m src.data.video_splitter segments.json -o data/raw/  # 视频切分（源在 manifest 内指定，Q13）
 
 # 训练（Hydra 驱动）— 第四批实现
@@ -48,6 +49,7 @@ python -m src.training.train_transformer # 阶段2：Transformer 训练
 | [docs/vq-vae-plan.md](docs/vq-vae-plan.md) | VQ-VAE 实现计划 + 22 项 Grilling 决议 | 修改 VQ-VAE 或查阅设计决策时 |
 | [docs/MediaPipe-plan.md](docs/MediaPipe-plan.md) | 数据管线实现计划 + 33 项 Grilling 决议 | 修改数据管线或查阅设计决策时 |
 | [docs/video-splitter-plan.md](docs/video-splitter-plan.md) | 视频切分实现计划 + 13 项 Grilling 决议 | 修改 video_splitter 或查阅设计决策时 |
+| [docs/multimodal-dataset-plan.md](docs/multimodal-dataset-plan.md) | 多模态 Dataset 实现计划 + 12 项决议（B3-25…B3-36） | 修改多模态 Dataset 或数据产物时 |
 
 ### ⚠️ CONTEXT.md —— 命名唯一权威来源
 
@@ -66,6 +68,7 @@ CONTEXT.md 定义了本项目的**标准术语映射**。所有代码中的变�
 **第二批（数据管线）✅** | 2026-07-28 | 详见 [docs/MediaPipe-plan.md](docs/MediaPipe-plan.md)
 **第三批前半（Whisper 音频编码器 + BERT-zh 文本编码器 + 时间对齐嵌入层）✅** | 2026-08-15 | 详见 [docs/model-encoders-plan.md](docs/model-encoders-plan.md)
 **第三批后半（Fusion Transformer + 主模型组装）✅** | 2026-08-22 | 详见 [docs/fusion-model-plan.md](docs/fusion-model-plan.md)
+**第三批收尾（多模态 Dataset）✅** | 2026-08-26 | 详见 [docs/multimodal-dataset-plan.md](docs/multimodal-dataset-plan.md)
 
 已完成文件清单见 [.claude/rules/implementation-status.md](.claude/rules/implementation-status.md)。
 
@@ -73,8 +76,8 @@ CONTEXT.md 定义了本项目的**标准术语映射**。所有代码中的变�
 
 1. ~~VQ-VAE + Dataset~~ ✅
 2. ~~数据管线（MediaPipe 提取、ASR 对齐、LLM 摘要）~~ ✅
-3. **多模态 Dataset**（§10.5.1 次序 3）— 下一批
+3. ~~多模态 Dataset~~（§10.5.1 次序 3）✅
 4. **训练脚本**（损失函数、评估指标、训练循环）
 5. **推理 API + 后处理**
 
-### 测试总计：165 项（19 VQ-VAE + 43 数据管线 + 25 preprocess + 26 video_splitter + 26 第三批前半 + 26 第三批后半）
+### 测试总计：201 项（19 VQ-VAE + 43 数据管线 + 25 preprocess + 26 video_splitter + 26 第三批前半 + 26 第三批后半 + 36 第三批收尾）

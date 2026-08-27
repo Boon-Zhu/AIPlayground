@@ -11,7 +11,7 @@ pyright src/ tests/                      # 类型检查
 ## 测试
 
 ```bash
-pytest tests/ -v                         # 全量测试（165 项）
+pytest tests/ -v                         # 全量测试（201 项）
 ```
 
 冒烟测试（VQ-VAE 端到端，无需真实数据）见 [smoke-test.md](smoke-test.md)。
@@ -23,6 +23,7 @@ python -m src.data.blendshape_extract video.mp4 -o blendshape.npy
 python -m src.data.asr_align audio.wav -t "台词文本" -o alignment.json
 python -m src.data.text_summarize -l "台词" -c "上下文" -r "角色概述"
 python -m src.data.preprocess data/raw/ -o data/processed/  # 批量预处理编排器
+python -m src.data.feature_extract data/processed/ --vqvae-checkpoint models/vqvae.pt  # 离线特征提取（音频特征 + 离散码）
 python -m src.data.video_splitter segments.json -o data/raw/  # 视频切分（源在 manifest 内指定，Q13）
 ```
 

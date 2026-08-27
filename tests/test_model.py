@@ -10,7 +10,7 @@ from __future__ import annotations
 from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Iterator
+from typing import Any, Iterator
 from unittest import mock
 
 import pytest
@@ -246,6 +246,53 @@ class TestGenerate:
         out = generator.decode_codes(codes)
         assert out.shape == (BATCH, 15, 52)
         assert out.min() >= 0.0 and out.max() <= 1.0
+
+
+class TestMemoryMask:
+    def _spy_fusion(
+        self, generator: BlendshapeGenerator
+    ) -> tuple[Any, dict[str, object]]:
+        """包装 fusion.forward 捕获 memory_key_padding_mask 实参。"""
+        captured: dict[str, object] = {}
+        real_forward = generator.fusion.forward
+
+        def spy(*args: Any, **kwargs: Any) -> torch.Tensor:
+            captured["mask"] = kwargs.get("memory_key_padding_mask")
+            return real_forward(*args, **kwargs)
+
+        return mock.patch.object(generator.fusion, "forward", side_effect=spy), captured
+
+    def test_forward_passes_mask_to_fusion(
+        self, generator: BlendshapeGenerator
+    ) -> None:
+        """forward 将 memory_mask 透传给 fusion（B3-32）。"""
+        audio, text, timestamps, codes = _make_inputs()
+        memory_mask = torch.zeros(BATCH, 3, dtype=torch.bool)
+        patch, captured = self._spy_fusion(generator)
+        with patch:
+            generator(audio, text, timestamps, codes, memory_mask=memory_mask)
+        assert captured["mask"] is memory_mask
+
+    def test_generate_passes_mask_to_fusion(
+        self, generator: BlendshapeGenerator
+    ) -> None:
+        """generate 将 memory_mask 透传给 fusion（B3-32）。"""
+        audio, text, timestamps, _ = _make_inputs()
+        memory_mask = torch.zeros(BATCH, 3, dtype=torch.bool)
+        patch, captured = self._spy_fusion(generator)
+        with patch:
+            generator.generate(
+                audio, text, timestamps, max_codes=2, memory_mask=memory_mask
+            )
+        assert captured["mask"] is memory_mask
+
+    def test_default_none_backward_compat(self, generator: BlendshapeGenerator) -> None:
+        """不传 memory_mask → fusion 收到 None，行为与原来一致。"""
+        audio, text, timestamps, codes = _make_inputs()
+        patch, captured = self._spy_fusion(generator)
+        with patch:
+            generator(audio, text, timestamps, codes)
+        assert captured["mask"] is None
 
 
 class TestConfig:

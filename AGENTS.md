@@ -24,6 +24,7 @@
 | [docs/vq-vae-plan.md](docs/vq-vae-plan.md) | VQ-VAE 计划 + 22 项 Grilling 决议 | 修改 VQ-VAE 时 |
 | [docs/MediaPipe-plan.md](docs/MediaPipe-plan.md) | 数据管线计划 + 33 项 Grilling 决议 | 修改数据管线时 |
 | [docs/video-splitter-plan.md](docs/video-splitter-plan.md) | 视频切分计划 + 13 项 Grilling 决议 | 修改 video_splitter 时 |
+| [docs/multimodal-dataset-plan.md](docs/multimodal-dataset-plan.md) | 多模态 Dataset 计划 + 12 项决议（B3-25…B3-36） | 修改多模态 Dataset / 数据产物时 |
 | [.codex/rules/project-structure.md](.codex/rules/project-structure.md) | 目录结构 | 定位文件/模块时 |
 | [.codex/rules/development-commands.md](.codex/rules/development-commands.md) | 开发命令（lint / test / CLI / 训练） | 执行任何命令前 |
 | [.codex/rules/implementation-status.md](.codex/rules/implementation-status.md) | 实现状态与已完成文件清单 | 了解进度或修改已有文件前 |
@@ -52,6 +53,6 @@ CONTEXT.md 定义本项目**标准术语映射**。所有变量名、类名、�
 
 ## 实现状态
 
-**第一批（VQ-VAE + Dataset）✅** 2026-07-17 ｜ **第二批（数据管线）✅** 2026-07-28 ｜ **第三批前半（Whisper 音频编码器 + BERT-zh 文本编码器 + 时间对齐嵌入层）✅** 2026-08-15 ｜ **第三批后半（Fusion Transformer + 主模型组装）✅** 2026-08-22
+**第一批（VQ-VAE + Dataset）✅** 2026-07-17 ｜ **第二批（数据管线）✅** 2026-07-28 ｜ **第三批前半（Whisper 音频编码器 + BERT-zh 文本编码器 + 时间对齐嵌入层）✅** 2026-08-15 ｜ **第三批后半（Fusion Transformer + 主模型组装）✅** 2026-08-22 ｜ **第三批收尾（多模态 Dataset）✅** 2026-08-26
 
-待实现：多模态 Dataset、训练脚本、推理 API。测试总计 165 项。详细清单见 [.codex/rules/implementation-status.md](.codex/rules/implementation-status.md)。
+待实现：训练脚本、推理 API。测试总计 201 项。详细清单见 [.codex/rules/implementation-status.md](.codex/rules/implementation-status.md)。
