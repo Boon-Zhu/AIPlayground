@@ -124,4 +124,9 @@ class BertTextEncoder(nn.Module):
 
         outputs = self._bert(**inputs)
         cls_vec = outputs.last_hidden_state[:, 0]  # (B, 768) [CLS]
+        # BERT 按配置加载在 cuda（bf16），投影层随模型主体所在 device/dtype：
+        # 输出统一转到投影层参数（集成冒烟发现设备不一致）。
+        cls_vec = cls_vec.to(
+            device=self.proj.weight.device, dtype=self.proj.weight.dtype
+        )
         return self.proj(cls_vec).unsqueeze(1)  # (B, 1, d_model)

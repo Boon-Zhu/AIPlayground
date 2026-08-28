@@ -138,22 +138,21 @@ class ASRAligner:
         words: list[dict[str, object]] = []
         for segment in raw_results:
             if isinstance(segment, list):
-                for word_info in segment:
-                    words.append(
-                        {
-                            "text": word_info.text,
-                            "start": round(word_info.start_time, 3),
-                            "end": round(word_info.end_time, 3),
-                            "score": round(getattr(word_info, "score", 1.0), 4),
-                        }
-                    )
+                word_items = segment
+            elif hasattr(segment, "items"):
+                # qwen-asr 返回 ForcedAlignResult（iterable 容器 + .items）
+                word_items = segment.items
             elif hasattr(segment, "text"):
+                word_items = [segment]
+            else:
+                continue
+            for word_info in word_items:
                 words.append(
                     {
-                        "text": segment.text,
-                        "start": round(segment.start_time, 3),
-                        "end": round(segment.end_time, 3),
-                        "score": round(getattr(segment, "score", 1.0), 4),
+                        "text": word_info.text,
+                        "start": round(word_info.start_time, 3),
+                        "end": round(word_info.end_time, 3),
+                        "score": round(getattr(word_info, "score", 1.0), 4),
                     }
                 )
 

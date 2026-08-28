@@ -10,6 +10,7 @@ from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest import mock
 
+import numpy as np
 import pytest
 import torch
 from omegaconf import OmegaConf
@@ -56,8 +57,13 @@ class _FakeFeatureExtractor:
     """假 FeatureExtractor：16kHz → 20ms 帧（~50Hz）log-mel。"""
 
     def __call__(self, audio, sampling_rate=None, return_tensors=None):
-        B = audio.shape[0]
-        frames = max(audio.shape[1] // 320, 1)
+        if isinstance(audio, (list, tuple)):
+            arrs = [np.asarray(a) for a in audio]
+        else:
+            arr = np.asarray(audio)
+            arrs = [arr] if arr.ndim == 1 else list(arr)
+        B = len(arrs)
+        frames = max(arrs[0].shape[0] // 320, 1)
         return SimpleNamespace(
             input_features=torch.randn(B, 80, frames, dtype=torch.float32)
         )
@@ -139,6 +145,14 @@ class TestWhisperAudioEncoder:
         assert out.shape == (2, 30, CFG.d_model), (
             f"期望 (2,30,{CFG.d_model})，实际 {out.shape}"
         )
+
+    def test_forward_bf16_features_cast_to_param_dtype(self):
+        """离线 .pt 特征为 bfloat16（B3-28）时，forward 应转换到参数 dtype。"""
+        enc = WhisperAudioEncoder(CFG)
+        features = torch.randn(2, 50, FEATURE_DIM, dtype=torch.bfloat16)
+        out = enc(features)
+        assert out.dtype == enc.proj.weight.dtype
+        assert out.shape == (2, 30, CFG.d_model)
 
     def test_forward_rejects_wrong_dim(self):
         """输入特征维度不是 1280 应抛 ValueError。"""

@@ -145,7 +145,7 @@ class TestMocked:
                 extractor,
                 "_create_landmarker",
                 return_value=mock.MagicMock(
-                    detect=mock.MagicMock(side_effect=mock_results),
+                    detect_for_video=mock.MagicMock(side_effect=mock_results),
                     close=mock.MagicMock(),
                 ),
             ),

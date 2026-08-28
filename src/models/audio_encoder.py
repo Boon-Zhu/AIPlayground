@@ -111,8 +111,16 @@ class WhisperAudioEncoder(nn.Module):
 
         device = resolve_device(self._device_str)
         dtype = resolve_dtype(self._dtype_str)
+        # WhisperFeatureExtractor 不接受 torch (B, T) 批量形状（np.pad 维度不匹配，
+        # 集成冒烟发现）：逐条转 1-D numpy；单条传数组，多条传 list。
+        audio_list = (
+            [a.cpu().numpy() for a in audio]
+            if audio.ndim > 1
+            else [audio.cpu().numpy()]
+        )
+        audio_arg = audio_list if len(audio_list) > 1 else audio_list[0]
         input_features = self._feature_extractor(
-            audio,
+            audio_arg,
             sampling_rate=self._sample_rate,
             return_tensors="pt",
         ).input_features
@@ -140,7 +148,11 @@ class WhisperAudioEncoder(nn.Module):
             )
 
         # 先投影再插值：Linear 逐帧作用、与线性插值可交换，先降到 512 维更省算力（B3-5）
-        x = self.proj(features_1280)  # (B, T_feat, d_model)
+        # 离线 .pt 特征 dtype 跟随配置（B3-28，GPU 下为 bfloat16），
+        # 投影层参数为模型训练 dtype（默认 float32）：入参统一转换（集成冒烟发现）。
+        x = self.proj(
+            features_1280.to(dtype=self.proj.weight.dtype)
+        )  # (B, T_feat, d_model)
         target_len = int(round(T_feat * self.TARGET_FPS / self.FEATURE_FPS))
 
         x = x.transpose(1, 2)  # (B, C, T)

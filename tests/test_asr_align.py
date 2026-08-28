@@ -150,6 +150,44 @@ class TestMocked:
             assert "score" in word
             assert 0.0 <= word["score"] <= 1.0
 
+    def test_align_handles_forced_align_result(self, aligner) -> None:
+        """真实 qwen-asr 返回 ForcedAlignResult(items=...) 也能映射（集成冒烟发现）。"""
+
+        class _Item:
+            """模拟 ForcedAlignItem：无 score 属性。"""
+
+            def __init__(self, text: str, start_time: float, end_time: float) -> None:
+                self.text = text
+                self.start_time = start_time
+                self.end_time = end_time
+
+        class _Result:
+            """模拟 ForcedAlignResult：iterable 容器 + .items。"""
+
+            def __init__(self, items: list[_Item]) -> None:
+                self.items = items
+
+            def __iter__(self):
+                return iter(self.items)
+
+        mock_model = mock.MagicMock()
+        mock_model.align.return_value = [
+            _Result([_Item("我", 0.0, 0.1), _Item("不", 0.1, 0.3)])
+        ]
+        with mock.patch("os.path.isfile", return_value=True):
+            with mock.patch(
+                "soundfile.info",
+                return_value=mock.MagicMock(samplerate=16000, duration=2.0),
+            ):
+                p1, p2 = self._patch_with_model(aligner, mock_model)
+                with p1, p2:
+                    result = aligner.align("test.wav", "测试")
+
+        assert result == [
+            {"text": "我", "start": 0.0, "end": 0.1, "score": 1.0},
+            {"text": "不", "start": 0.1, "end": 0.3, "score": 1.0},
+        ]
+
     def test_start_less_than_end(self, aligner) -> None:
         mock_model = _make_mock_aligner()
         with mock.patch("os.path.isfile", return_value=True):

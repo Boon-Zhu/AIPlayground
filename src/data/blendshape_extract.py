@@ -164,7 +164,7 @@ class BlendshapeExtractor:
         返回 None 表示该帧应视为缺失（无人脸或多于一张脸）。
         """
         mp_image = self._make_mp_image(frame)
-        result = landmarker.detect(mp_image, timestamp_ms)
+        result = landmarker.detect_for_video(mp_image, timestamp_ms)
 
         face_blendshapes = result.face_blendshapes
         face_count = len(face_blendshapes) if face_blendshapes else 0

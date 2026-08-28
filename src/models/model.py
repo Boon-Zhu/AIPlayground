@@ -80,8 +80,12 @@ class BlendshapeGenerator(nn.Module):
             ValueError: 码长度与音频码长度不一致（B3-16 训练等长契约）。
         """
         audio = self.audio_encoder.forward(audio_features_1280)  # (B, T30, d_model)
-        text_emb = self.text_encoder.forward(text)  # (B, 1, d_model)
-        align_emb = self.alignment.forward(timestamps)  # (B, N, d_model)
+        text_emb = self.text_encoder.forward(text).to(
+            dtype=audio.dtype
+        )  # (B, 1, d_model)
+        align_emb = self.alignment.forward(timestamps).to(
+            dtype=audio.dtype
+        )  # (B, N, d_model)
         memory = torch.cat([text_emb, align_emb], dim=1)  # (B, 1+N, d_model)
 
         T_code = codes.shape[1]
@@ -127,8 +131,8 @@ class BlendshapeGenerator(nn.Module):
         """
         with torch.inference_mode():
             audio = self.audio_encoder.forward(audio_features_1280)  # (B, T30, d_model)
-            text_emb = self.text_encoder.forward(text)
-            align_emb = self.alignment.forward(timestamps)
+            text_emb = self.text_encoder.forward(text).to(dtype=audio.dtype)
+            align_emb = self.alignment.forward(timestamps).to(dtype=audio.dtype)
             memory = torch.cat([text_emb, align_emb], dim=1)
 
             T30 = audio.shape[1]
