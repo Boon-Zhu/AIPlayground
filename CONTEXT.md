@@ -76,6 +76,10 @@ _Avoid_: BOS、起始 token
 Fusion Transformer 输入序列中由码嵌入组成的后半段（块内因果掩码），与音频块在序列维度拼接。
 _Avoid_: token 段、code segment
 
+**velocity 一致性损失**:
+阶段 2 Transformer 训练的辅助损失：将预测离散码解码为 Blendshape 后，与目标 Blendshape 的帧间差分保持一致（配合离散码交叉熵主损失，权重 1.0）。
+_Avoid_: 速度损失、velocity loss
+
 ## 数据处理
 
 **LLM 文本摘要**:

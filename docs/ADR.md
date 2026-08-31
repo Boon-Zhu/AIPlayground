@@ -25,3 +25,11 @@ Fusion Transformer 选用 6 层 Decoder（d_model=512, n_heads=8, dim_ff=2048）
 原因：(1) 文本嵌入是全局信息（单个向量），每层注入有助于持续的语义引导；(2) 对齐信号需要与音频特征在多个抽象层级上交互——浅层关注音素边界、深层关注语义段落；(3) 6 层对 ~150 码/15s 的序列长度足够，更深会过拟合 30~50h 数据量。
 
 **Considered Options**: 仅顶层 Cross-Attention（信息传递弱）、更深/更宽的层数（数据量不足容易过拟合）。
+
+---
+
+# ADR 0004: 阶段 2 velocity 一致性损失采用直通估计（STE）
+
+ModelConstruction §10.3 要求阶段 2 附带 velocity 一致性损失（权重 1.0），但直接对 logits 做 `softmax(logits/t) @ 冻结码本 → 冻结 VQ-VAE 解码` 时，温度 1.0 的 softmax 平均化使解码输出接近常数（实测输出标准差 ~0.007、回传梯度 ~1e-10），辅助损失不提供学习信号。因此采用与 VQ-VAE 量化器同款的**直通估计**：前向用 `argmax` 离散码经冻结 VQ-VAE 解码得到真实重建（velocity 数值有意义），反向用 softmax 权重路径回传梯度到 logits。
+
+**Considered Options**: Gumbel-softmax + 温度退火（梯度更平滑但需额外调度、复杂度高，否决）；仅 CE 主损失（违反已确认的损失目标，否决）。
