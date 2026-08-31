@@ -27,6 +27,7 @@ wheels/
 .installed.cfg
 *.egg
 
+
 #Claude相关本地配置文件
 CLAUDE.local.md
 .claude/settings/local.json
@@ -34,3 +35,10 @@ CLAUDE.local.md
 # Generated data and downloaded model assets
 /data/
 /models/
+
+# FaceIssue汇报相关素材
+FaceIssue/
+
+# 其他本地文件
+to-do-prompt.md
+.vscode/
