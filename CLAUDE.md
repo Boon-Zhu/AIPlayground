@@ -26,7 +26,7 @@ python -m src.data.preprocess data/raw/ -o data/processed/  # 批量预处理编
 python -m src.data.feature_extract data/processed/ --vqvae-checkpoint models/vqvae.pt  # 离线特征提取（音频特征 + 离散码）
 python -m src.data.video_splitter segments.json -o data/raw/  # 视频切分（源在 manifest 内指定，Q13）
 
-# 训练（Hydra 驱动）— 第四批实现
+# 训练（Hydra 驱动）
 python -m src.training.train_vqvae       # 阶段1：VQ-VAE 预训练
 python -m src.training.train_transformer # 阶段2：Transformer 训练
 ```
@@ -69,6 +69,7 @@ CONTEXT.md 定义了本项目的**标准术语映射**。所有代码中的变�
 **第三批前半（Whisper 音频编码器 + BERT-zh 文本编码器 + 时间对齐嵌入层）✅** | 2026-08-15 | 详见 [docs/model-encoders-plan.md](docs/model-encoders-plan.md)
 **第三批后半（Fusion Transformer + 主模型组装）✅** | 2026-08-22 | 详见 [docs/fusion-model-plan.md](docs/fusion-model-plan.md)
 **第三批收尾（多模态 Dataset）✅** | 2026-08-26 | 详见 [docs/multimodal-dataset-plan.md](docs/multimodal-dataset-plan.md)
+**第四批（训练脚本）✅** | 2026-08-31 | 详见 [docs/training-scripts-plan.md](docs/training-scripts-plan.md)
 
 已完成文件清单见 [.claude/rules/implementation-status.md](.claude/rules/implementation-status.md)。
 
@@ -77,7 +78,7 @@ CONTEXT.md 定义了本项目的**标准术语映射**。所有代码中的变�
 1. ~~VQ-VAE + Dataset~~ ✅
 2. ~~数据管线（MediaPipe 提取、ASR 对齐、LLM 摘要）~~ ✅
 3. ~~多模态 Dataset~~（§10.5.1 次序 3）✅
-4. **训练脚本**（损失函数、评估指标、训练循环）
+4. ~~训练脚本~~（损失函数、评估指标、训练循环）✅
 5. **推理 API + 后处理**
 
-### 测试总计：201 项（19 VQ-VAE + 43 数据管线 + 25 preprocess + 26 video_splitter + 26 第三批前半 + 26 第三批后半 + 36 第三批收尾）
+### 测试总计：237 项（`pytest tests/ -v` 实测；第四批新增：9 losses + 5 metrics + 8 train_vqvae + 8 train_transformer + 4 dataset）

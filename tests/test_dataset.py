@@ -13,8 +13,10 @@ import pytest
 import torch
 
 from src.data.dataset import (
+    BlendshapeDataset,
     MultimodalSample,
     MultimodalDataset,
+    SyntheticBlendshapeDataset,
     SyntheticMultimodalDataset,
     multimodal_collate,
 )
@@ -77,6 +79,47 @@ class TestWindows:
         _make_clip(tmp_path, "clip_003", 91)
         ds = MultimodalDataset(str(tmp_path), ["clip_003"], seq_len=90, stride=45)
         assert ds.windows == [(0, 0)]
+
+
+class TestBlendshapeDatasetFiles:
+    def test_files_param_restricts_loading(self, tmp_path: Path) -> None:
+        """files 显式列表只加载指定文件（T-5，向后兼容）。"""
+        for name in ("a", "b"):
+            np.save(
+                tmp_path / f"{name}.npy",
+                np.random.RandomState(0).uniform(0, 1, (90, 52)).astype(np.float32),
+            )
+        ds = BlendshapeDataset(
+            str(tmp_path), seq_len=90, stride=45, files=[str(tmp_path / "a.npy")]
+        )
+        assert ds.files == [str(tmp_path / "a.npy")]
+        assert len(ds) == 1
+
+    def test_window_valid_frames_short_clip(self, tmp_path: Path) -> None:
+        """短片段（38 帧）窗口 valid_frames=38（T-11）。"""
+        np.save(
+            tmp_path / "short.npy",
+            np.random.RandomState(0).uniform(0, 1, (38, 52)).astype(np.float32),
+        )
+        ds = BlendshapeDataset(str(tmp_path), seq_len=90, stride=45)
+        assert len(ds) == 1
+        assert ds.window_valid_frames(0) == 38
+
+    def test_window_valid_frames_full_window(self, tmp_path: Path) -> None:
+        """长片段（180 帧）窗口 valid_frames=seq_len。"""
+        np.save(
+            tmp_path / "long.npy",
+            np.random.RandomState(0).uniform(0, 1, (180, 52)).astype(np.float32),
+        )
+        ds = BlendshapeDataset(str(tmp_path), seq_len=90, stride=45)
+        assert len(ds) == 3
+        assert all(ds.window_valid_frames(i) == 90 for i in range(3))
+
+    def test_synthetic_window_valid_frames(self) -> None:
+        """合成数据集窗口恒为完整帧数（接口对称，T-11）。"""
+        ds = SyntheticBlendshapeDataset(num_samples=2, seq_len=90)
+        assert ds.window_valid_frames(0) == 90
+        assert ds.window_valid_frames(1) == 90
 
     def test_short_clip_single_window_padded(self, tmp_path: Path) -> None:
         """短片段：单窗口 zero-pad + valid_frames/valid_codes（决议 #13/B3-31）。"""

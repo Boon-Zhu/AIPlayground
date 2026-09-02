@@ -115,7 +115,7 @@ def velocity_consistency_loss(
 - `velocity_consistency_loss(logits, blendshape, valid_frames, vqvae, temperature=1.0)`（T-2/ADR 0004，**直通估计**）：
   1. `hard_idx = argmax(logits, dim=-1)` → `z_q_hard = vqvae.quantizer.decode_from_codes(hard_idx)`（前向真码，冻结码本）→ `(B, T, latent_dim)`
   2. `soft = F.softmax(logits / temperature, dim=-1)`；`z_q_soft = soft @ vqvae.quantizer.codebook`（反向梯度路径）
-  3. `z_q = z_q_hard + (z_q_soft - z_q_hard).detach()`（STE：前向 hard、反向 soft，与量化器内部同款）
+  3. `z_q = z_q_soft + (z_q_hard - z_q_soft).detach()`（STE：前向值 = 硬码、反向梯度经软权重，与量化器内部同款方向相反）
   4. `pred = vqvae.decoder(z_q)` → `(B, 3T, 52)`（`3T == blendshape.shape[1] == seq_len`，冻结解码，B3-21）
   5. velocity 差分后按 `valid_frames` 派生帧级掩码：位置 i（i≥1）要求帧 i 与 i-1 均有效；`loss = (L1(pred_v, target_v) * mask_v).sum() / mask_v.sum().clamp(min=1.0)`
   6. 返回 `{"velocity_consistency": loss}`；梯度经软权重路径回传 logits

@@ -36,6 +36,10 @@ CLAUDE.local.md
 /data/
 /models/
 
+# Hydra 训练运行产物（run dir 配置快照与 job 日志）
+/outputs/
+/checkpoints/
+
 # FaceIssue汇报相关素材
 FaceIssue/
 

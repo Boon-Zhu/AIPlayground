@@ -1,5 +1,20 @@
 # VQ-VAE 训练超参数（决议 #17, #20）
 # 本文件作为已确认参数的文档记录，训练脚本在第四批实现
+# 训练公共参数（阶段 1/2 共用，第四批新增）：
+#   device: cuda            # 正式训练推荐租用 RTX 4090/24GB（FP32 性价比最高，
+#                           # 见 docs/training-scripts-plan.md §九 GPU 选型建议）；
+#                           # 本地 RTX 5070Ti/12GB 可跑开发、测试与冒烟
+device: cuda
+cudnn_benchmark: true       # cuDNN 自动选最优卷积算法（VQ-VAE 卷积加速，T-13）
+data_dir: data/processed    # 真实数据根目录（含 {clip_id}/ 子目录）
+checkpoint_dir: checkpoints/
+output_dir: outputs/        # TensorBoard 与运行日志
+num_workers: 4
+log_interval: 10            # 每 N 步打印 + TensorBoard
+eval_interval: 1            # 每 N 个 epoch 验证
+resume: null                # 断点续跑：checkpoint 完整状态路径
+keep_last_epochs: 5         # 滚动保留最近 N 个完整 checkpoint（T-3）
+milestone_interval: 10      # 里程碑 checkpoint 间隔：epoch 1, 1+N, ... 永久保留；0=关闭（T-3）
 
 epochs: 100
 lr: 1e-4
@@ -22,3 +37,26 @@ loss_weights:
   l1: 1.0
   velocity: 10.0
   commitment: 0.25
+
+# 阶段 2：Transformer 训练（第四批新增，T-6 默认沿用阶段 1 值）
+transformer:
+  epochs: 100
+  lr: 1e-4
+  batch_size: 32
+  optimizer:
+    name: adamw
+    betas: [0.9, 0.999]
+    weight_decay: 1e-4
+  grad_clip_norm: 1.0
+  lr_scheduler:
+    name: cosine
+    warmup_steps: 1000
+    min_lr: 1e-6
+  loss_weights:
+    ce: 1.0
+    velocity_consistency: 1.0
+  softmax_temperature: 1.0
+  vqvae_checkpoint: models/vqvae.pt
+  splits_file: null         # JSON {"train": [...], "val": [...], "test": [...]}
+  generate_smoke_interval: 5  # 自回归冒烟频率（epoch，T-3）
+  generate_smoke_samples: 8   # 自回归冒烟验证集样本数（取前 N 个，T-3）

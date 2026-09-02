@@ -19,3 +19,13 @@ print(f'In: (1,90,52) → Recon: {out[\"reconstructed\"].shape}, Codes: {out[\"c
 "
 ```
 
+## 训练冒烟测试（第四批，无需真实数据与 GPU）
+
+```bash
+python -m src.training.train_vqvae training.epochs=1 training.batch_size=8 \
+  training.device=cpu training.num_workers=0 \
+  training.output_dir=/tmp/train_smoke/outputs training.checkpoint_dir=/tmp/train_smoke/checkpoints
+# 预期：checkpoints/vqvae/{checkpoint_epoch_1,best,vqvae_final}.pt + outputs/tb/vqvae/events.*
+```
+
+阶段 2 冒烟需 mock BERT（见 `tests/test_train_transformer.py`），正式运行在租用 GPU（RTX 4090 推荐）上执行。

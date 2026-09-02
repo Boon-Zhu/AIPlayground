@@ -1,0 +1,385 @@
+"""阶段 1 训练脚本：VQ-VAE 预训练（第四批，docs/training-scripts-plan.md §六）。
+
+数据：SyntheticBlendshapeDataset（data.synthetic.enabled=true，T-8）或真实
+BlendshapeDataset（按文件随机划分，T-5）。损失：vqvae_loss（T-4）。
+checkpoint：完整状态每 epoch + 滚动保留 + 里程碑（T-3）+ 裸 vqvae_final.pt
+（B3-21 / feature_extract 契约）。
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import os
+import random
+from pathlib import Path
+from typing import Any
+
+import hydra
+import numpy as np
+import torch
+from omegaconf import DictConfig
+from torch import nn
+from torch.utils.data import DataLoader, Dataset, Subset
+from torch.utils.tensorboard import SummaryWriter
+
+from src.data.dataset import BlendshapeDataset, SyntheticBlendshapeDataset
+from src.data.utils import resolve_device
+from src.models.vq_vae import VQVAE
+from src.training.losses import vqvae_loss
+from src.training.metrics import compute_blendshape_metrics
+
+logger = logging.getLogger(__name__)
+
+# 阶段 1 数据源：真实 BlendshapeDataset 或合成数据的 Subset 包装
+BlendshapeSource = BlendshapeDataset | Subset[torch.Tensor]
+
+
+def _window_valid_frames(ds: BlendshapeSource, idx: int) -> int:
+    """取窗口有效帧数（支持 Subset 包装，T-11）。"""
+    if isinstance(ds, Subset):
+        inner = ds.dataset
+        assert isinstance(inner, (BlendshapeDataset, SyntheticBlendshapeDataset))
+        return inner.window_valid_frames(ds.indices[idx])
+    return ds.window_valid_frames(idx)
+
+
+def _split_train_val(n: int, seed: int) -> tuple[list[int], list[int]]:
+    """按文件/样本随机划分 train/val（T-5，复用 §7.2 同款 n_val 规则）。
+
+    n≥2 时 n_val = max(1, floor(0.1·n))，否则 0；其余归 train。
+    """
+    generator = torch.Generator().manual_seed(seed)
+    perm = torch.randperm(n, generator=generator).tolist()
+    n_val = max(1, int(0.1 * n)) if n >= 2 else 0
+    return perm[n_val:], perm[:n_val]
+
+
+def _discover_blendshape_files(data_dir: str) -> list[str]:
+    """递归发现真实 Blendshape 数据文件（优先 *_blendshape.npy，兼容平铺目录）。"""
+    root = Path(data_dir)
+    files = sorted(str(p) for p in root.rglob("*_blendshape.npy"))
+    if not files:
+        files = sorted(str(p) for p in root.glob("*.npy")) + sorted(
+            str(p) for p in root.glob("*.pt")
+        )
+    if not files:
+        raise FileNotFoundError(
+            f"在 {data_dir} 中未找到 *_blendshape.npy（或平铺 .npy/.pt）文件，"
+            f"请先运行数据管线与 feature_extract"
+        )
+    return files
+
+
+def build_data(cfg: DictConfig) -> tuple[BlendshapeSource, BlendshapeSource]:
+    """构造阶段 1 train/val 数据集（T-8/T-5）。
+
+    Returns:
+        (train_dataset, val_dataset)。
+    """
+    seq_len = int(cfg.data.seq_len)
+    if cfg.data.synthetic.enabled:
+        ds: Dataset = SyntheticBlendshapeDataset(
+            num_samples=int(cfg.data.synthetic.num_samples),
+            seq_len=seq_len,
+            noise_std=float(cfg.data.synthetic.noise_std),
+            seed=int(cfg.data.synthetic.seed),
+        )
+        train_idx, val_idx = _split_train_val(len(ds), int(cfg.seed))
+        return Subset(ds, train_idx), Subset(ds, val_idx)
+
+    files = _discover_blendshape_files(str(cfg.training.data_dir))
+    train_idx, val_idx = _split_train_val(len(files), int(cfg.seed))
+    train_files = [files[i] for i in train_idx]
+    val_files = [files[i] for i in val_idx]
+    return (
+        BlendshapeDataset(
+            str(cfg.training.data_dir),
+            seq_len=seq_len,
+            stride=int(cfg.data.stride),
+            files=train_files,
+        ),
+        BlendshapeDataset(
+            str(cfg.training.data_dir),
+            seq_len=seq_len,
+            stride=int(cfg.data.stride),
+            files=val_files,
+        ),
+    )
+
+
+def build_model(cfg: DictConfig) -> VQVAE:
+    """构造 VQVAE（参数全部来自 cfg.model，决议 #10）。"""
+    return VQVAE(cfg.model)
+
+
+def build_optimizer(cfg: DictConfig, model: nn.Module) -> torch.optim.Optimizer:
+    """AdamW 优化器（决议 #20）。"""
+    tcfg = cfg.training
+    if tcfg.optimizer.name != "adamw":
+        raise ValueError(f"不支持的优化器: {tcfg.optimizer.name}（仅支持 adamw）")
+    return torch.optim.AdamW(
+        model.parameters(),
+        lr=float(tcfg.lr),
+        betas=(float(tcfg.optimizer.betas[0]), float(tcfg.optimizer.betas[1])),
+        weight_decay=float(tcfg.optimizer.weight_decay),
+    )
+
+
+def _lr_lambda(step: int, warmup: int, total: int, min_ratio: float) -> float:
+    """Warmup + Cosine 学习率因子（§6.3）。"""
+    if step < warmup:
+        return step / max(warmup, 1)
+    if total <= warmup:
+        return min_ratio
+    progress = (step - warmup) / (total - warmup)
+    return min_ratio + 0.5 * (1.0 - min_ratio) * (1.0 + math.cos(math.pi * progress))
+
+
+def build_scheduler(
+    cfg: DictConfig,
+    optimizer: torch.optim.Optimizer,
+    steps_per_epoch: int,
+) -> torch.optim.lr_scheduler.LRScheduler:
+    """Warmup + Cosine 调度器（决议 #20）。"""
+    tcfg = cfg.training
+    warmup = int(tcfg.lr_scheduler.warmup_steps)
+    total = int(tcfg.epochs) * steps_per_epoch
+    min_ratio = float(tcfg.lr_scheduler.min_lr) / float(tcfg.lr)
+    return torch.optim.lr_scheduler.LambdaLR(
+        optimizer, lr_lambda=lambda step: _lr_lambda(step, warmup, total, min_ratio)
+    )
+
+
+def train_epoch(
+    model: nn.Module,
+    loader: DataLoader,
+    optimizer: torch.optim.Optimizer,
+    scheduler: torch.optim.lr_scheduler.LRScheduler,
+    device: torch.device,
+    cfg: DictConfig,
+    writer: SummaryWriter,
+    global_step: int,
+) -> tuple[dict[str, float], int]:
+    """跑一个训练 epoch，返回各项损失均值与更新后的全局步数。"""
+    model.train()
+    sums: dict[str, float] = {
+        "total": 0.0,
+        "l1": 0.0,
+        "velocity": 0.0,
+        "commitment": 0.0,
+    }
+    n = 0
+    log_interval = int(cfg.training.log_interval)
+    for batch_idx, x in enumerate(loader):
+        x = x.to(device)
+        out = model(x)
+        loss_dict = vqvae_loss(out, x, cfg.training.loss_weights)
+        optimizer.zero_grad()
+        loss_dict["total"].backward()
+        nn.utils.clip_grad_norm_(model.parameters(), float(cfg.training.grad_clip_norm))
+        optimizer.step()
+        scheduler.step()
+
+        for key in sums:
+            sums[key] += float(loss_dict[key].item())
+        n += 1
+        global_step += 1
+
+        if log_interval > 0 and global_step % log_interval == 0:
+            lr = scheduler.get_last_lr()[0]
+            logger.info(
+                f"step {global_step} lr={lr:.2e} loss={loss_dict['total'].item():.4f}"
+            )
+            writer.add_scalar(
+                "train/loss", float(loss_dict["total"].item()), global_step
+            )
+            writer.add_scalar("train/lr", lr, global_step)
+    return {key: value / max(n, 1) for key, value in sums.items()}, global_step
+
+
+def evaluate(
+    model: nn.Module,
+    val_dataset: BlendshapeSource,
+    device: torch.device,
+    cfg: DictConfig,
+) -> dict[str, float]:
+    """阶段 1 验证：手动切批 + valid_frames 掩码（T-11）。
+
+    返回 {"loss", "mse", "mae", "velocity_mae"}；loss 为验证加权总损失（T-3）。
+    验证集为空时返回空 dict（调用方跳过 best 选择）。
+    """
+    n = len(val_dataset)
+    if n == 0:
+        return {}
+    model.eval()
+    batch_size = int(cfg.training.batch_size)
+    sums: dict[str, float] = {"loss": 0.0, "mse": 0.0, "mae": 0.0, "velocity_mae": 0.0}
+    count = 0
+    with torch.no_grad():
+        for start in range(0, n, batch_size):
+            idxs = list(range(start, min(start + batch_size, n)))
+            x = torch.stack([val_dataset[j] for j in idxs]).to(device)
+            vf = torch.tensor(
+                [_window_valid_frames(val_dataset, j) for j in idxs], dtype=torch.long
+            )
+            out = model(x)
+            loss_dict = vqvae_loss(out, x, cfg.training.loss_weights)
+            metrics = compute_blendshape_metrics(out["reconstructed"], x, vf)
+            sums["loss"] += float(loss_dict["total"].item()) * len(idxs)
+            for key, value in metrics.items():
+                sums[key] += value * len(idxs)
+            count += len(idxs)
+    return {key: value / max(count, 1) for key, value in sums.items()}
+
+
+def _save_checkpoint(path: Path, state: dict[str, Any]) -> None:
+    """原子写 checkpoint（tmp + os.replace，沿用 B3-36 风格）。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    torch.save(state, tmp)
+    os.replace(tmp, path)
+
+
+def _is_milestone(epoch: int, interval: int) -> bool:
+    """里程碑 epoch：interval>0 且 epoch ∈ {1, 1+interval, ...}（T-3）。"""
+    return interval > 0 and (epoch - 1) % interval == 0
+
+
+def _cleanup_old_checkpoints(
+    ckpt_dir: Path,
+    current_epoch: int,
+    keep_last: int,
+    milestone_interval: int,
+) -> None:
+    """滚动保留最近 keep_last 个完整 checkpoint，里程碑永久保留（T-3）。"""
+    for path in ckpt_dir.glob("checkpoint_epoch_*.pt"):
+        try:
+            epoch = int(path.stem.rsplit("_", 1)[1])
+        except (ValueError, IndexError):
+            continue
+        if epoch < current_epoch - keep_last + 1 and not _is_milestone(
+            epoch, milestone_interval
+        ):
+            path.unlink(missing_ok=True)
+
+
+def _setup_logging(log_path: Path) -> None:
+    """stdout + 文件日志（CodeStandards §八）。"""
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    log = logging.getLogger("src")
+    log.setLevel(logging.INFO)
+    fmt = logging.Formatter("%(asctime)s %(levelname)s %(message)s")
+    if not any(isinstance(h, logging.FileHandler) for h in log.handlers):
+        file_handler = logging.FileHandler(log_path, encoding="utf-8")
+        file_handler.setFormatter(fmt)
+        log.addHandler(file_handler)
+    if not any(isinstance(h, logging.StreamHandler) for h in log.handlers):
+        stream_handler = logging.StreamHandler()
+        stream_handler.setFormatter(fmt)
+        log.addHandler(stream_handler)
+
+
+def run(cfg: DictConfig) -> None:
+    """阶段 1 训练主流程（§6.2）。"""
+    torch.manual_seed(int(cfg.seed))
+    np.random.seed(int(cfg.seed))
+    random.seed(int(cfg.seed))
+    torch.backends.cudnn.benchmark = bool(cfg.training.cudnn_benchmark)
+
+    output_dir = Path(str(cfg.training.output_dir))
+    ckpt_dir = Path(str(cfg.training.checkpoint_dir)) / "vqvae"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    ckpt_dir.mkdir(parents=True, exist_ok=True)
+    _setup_logging(output_dir / "train_vqvae.log")
+
+    device = resolve_device(str(cfg.training.device))
+    model = build_model(cfg).to(device)
+    train_ds, val_ds = build_data(cfg)
+    train_loader = DataLoader(
+        train_ds,
+        batch_size=int(cfg.training.batch_size),
+        shuffle=True,
+        num_workers=int(cfg.training.num_workers),
+        drop_last=False,
+    )
+    optimizer = build_optimizer(cfg, model)
+    scheduler = build_scheduler(cfg, optimizer, len(train_loader))
+    writer = SummaryWriter(str(output_dir / "tb" / "vqvae"))
+
+    start_epoch = 1
+    if cfg.training.resume:
+        resume_path = str(cfg.training.resume)
+        if not Path(resume_path).is_file():
+            raise ValueError(f"resume checkpoint 不存在: {resume_path}")
+        state = torch.load(resume_path, weights_only=True)
+        # BERT 等冻结子模块键懒加载后才有 → 非严格加载（权重冻结，不影响训练参数）
+        model.load_state_dict(state["model_state_dict"], strict=False)
+        optimizer.load_state_dict(state["optimizer_state_dict"])
+        scheduler.load_state_dict(state["scheduler_state_dict"])
+        start_epoch = int(state["epoch"]) + 1
+        logger.info(f"从 {resume_path} 恢复，epoch={state['epoch']}")
+
+    best_val: float | None = None
+    global_step = 0
+    total_epochs = int(cfg.training.epochs)
+    logger.info(
+        f"阶段 1 训练开始：epochs={total_epochs}, train={len(train_ds)}, "
+        f"val={len(val_ds)}, device={device}"
+    )
+
+    for epoch in range(start_epoch, total_epochs + 1):
+        train_metrics, global_step = train_epoch(
+            model, train_loader, optimizer, scheduler, device, cfg, writer, global_step
+        )
+        for key, value in train_metrics.items():
+            writer.add_scalar(f"train_epoch/{key}", value, epoch)
+        logger.info(
+            f"epoch {epoch}: "
+            + ", ".join(f"{k}={v:.4f}" for k, v in train_metrics.items())
+        )
+
+        val_metrics: dict[str, float] = {}
+        if epoch % int(cfg.training.eval_interval) == 0 and len(val_ds) > 0:
+            val_metrics = evaluate(model, val_ds, device, cfg)
+            for key, value in val_metrics.items():
+                writer.add_scalar(f"val/{key}", value, epoch)
+            logger.info(
+                f"epoch {epoch} val: "
+                + ", ".join(f"{k}={v:.4f}" for k, v in val_metrics.items())
+            )
+        elif len(val_ds) == 0:
+            logger.warning("验证集为空，跳过评估与 best 选择（T-3）")
+
+        state: dict[str, Any] = {
+            "epoch": epoch,
+            "model_state_dict": model.state_dict(),
+            "optimizer_state_dict": optimizer.state_dict(),
+            "scheduler_state_dict": scheduler.state_dict(),
+            "val_metrics": val_metrics,
+        }
+        _save_checkpoint(ckpt_dir / f"checkpoint_epoch_{epoch}.pt", state)
+        _cleanup_old_checkpoints(
+            ckpt_dir,
+            epoch,
+            int(cfg.training.keep_last_epochs),
+            int(cfg.training.milestone_interval),
+        )
+        if val_metrics and (best_val is None or val_metrics["loss"] < best_val):
+            best_val = val_metrics["loss"]
+            _save_checkpoint(ckpt_dir / "best.pt", state)
+            logger.info(f"epoch {epoch}: 更新 best.pt（val loss={best_val:.4f}）")
+
+    _save_checkpoint(ckpt_dir / "vqvae_final.pt", model.state_dict())
+    writer.close()
+    logger.info("阶段 1 训练完成，已导出 vqvae_final.pt")
+
+
+@hydra.main(config_path="../../configs", config_name="config", version_base="1.3")
+def main(cfg: DictConfig) -> None:
+    """CLI 入口（CodeStandards §十二 训练脚本模板）。"""
+    run(cfg)
+
+
+if __name__ == "__main__":
+    main()

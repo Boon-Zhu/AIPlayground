@@ -1,0 +1,497 @@
+"""阶段 2 训练脚本：Fusion Transformer 训练（第四批，docs/training-scripts-plan.md §七）。
+
+数据：真实 MultimodalDataset（clip_id 粒度 80/10/10，splits_file 优先，T-1/T-10）
+或 SyntheticMultimodalDataset（T-8）。损失：离散码 CE + STE velocity 一致性
+（T-2/ADR 0004）。验证：teacher-forced 3 指标 + 码准确率 + 低频自回归冒烟（T-3）。
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import random
+from pathlib import Path
+from typing import Any, cast
+
+import hydra
+import numpy as np
+import torch
+from omegaconf import DictConfig
+from torch import nn
+from torch.utils.data import DataLoader, Subset
+from torch.utils.tensorboard import SummaryWriter
+
+from src.data.dataset import (
+    MultimodalBatch,
+    MultimodalDataset,
+    MultimodalSample,
+    SyntheticMultimodalDataset,
+    multimodal_collate,
+)
+from src.data.utils import resolve_device
+from src.models.model import BlendshapeGenerator
+from src.models.vq_vae import VQVAE
+from src.training.losses import cross_entropy_loss, velocity_consistency_loss
+from src.training.metrics import code_accuracy, compute_blendshape_metrics
+from src.training.train_vqvae import (
+    _cleanup_old_checkpoints,
+    _lr_lambda,
+    _save_checkpoint,
+    _setup_logging,
+)
+
+logger = logging.getLogger(__name__)
+
+# 阶段 2 数据源：真实 MultimodalDataset 或合成数据的 Subset 包装
+TransformerSource = MultimodalDataset | Subset[MultimodalSample]
+
+
+def discover_clip_ids(data_dir: str) -> list[str]:
+    """发现含五件套完整产物的片段（B3-27，缺失片段跳过并 WARNING）。"""
+    root = Path(data_dir)
+    if not root.is_dir():
+        raise FileNotFoundError(f"数据目录不存在: {data_dir}")
+    clip_ids: list[str] = []
+    for clip_dir in sorted(p for p in root.iterdir() if p.is_dir()):
+        clip_id = clip_dir.name
+        missing = [
+            f"{clip_id}{suffix}"
+            for suffix in MultimodalDataset._REQUIRED_FILES
+            if not (clip_dir / f"{clip_id}{suffix}").is_file()
+        ]
+        if missing:
+            logger.warning(f"{clip_id}: 缺少文件 {', '.join(missing)}，跳过（B2-12）")
+            continue
+        clip_ids.append(clip_id)
+    return clip_ids
+
+
+def load_splits(path: str, known_ids: list[str]) -> dict[str, list[str]]:
+    """读取并校验 splits 文件（T-10：未知 id 抛 ValueError，允许子集）。"""
+    if not Path(path).is_file():
+        raise FileNotFoundError(f"splits 文件不存在: {path}")
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError(f"splits 文件 {path} 顶层必须是 JSON 对象")
+    result: dict[str, list[str]] = {}
+    for key in ("train", "val", "test"):
+        value = raw.get(key)
+        if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+            raise ValueError(f"splits 文件 {path} 的 {key} 必须是非空字符串列表")
+        ids = [str(v) for v in value]
+        if not ids:
+            raise ValueError(f"splits 文件 {path} 的 {key} 不能为空")
+        if len(set(ids)) != len(ids):
+            raise ValueError(f"splits 文件 {path} 的 {key} 存在重复 id")
+        unknown = [i for i in ids if i not in known_ids]
+        if unknown:
+            raise ValueError(f"splits 文件 {path} 含未知 clip_id: {unknown}（T-10）")
+        result[key] = ids
+    return result
+
+
+def split_clip_ids(
+    clip_ids: list[str], seed: int
+) -> tuple[list[str], list[str], list[str]]:
+    """clip_id 粒度随机 80/10/10（T-1，精确切分规则见 §7.2）。"""
+    n = len(clip_ids)
+    generator = torch.Generator().manual_seed(seed)
+    perm = [clip_ids[i] for i in torch.randperm(n, generator=generator).tolist()]
+    n_val = max(1, int(0.1 * n)) if n >= 2 else 0
+    n_test = max(1, int(0.1 * n)) if n - n_val >= 2 else 0
+    n_train = n - n_val - n_test
+    return (
+        perm[:n_train],
+        perm[n_train : n_train + n_val],
+        perm[n_train + n_val :],
+    )
+
+
+def _split_indices(n: int, seed: int) -> tuple[list[int], list[int], list[int]]:
+    """合成数据样本索引 80/10/10（T-1，与 split_clip_ids 同规则）。"""
+    generator = torch.Generator().manual_seed(seed)
+    perm = torch.randperm(n, generator=generator).tolist()
+    n_val = max(1, int(0.1 * n)) if n >= 2 else 0
+    n_test = max(1, int(0.1 * n)) if n - n_val >= 2 else 0
+    n_train = n - n_val - n_test
+    return perm[:n_train], perm[n_train : n_train + n_val], perm[n_train + n_val :]
+
+
+def build_data(
+    cfg: DictConfig,
+) -> tuple[TransformerSource, TransformerSource, TransformerSource]:
+    """构造阶段 2 train/val/test 数据集（T-1/T-8）。
+
+    Returns:
+        (train_dataset, val_dataset, test_dataset)。v0.1 仅评估验证集，test 只打印规模。
+    """
+    seq_len = int(cfg.data.seq_len)
+    if cfg.data.synthetic.enabled:
+        ds = SyntheticMultimodalDataset(
+            num_samples=int(cfg.data.synthetic.num_samples),
+            seq_len=seq_len,
+            max_words=int(cfg.data.max_words),
+            codebook_size=int(cfg.model.codebook_size),
+            noise_std=float(cfg.data.synthetic.noise_std),
+            seed=int(cfg.data.synthetic.seed),
+        )
+        train_idx, val_idx, test_idx = _split_indices(len(ds), int(cfg.seed))
+        return (
+            Subset(ds, train_idx),
+            Subset(ds, val_idx),
+            Subset(ds, test_idx),
+        )
+
+    data_dir = str(cfg.training.data_dir)
+    clip_ids = discover_clip_ids(data_dir)
+    if not clip_ids:
+        raise FileNotFoundError(f"在 {data_dir} 中未发现五件套完整的片段")
+    splits_path = cfg.training.transformer.splits_file
+    if splits_path:
+        splits = load_splits(str(splits_path), clip_ids)
+        train_ids, val_ids, test_ids = (
+            splits["train"],
+            splits["val"],
+            splits["test"],
+        )
+    else:
+        train_ids, val_ids, test_ids = split_clip_ids(clip_ids, int(cfg.seed))
+
+    def _make(ids: list[str]) -> MultimodalDataset:
+        return MultimodalDataset(
+            data_dir,
+            ids,
+            seq_len=seq_len,
+            stride=int(cfg.data.stride),
+            fps=int(cfg.data.fps),
+            max_words=int(cfg.data.max_words),
+            audio_feature_dim=int(cfg.data.audio_feature_dim),
+            audio_feature_fps=float(cfg.data.audio_feature_fps),
+            max_cached_clips=int(cfg.data.max_cached_clips),
+        )
+
+    return _make(train_ids), _make(val_ids), _make(test_ids)
+
+
+def build_model(cfg: DictConfig) -> BlendshapeGenerator:
+    """构造主模型并加载 VQ-VAE checkpoint（B3-21，文件不存在抛 ValueError）。"""
+    ckpt = str(cfg.training.transformer.vqvae_checkpoint)
+    if not Path(ckpt).is_file():
+        raise ValueError(f"vqvae_checkpoint 不存在: {ckpt}")
+    vqvae = VQVAE(cfg.model)
+    generator = BlendshapeGenerator(cfg.model, vqvae)
+    generator.load_vqvae_checkpoint(ckpt)
+    return generator
+
+
+def build_optimizer(cfg: DictConfig, model: nn.Module) -> torch.optim.Optimizer:
+    """AdamW 优化器（仅可训练参数，B3-3/B3-21）。"""
+    tcfg = cfg.training.transformer
+    if tcfg.optimizer.name != "adamw":
+        raise ValueError(f"不支持的优化器: {tcfg.optimizer.name}（仅支持 adamw）")
+    params = (p for p in model.parameters() if p.requires_grad)
+    return torch.optim.AdamW(
+        params,
+        lr=float(tcfg.lr),
+        betas=(float(tcfg.optimizer.betas[0]), float(tcfg.optimizer.betas[1])),
+        weight_decay=float(tcfg.optimizer.weight_decay),
+    )
+
+
+def build_scheduler(
+    cfg: DictConfig,
+    optimizer: torch.optim.Optimizer,
+    steps_per_epoch: int,
+) -> torch.optim.lr_scheduler.LRScheduler:
+    """Warmup + Cosine 调度器（读 cfg.training.transformer.lr_scheduler）。"""
+    tcfg = cfg.training.transformer
+    warmup = int(tcfg.lr_scheduler.warmup_steps)
+    total = int(tcfg.epochs) * steps_per_epoch
+    min_ratio = float(tcfg.lr_scheduler.min_lr) / float(tcfg.lr)
+    return torch.optim.lr_scheduler.LambdaLR(
+        optimizer, lr_lambda=lambda step: _lr_lambda(step, warmup, total, min_ratio)
+    )
+
+
+def _move_batch(batch: MultimodalBatch, device: torch.device) -> MultimodalBatch:
+    """多模态 batch 张量迁移到设备（text/clip_id 保持原样）。"""
+    moved: dict[str, Any] = dict(batch)
+    for key in (
+        "audio_features",
+        "timestamps",
+        "memory_mask",
+        "codes",
+        "blendshape",
+        "valid_frames",
+        "valid_codes",
+        "start_frame",
+    ):
+        if key in moved:
+            moved[key] = moved[key].to(device)
+    return cast(MultimodalBatch, moved)
+
+
+def train_epoch(
+    model: BlendshapeGenerator,
+    loader: DataLoader,
+    optimizer: torch.optim.Optimizer,
+    scheduler: torch.optim.lr_scheduler.LRScheduler,
+    device: torch.device,
+    cfg: DictConfig,
+    writer: SummaryWriter,
+    global_step: int,
+) -> tuple[dict[str, float], int]:
+    """跑一个训练 epoch，返回损失均值与更新后的全局步数。"""
+    model.train()
+    tcfg = cfg.training.transformer
+    sums: dict[str, float] = {
+        "total": 0.0,
+        "ce": 0.0,
+        "velocity_consistency": 0.0,
+    }
+    n = 0
+    log_interval = int(cfg.training.log_interval)
+    for batch in loader:
+        batch = _move_batch(batch, device)
+        out = model.forward(
+            batch["audio_features"],
+            batch["text"],
+            batch["timestamps"],
+            batch["codes"],
+            batch["memory_mask"],
+        )
+        ce = cross_entropy_loss(out["logits"], batch["codes"], batch["valid_codes"])[
+            "ce"
+        ]
+        vel = velocity_consistency_loss(
+            out["logits"],
+            batch["blendshape"],
+            batch["valid_frames"],
+            model.vqvae,
+            float(tcfg.softmax_temperature),
+        )["velocity_consistency"]
+        total = tcfg.loss_weights.ce * ce + tcfg.loss_weights.velocity_consistency * vel
+
+        optimizer.zero_grad()
+        total.backward()
+        nn.utils.clip_grad_norm_(model.parameters(), float(tcfg.grad_clip_norm))
+        optimizer.step()
+        scheduler.step()
+
+        sums["total"] += float(total.item())
+        sums["ce"] += float(ce.item())
+        sums["velocity_consistency"] += float(vel.item())
+        n += 1
+        global_step += 1
+
+        if log_interval > 0 and global_step % log_interval == 0:
+            lr = scheduler.get_last_lr()[0]
+            logger.info(
+                f"step {global_step} lr={lr:.2e} loss={float(total.item()):.4f} "
+                f"ce={float(ce.item()):.4f} vel={float(vel.item()):.4f}"
+            )
+            writer.add_scalar("train/loss", float(total.item()), global_step)
+            writer.add_scalar("train/lr", lr, global_step)
+    return {key: value / max(n, 1) for key, value in sums.items()}, global_step
+
+
+def evaluate(
+    model: BlendshapeGenerator,
+    val_dataset: TransformerSource,
+    device: torch.device,
+    cfg: DictConfig,
+) -> dict[str, float]:
+    """阶段 2 验证：teacher-forced 解码 3 指标 + 码准确率 + 加权总 loss（T-3）。"""
+    n = len(val_dataset)
+    if n == 0:
+        return {}
+    model.eval()
+    tcfg = cfg.training.transformer
+    batch_size = int(tcfg.batch_size)
+    sums: dict[str, float] = {
+        "loss": 0.0,
+        "mse": 0.0,
+        "mae": 0.0,
+        "velocity_mae": 0.0,
+        "code_acc": 0.0,
+    }
+    count = 0
+    with torch.no_grad():
+        for start in range(0, n, batch_size):
+            idxs = list(range(start, min(start + batch_size, n)))
+            batch = _move_batch(
+                multimodal_collate([val_dataset[j] for j in idxs]), device
+            )
+            out = model.forward(
+                batch["audio_features"],
+                batch["text"],
+                batch["timestamps"],
+                batch["codes"],
+                batch["memory_mask"],
+            )
+            ce = cross_entropy_loss(
+                out["logits"], batch["codes"], batch["valid_codes"]
+            )["ce"]
+            vel = velocity_consistency_loss(
+                out["logits"],
+                batch["blendshape"],
+                batch["valid_frames"],
+                model.vqvae,
+                float(tcfg.softmax_temperature),
+            )["velocity_consistency"]
+            loss = (
+                tcfg.loss_weights.ce * ce + tcfg.loss_weights.velocity_consistency * vel
+            )
+
+            pred = model.decode_codes(out["logits"].argmax(dim=-1))
+            metrics = compute_blendshape_metrics(
+                pred, batch["blendshape"], batch["valid_frames"]
+            )
+            acc = code_accuracy(out["logits"], batch["codes"], batch["valid_codes"])
+            sums["loss"] += float(loss.item()) * len(idxs)
+            sums["mse"] += metrics["mse"] * len(idxs)
+            sums["mae"] += metrics["mae"] * len(idxs)
+            sums["velocity_mae"] += metrics["velocity_mae"] * len(idxs)
+            sums["code_acc"] += acc * len(idxs)
+            count += len(idxs)
+    return {key: value / max(count, 1) for key, value in sums.items()}
+
+
+def generate_smoke(
+    model: BlendshapeGenerator,
+    val_dataset: TransformerSource,
+    device: torch.device,
+    cfg: DictConfig,
+) -> dict[str, float]:
+    """自回归冒烟（T-3）：取验证集前 N 个样本跑 generate，返回 3 项指标。"""
+    n = len(val_dataset)
+    if n == 0:
+        return {}
+    num = min(int(cfg.training.transformer.generate_smoke_samples), n)
+    batch = _move_batch(
+        multimodal_collate([val_dataset[j] for j in range(num)]), device
+    )
+    pred = model.generate(
+        batch["audio_features"],
+        batch["text"],
+        batch["timestamps"],
+        max_codes=int(cfg.data.seq_len) // 3,
+        memory_mask=batch["memory_mask"],
+    )
+    return compute_blendshape_metrics(pred, batch["blendshape"], batch["valid_frames"])
+
+
+def run(cfg: DictConfig) -> None:
+    """阶段 2 训练主流程（§7.2）。"""
+    torch.manual_seed(int(cfg.seed))
+    np.random.seed(int(cfg.seed))
+    random.seed(int(cfg.seed))
+    torch.backends.cudnn.benchmark = bool(cfg.training.cudnn_benchmark)
+
+    tcfg = cfg.training.transformer
+    output_dir = Path(str(cfg.training.output_dir))
+    ckpt_dir = Path(str(cfg.training.checkpoint_dir)) / "transformer"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    ckpt_dir.mkdir(parents=True, exist_ok=True)
+    _setup_logging(output_dir / "train_transformer.log")
+
+    device = resolve_device(str(cfg.training.device))
+    model = build_model(cfg).to(device)
+    train_ds, val_ds, test_ds = build_data(cfg)
+    train_loader = DataLoader(
+        train_ds,
+        batch_size=int(tcfg.batch_size),
+        shuffle=True,
+        num_workers=int(cfg.training.num_workers),
+        drop_last=False,
+        collate_fn=multimodal_collate,
+    )
+    optimizer = build_optimizer(cfg, model)
+    scheduler = build_scheduler(cfg, optimizer, len(train_loader))
+    writer = SummaryWriter(str(output_dir / "tb" / "transformer"))
+
+    start_epoch = 1
+    if cfg.training.resume:
+        resume_path = str(cfg.training.resume)
+        if not Path(resume_path).is_file():
+            raise ValueError(f"resume checkpoint 不存在: {resume_path}")
+        state = torch.load(resume_path, weights_only=True)
+        # BERT 等冻结子模块键懒加载后才有 → 非严格加载（权重冻结，不影响训练参数）
+        model.load_state_dict(state["model_state_dict"], strict=False)
+        optimizer.load_state_dict(state["optimizer_state_dict"])
+        scheduler.load_state_dict(state["scheduler_state_dict"])
+        start_epoch = int(state["epoch"]) + 1
+        logger.info(f"从 {resume_path} 恢复，epoch={state['epoch']}")
+
+    best_val: float | None = None
+    global_step = 0
+    total_epochs = int(tcfg.epochs)
+    smoke_interval = int(tcfg.generate_smoke_interval)
+    logger.info(
+        f"阶段 2 训练开始：epochs={total_epochs}, train={len(train_ds)}, "
+        f"val={len(val_ds)}, test={len(test_ds)}, device={device}"
+    )
+
+    for epoch in range(start_epoch, total_epochs + 1):
+        train_metrics, global_step = train_epoch(
+            model, train_loader, optimizer, scheduler, device, cfg, writer, global_step
+        )
+        for key, value in train_metrics.items():
+            writer.add_scalar(f"train_epoch/{key}", value, epoch)
+        logger.info(
+            f"epoch {epoch}: "
+            + ", ".join(f"{k}={v:.4f}" for k, v in train_metrics.items())
+        )
+
+        val_metrics: dict[str, float] = {}
+        if epoch % int(cfg.training.eval_interval) == 0 and len(val_ds) > 0:
+            val_metrics = evaluate(model, val_ds, device, cfg)
+            for key, value in val_metrics.items():
+                writer.add_scalar(f"val/{key}", value, epoch)
+            logger.info(
+                f"epoch {epoch} val: "
+                + ", ".join(f"{k}={v:.4f}" for k, v in val_metrics.items())
+            )
+            if smoke_interval > 0 and epoch % smoke_interval == 0:
+                smoke = generate_smoke(model, val_ds, device, cfg)
+                for key, value in smoke.items():
+                    writer.add_scalar(f"val/generate_{key}", value, epoch)
+                logger.info(
+                    f"epoch {epoch} generate 冒烟: "
+                    + ", ".join(f"{k}={v:.4f}" for k, v in smoke.items())
+                )
+        elif len(val_ds) == 0:
+            logger.warning("验证集为空，跳过评估、冒烟与 best 选择（T-3）")
+
+        state: dict[str, Any] = {
+            "epoch": epoch,
+            "model_state_dict": model.state_dict(),
+            "optimizer_state_dict": optimizer.state_dict(),
+            "scheduler_state_dict": scheduler.state_dict(),
+            "val_metrics": val_metrics,
+        }
+        _save_checkpoint(ckpt_dir / f"checkpoint_epoch_{epoch}.pt", state)
+        _cleanup_old_checkpoints(
+            ckpt_dir,
+            epoch,
+            int(cfg.training.keep_last_epochs),
+            int(cfg.training.milestone_interval),
+        )
+        if val_metrics and (best_val is None or val_metrics["loss"] < best_val):
+            best_val = val_metrics["loss"]
+            _save_checkpoint(ckpt_dir / "best.pt", state)
+            logger.info(f"epoch {epoch}: 更新 best.pt（val loss={best_val:.4f}）")
+
+    _save_checkpoint(ckpt_dir / "generator_final.pt", model.state_dict())
+    writer.close()
+    logger.info("阶段 2 训练完成，已导出 generator_final.pt")
+
+
+@hydra.main(config_path="../../configs", config_name="config", version_base="1.3")
+def main(cfg: DictConfig) -> None:
+    """CLI 入口（CodeStandards §十二 训练脚本模板）。"""
+    run(cfg)
+
+
+if __name__ == "__main__":
+    main()

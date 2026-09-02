@@ -20,6 +20,10 @@
 
 设计决议见 [docs/multimodal-dataset-plan.md](../../docs/multimodal-dataset-plan.md)（B3-25…B3-36）。
 
+## 第四批（训练脚本）✅ | 2026-08-31
+
+设计决议见 [docs/training-scripts-plan.md](../../docs/training-scripts-plan.md)（T-1…T-13）；GPU 选型（T-13，推荐 RTX 4090）与 STE 损失（ADR 0004）见 [docs/ADR.md](../../docs/ADR.md)。
+
 ## 已完成文件
 
 | 文件 | 内容 |
@@ -42,7 +46,11 @@
 | `configs/model/default.yaml` | VQ-VAE 超参数 + 共享 d_model（B3-22）+ audio_encoder/text_encoder/alignment/fusion 四节（B3-7/B3-22） |
 | `configs/data/default.yaml` | 数据参数（30 FPS, seq_len=90, stride=45, 合成数据配置）+ 多模态契约（max_words / audio_feature_dim / audio_feature_fps / max_cached_clips） |
 | `configs/pipeline/default.yaml` | 管线参数（blendshape_extract / asr_align / text_summarize / preprocess / video_splitter 五节） |
-| `configs/training/default.yaml` | 训练参数（epochs=100, lr=1e-4, AdamW, cosine scheduler）— 桥接代码留待第四批 |
+| `configs/training/default.yaml` | 训练参数：公共键（device/cuda、cudnn_benchmark、data_dir/checkpoint_dir/output_dir、resume、keep_last_epochs/milestone_interval）+ 阶段 1（epochs=100, lr=1e-4, AdamW, cosine）+ `transformer:` 阶段 2 子节（T-6/T-9/T-13） |
+| `src/training/losses.py` | `vqvae_loss`（L1 + velocity L1 + commitment，T-4）/ `cross_entropy_loss`（valid_codes 掩码，B3-31）/ `velocity_consistency_loss`（STE，T-2/ADR 0004） |
+| `src/training/metrics.py` | `compute_blendshape_metrics`（MSE/MAE/Velocity MAE，valid_frames 掩码，T-11）+ `code_accuracy` |
+| `src/training/train_vqvae.py` | 阶段 1 训练脚本：合成/真实数据（T-5/T-8）、warmup+cosine、TensorBoard、完整状态 checkpoint + 滚动/里程碑保留（T-3）+ 裸 vqvae_final.pt（B3-21） |
+| `src/training/train_transformer.py` | 阶段 2 训练脚本：clip_id 划分 + splits 文件 fail-fast（T-1/T-10）、teacher-forced 评估 + 自回归冒烟（T-3）、best 按验证加权总 loss、裸 generator_final.pt |
 | `tests/test_vq_vae.py` | 19 项测试（形状 / 量化 / EMA / 码本使用率 / 梯度流 / 合成数据） |
 | `tests/test_blendshape_extract.py` | 18 项测试（输出形状 / 值域 / 缺失帧 / 多人脸 / N2 间隙 / 文件 I/O / CLI） |
 | `tests/test_asr_align.py` | 12 项测试（输出格式 / N12 命名 / N7 score / 时间单调 / 文件 I/O / CLI） |
@@ -56,6 +64,12 @@
 | `tests/test_model.py` | 15 项测试（forward 形状 / 教师强制 / 冻结 / checkpoint / generate / 插值一致性 / memory_mask 透传） |
 | `tests/test_dataset.py` | 22 项测试（窗口对齐 / valid_codes / 时间戳过滤 / 音频切片 / LRU / collate memory_mask / 合成数据） |
 | `tests/test_feature_extract.py` | 11 项测试（产物形状 / T%3 截尾 / 原子写入 / 续跑 / force / 错误隔离 / CLI） |
+| `tests/test_losses.py` | 9 项测试（vqvae_loss 数值 / CE 掩码 / STE 前向硬解码与反向软梯度 / 帧级掩码 / 温度 / 冻结解码器） |
+| `tests/test_metrics.py` | 5 项测试（MSE/MAE/Velocity MAE 已知值 / 掩码 / 码准确率） |
+| `tests/test_train_vqvae.py` | 8 项测试（合成跑通 + checkpoint / resume / 滚动与里程碑保留 / 空验证集 / 真实文件划分 / 确定性） |
+| `tests/test_train_transformer.py` | 8 项测试（合成跑通 + checkpoint / resume / vqvae_checkpoint 校验 / 冒烟指标 / discover / splits fail-fast / 精确划分） |
+| `tests/test_dataset.py` | 22→26 项（新增 `files` 参数 + `window_valid_frames`，T-5/T-11） |
+| `docs/training-scripts-plan.md` | 第四批实现计划 + 13 项决议（T-1…T-13） |
 | `docs/multimodal-dataset-plan.md` | 多模态 Dataset 实现计划 + 12 项决议（B3-25…B3-36） |
 | `requirements.txt` | 新增 transformers>=4.50, mediapipe, opencv-python, httpx, qwen-asr, openai, torchaudio, soundfile, librosa, demucs, tqdm, scipy, av |
 | `requirements-dev.txt` | 新增 pytest-mock、pyright[nodejs] |
@@ -66,7 +80,7 @@
 1. ~~VQ-VAE + Dataset~~ ✅
 2. ~~数据管线（MediaPipe 提取、ASR 对齐、LLM 摘要）~~ ✅
 3. ~~多模态 Dataset~~（§10.5.1 次序 3）✅
-4. **训练脚本**（损失函数、评估指标、训练循环）
+4. ~~训练脚本~~（损失函数、评估指标、训练循环）✅
 5. **推理 API + 后处理**
 
-### 测试总计：201 项（19 VQ-VAE + 43 数据管线 + 25 preprocess + 26 video_splitter + 26 第三批前半 + 26 第三批后半 + 36 第三批收尾）
+### 测试总计：237 项（`pytest tests/ -v` 实测；第四批新增：9 losses + 5 metrics + 8 train_vqvae + 8 train_transformer + 4 dataset）

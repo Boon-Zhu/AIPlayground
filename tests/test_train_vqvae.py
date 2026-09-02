@@ -1,0 +1,177 @@
+"""阶段 1 训练脚本测试（第四批）：合成数据跑通 / checkpoint / resume /
+滚动与里程碑保留 / 真实文件划分 / 空验证集。
+
+策略：CPU、num_workers=0、warmup_steps=0，epochs=1（T-12），断言产物与
+loss 有限，不断言收敛。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+import torch
+from omegaconf import DictConfig, OmegaConf
+
+from src.data.dataset import BlendshapeDataset
+from src.models.vq_vae import VQVAE
+from src.training.train_vqvae import build_data, run
+
+
+def _make_cfg(
+    tmp_path: Path,
+    *,
+    synthetic: bool = True,
+    num_samples: int = 8,
+    epochs: int = 1,
+    batch_size: int = 4,
+    keep_last: int = 5,
+    milestone: int = 10,
+    resume: str | None = None,
+) -> DictConfig:
+    return OmegaConf.create(
+        {
+            "seed": 42,
+            "model": {
+                "n_blendshape": 52,
+                "latent_dim": 256,
+                "codebook_size": 512,
+                "commitment_cost": 0.25,
+                "ema_decay": 0.99,
+                "ema_epsilon": 1e-5,
+                "activation": "gelu",
+            },
+            "data": {
+                "blendshape_dim": 52,
+                "fps": 30,
+                "seq_len": 90,
+                "stride": 45,
+                "synthetic": {
+                    "enabled": synthetic,
+                    "num_samples": num_samples,
+                    "noise_std": 0.02,
+                    "seed": 42,
+                },
+            },
+            "training": {
+                "device": "cpu",
+                "cudnn_benchmark": True,
+                "data_dir": str(tmp_path),
+                "checkpoint_dir": str(tmp_path / "checkpoints"),
+                "output_dir": str(tmp_path / "outputs"),
+                "num_workers": 0,
+                "log_interval": 1,
+                "eval_interval": 1,
+                "resume": resume,
+                "keep_last_epochs": keep_last,
+                "milestone_interval": milestone,
+                "epochs": epochs,
+                "lr": 1e-3,
+                "batch_size": batch_size,
+                "optimizer": {
+                    "name": "adamw",
+                    "betas": [0.9, 0.999],
+                    "weight_decay": 1e-4,
+                },
+                "grad_clip_norm": 1.0,
+                "lr_scheduler": {
+                    "name": "cosine",
+                    "warmup_steps": 0,
+                    "min_lr": 1e-6,
+                },
+                "loss_weights": {"l1": 1.0, "velocity": 10.0, "commitment": 0.25},
+            },
+        }
+    )
+
+
+def _make_blendshape_file(path: Path, t_frames: int) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    np.save(
+        path,
+        np.random.RandomState(0).uniform(0, 1, (t_frames, 52)).astype(np.float32),
+    )
+
+
+class TestRun:
+    def test_synthetic_run_produces_checkpoints(self, tmp_path: Path) -> None:
+        """合成数据 epochs=1：三个 checkpoint 产物存在，裸导出可加载。"""
+        cfg = _make_cfg(tmp_path)
+        run(cfg)
+        ckpt_dir = Path(cfg.training.checkpoint_dir) / "vqvae"
+        assert (ckpt_dir / "checkpoint_epoch_1.pt").is_file()
+        assert (ckpt_dir / "best.pt").is_file()
+        final = ckpt_dir / "vqvae_final.pt"
+        assert final.is_file()
+        fresh = VQVAE(cfg.model)
+        fresh.load_state_dict(torch.load(final, weights_only=True))
+
+    def test_resume_continues_epoch(self, tmp_path: Path) -> None:
+        """从 checkpoint_epoch_1.pt 恢复后续训练。"""
+        cfg = _make_cfg(tmp_path, epochs=1)
+        run(cfg)
+        ckpt_dir = Path(cfg.training.checkpoint_dir) / "vqvae"
+        cfg2 = _make_cfg(
+            tmp_path,
+            epochs=2,
+            resume=str(ckpt_dir / "checkpoint_epoch_1.pt"),
+        )
+        run(cfg2)
+        assert (ckpt_dir / "checkpoint_epoch_2.pt").is_file()
+
+    def test_rolling_cleanup_without_milestone(self, tmp_path: Path) -> None:
+        """keep_last=1、无里程碑：epoch 3 后仅保留最近 1 个。"""
+        cfg = _make_cfg(tmp_path, epochs=3, keep_last=1, milestone=0)
+        run(cfg)
+        ckpt_dir = Path(cfg.training.checkpoint_dir) / "vqvae"
+        assert not (ckpt_dir / "checkpoint_epoch_1.pt").exists()
+        assert not (ckpt_dir / "checkpoint_epoch_2.pt").exists()
+        assert (ckpt_dir / "checkpoint_epoch_3.pt").is_file()
+
+    def test_milestone_kept_after_cleanup(self, tmp_path: Path) -> None:
+        """keep_last=1、milestone_interval=2：epoch 1 里程碑保留，epoch 2 删除。"""
+        cfg = _make_cfg(tmp_path, epochs=3, keep_last=1, milestone=2)
+        run(cfg)
+        ckpt_dir = Path(cfg.training.checkpoint_dir) / "vqvae"
+        assert (ckpt_dir / "checkpoint_epoch_1.pt").is_file()
+        assert not (ckpt_dir / "checkpoint_epoch_2.pt").exists()
+        assert (ckpt_dir / "checkpoint_epoch_3.pt").is_file()
+
+    def test_empty_val_skips_best(self, tmp_path: Path) -> None:
+        """合成 1 样本 → val 为空：跳过评估与 best，仅保留 final。"""
+        cfg = _make_cfg(tmp_path, num_samples=1)
+        run(cfg)
+        ckpt_dir = Path(cfg.training.checkpoint_dir) / "vqvae"
+        assert not (ckpt_dir / "best.pt").exists()
+        assert (ckpt_dir / "vqvae_final.pt").is_file()
+
+
+class TestBuildData:
+    def test_real_files_split_3_to_2_1(self, tmp_path: Path) -> None:
+        """3 个真实文件 → train 2 / val 1（T-5 精确规则）。"""
+        for name in ("a", "b", "c"):
+            _make_blendshape_file(tmp_path / f"{name}_blendshape.npy", 90)
+        cfg = _make_cfg(tmp_path, synthetic=False)
+        train_ds, val_ds = build_data(cfg)
+        assert len(train_ds) == 2
+        assert len(val_ds) == 1
+
+    def test_split_deterministic(self, tmp_path: Path) -> None:
+        """同 seed 划分可复现。"""
+        for name in ("a", "b", "c", "d"):
+            _make_blendshape_file(tmp_path / f"{name}_blendshape.npy", 90)
+        cfg = _make_cfg(tmp_path, synthetic=False)
+        train1, val1 = build_data(cfg)
+        train2, val2 = build_data(cfg)
+        assert isinstance(train1, BlendshapeDataset)
+        assert isinstance(train2, BlendshapeDataset)
+        assert isinstance(val1, BlendshapeDataset)
+        assert isinstance(val2, BlendshapeDataset)
+        assert train1.files == train2.files
+        assert val1.files == val2.files
+
+    def test_missing_files_raises(self, tmp_path: Path) -> None:
+        cfg = _make_cfg(tmp_path, synthetic=False)
+        with pytest.raises(FileNotFoundError, match="未找到"):
+            build_data(cfg)

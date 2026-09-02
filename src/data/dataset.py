@@ -65,21 +65,27 @@ class BlendshapeDataset(Dataset[torch.Tensor]):
         data_dir: str,
         seq_len: int = 90,
         stride: int = 45,
+        files: list[str] | None = None,
     ) -> None:
         """
         Args:
             data_dir: 包含 .npy 和 .pt 文件的数据目录。
             seq_len: 滑动窗口长度（帧数），默认 90（3 秒 @ 30 FPS）。
             stride: 滑动窗口步长（帧数），默认 45（50% overlap）。
+            files: 显式数据文件列表（T-5，阶段 1 按文件划分 train/val）；
+                为 None 时保持目录 glob 行为（向后兼容）。
         """
         self.seq_len = seq_len
         self.stride = stride
 
-        # 收集所有数据文件
-        self.files: list[str] = sorted(
-            glob.glob(os.path.join(data_dir, "*.npy"))
-            + glob.glob(os.path.join(data_dir, "*.pt"))
-        )
+        # 收集所有数据文件（显式列表优先，否则目录 glob）
+        if files is None:
+            self.files = sorted(
+                glob.glob(os.path.join(data_dir, "*.npy"))
+                + glob.glob(os.path.join(data_dir, "*.pt"))
+            )
+        else:
+            self.files = sorted(files)
         if not self.files:
             raise FileNotFoundError(f"在 {data_dir} 中未找到 .npy 或 .pt 文件")
 
@@ -147,6 +153,18 @@ class BlendshapeDataset(Dataset[torch.Tensor]):
             window = np.pad(window, pad_width, mode="constant", constant_values=0.0)
 
         return torch.from_numpy(window.copy()).float()
+
+    def window_valid_frames(self, idx: int) -> int:
+        """返回第 idx 个窗口的有效帧数（T-11，评估掩码用）。
+
+        Args:
+            idx: 窗口索引（与 __getitem__ 相同）。
+        Returns:
+            min(seq_len, T - start)，短片段 zero-pad 区不计入。
+        """
+        file_idx, start = self.windows[idx]
+        T = self._get_file(file_idx).shape[0]
+        return min(self.seq_len, T - start)
 
 
 class SyntheticBlendshapeDataset(Dataset[torch.Tensor]):
@@ -217,6 +235,10 @@ class SyntheticBlendshapeDataset(Dataset[torch.Tensor]):
             Blendshape 序列 (seq_len, 52) 的 FloatTensor，值域 [0, 1]。
         """
         return self.data[idx]
+
+    def window_valid_frames(self, idx: int) -> int:
+        """合成样本窗口恒为完整帧数（与 BlendshapeDataset 接口对称，T-11）。"""
+        return self.seq_len
 
 
 class MultimodalDataset(Dataset[MultimodalSample]):

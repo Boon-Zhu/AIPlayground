@@ -6,3 +6,8 @@ defaults:
   - _self_
 
 seed: 42
+
+# 训练脚本保持启动目录为 cwd（data_dir/checkpoint_dir/output_dir 相对路径解析）
+hydra:
+  job:
+    chdir: false

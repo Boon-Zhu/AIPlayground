@@ -27,9 +27,16 @@ python -m src.data.feature_extract data/processed/ --vqvae-checkpoint models/vqv
 python -m src.data.video_splitter segments.json -o data/raw/  # 视频切分（源在 manifest 内指定，Q13）
 ```
 
-## 训练（Hydra 驱动）— 第四批实现
+## 训练（Hydra 驱动）
 
 ```bash
-python -m src.training.train_vqvae       # 阶段1：VQ-VAE 预训练
-python -m src.training.train_transformer # 阶段2：Transformer 训练
+python -m src.training.train_vqvae       # 阶段1：VQ-VAE 预训练（合成数据默认）
+python -m src.training.train_transformer # 阶段2：Transformer 训练（需 models/vqvae.pt）
+
+# 常用覆盖（Hydra 组合后键位于 training 组下）
+python -m src.training.train_vqvae training.epochs=1 training.batch_size=8 \
+  training.device=cpu training.num_workers=0   # 冒烟（合成数据）
+python -m src.training.train_vqvae training.resume=checkpoints/vqvae/checkpoint_epoch_10.pt
 ```
+
+训练默认配置与 GPU 选型建议见 [docs/training-scripts-plan.md](../docs/training-scripts-plan.md)（T-13：推荐 RTX 4090/24GB）。

@@ -18,3 +18,5 @@ demucs>=4.0          # 人声分离
 tqdm>=4.65           # 进度条
 scipy>=1.10          # 帧插值
 av                   # 音视频 I/O（PyAV）
+# 第四批：训练脚本
+tensorboard          # 实验可视化（CodeStandards §八）
