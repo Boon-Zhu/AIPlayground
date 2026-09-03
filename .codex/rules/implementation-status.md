@@ -42,6 +42,9 @@
 | `src/data/text_summarize.py` | `LLMTextSummarizer` — DeepSeek API → {emotion, traits, context}，同步 httpx + 指数退避重试 |
 | `src/data/preprocess.py` | `ClipPreprocessor` — 批量编排器，PyAV 音轨提取 + demucs 人声分离 + OpenCV 帧率重采样 + 三脚本串联 + 断点续跑 + LLM 线程池并发 |
 | `src/data/video_splitter.py` | `VideoSplitter` — PyAV stream copy → {clip_id}/（video.mp4 + transcript.txt + context.json），2 层源优先级（Q13），B2-12 错误隔离 + Q4 失败清理 |
+| `src/data/ch_sims_import.py` | `ChSimsImporter` — CH-SIMS v2 → data/raw 整理（C-1…C-9）：溯源复合 clip_id（ADR 0005）+ 硬链接 + ffprobe 预检 + allowlist legacy 清理 + 幂等/force/dry-run + 报告 JSON + CLI |
+| `tests/test_ch_sims_import.py` | 13 项测试（产物/硬链接 / 垃圾计数 / 幂等 / force / corrupt / 预检 fail-fast / 清理语义 / dry-run / CLI 退出码） |
+| `docs/ch-sims-import-plan.md` | CH-SIMS v2 导入实现计划 + 9 项决议（C-1…C-9）；ADR 0005 见 docs/ADR.md |
 | `configs/config.yaml` | Hydra 入口，引用 model/data/pipeline/training |
 | `configs/model/default.yaml` | VQ-VAE 超参数 + 共享 d_model（B3-22）+ audio_encoder/text_encoder/alignment/fusion 四节（B3-7/B3-22） |
 | `configs/data/default.yaml` | 数据参数（30 FPS, seq_len=90, stride=45, 合成数据配置）+ 多模态契约（max_words / audio_feature_dim / audio_feature_fps / max_cached_clips） |
@@ -83,4 +86,4 @@
 4. ~~训练脚本~~（损失函数、评估指标、训练循环）✅
 5. **推理 API + 后处理**
 
-### 测试总计：237 项（`pytest tests/ -v` 实测；第四批新增：9 losses + 5 metrics + 8 train_vqvae + 8 train_transformer + 4 dataset）
+### 测试总计：250 项（`pytest tests/ -v` 实测；CH-SIMS 导入新增：13 test_ch_sims_import）

@@ -33,3 +33,11 @@ Fusion Transformer 选用 6 层 Decoder（d_model=512, n_heads=8, dim_ff=2048）
 ModelConstruction §10.3 要求阶段 2 附带 velocity 一致性损失（权重 1.0），但直接对 logits 做 `softmax(logits/t) @ 冻结码本 → 冻结 VQ-VAE 解码` 时，温度 1.0 的 softmax 平均化使解码输出接近常数（实测输出标准差 ~0.007、回传梯度 ~1e-10），辅助损失不提供学习信号。因此采用与 VQ-VAE 量化器同款的**直通估计**：前向用 `argmax` 离散码经冻结 VQ-VAE 解码得到真实重建（velocity 数值有意义），反向用 softmax 权重路径回传梯度到 logits。
 
 **Considered Options**: Gumbel-softmax + 温度退火（梯度更平滑但需额外调度、复杂度高，否决）；仅 CE 主损失（违反已确认的损失目标，否决）。
+
+---
+
+# ADR 0005: data/raw clip_id 采用「数据集前缀 + 来源 ID」溯源命名
+
+多个数据集将陆续汇入同一 `data/raw/` 根目录（CH-SIMS v2.0 首批 4403 条，后续 CN-CVS 等），而 clip_id 是贯穿 raw → processed 产物文件名 → 数据划分的主键。因此导入生成的 clip_id 采用 `{数据集前缀}_{video_id}_{clip_id}`（如 `cs2_video_0001_0001`），全局唯一、来源可反推，裸顺序编号不再使用。情绪标注与官方划分（mode）保持单一来源 `meta.csv`，需要时按 clip_id 反查 join；raw 目录只保留管线消费的最小文件（video.mp4 + transcript.txt）。
+
+**Considered Options**: 裸 4 位顺序编号（风格与既有冒烟数据一致，但无溯源、多数据集必然冲突）；顺序编号 + manifest 映射（需长期维护额外映射产物，且 ID 本身不表达来源，否决）。

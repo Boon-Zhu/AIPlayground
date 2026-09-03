@@ -50,3 +50,15 @@ preprocess:
 video_splitter:
   output_dir: "data/raw"               # {clip_id}/ 的父目录
   clip_id_template: "clip_{:04d}"      # 缺省 clip_id 生成模板（决策3）
+
+ch_sims:
+  # CH-SIMS v2 导入（docs/ch-sims-import-plan.md，决策 C-1…C-9）
+  meta_csv: "data/ch-simsv2s/meta.csv"
+  raw_root: "data/ch-simsv2s/Raw"
+  output_dir: "data/raw"
+  processed_dir: "data/processed"
+  id_prefix: "cs2"
+  cleanup_legacy: true
+  force: false
+  ffprobe_workers: 8                  # 预检并行 ffprobe 线程数（C-7）
+  ffprobe_timeout: 10.0               # 单条 ffprobe 超时（秒）
