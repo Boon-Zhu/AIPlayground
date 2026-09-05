@@ -44,12 +44,13 @@ python -m src.training.train_transformer # 阶段2：Transformer 训练
 |--------|------|---------|
 | [CONTEXT.md](CONTEXT.md) | **领域术语表**（中英文标准映射） | **任何新文件/变量/类命名前必须查阅** |
 | [docs/CodeStandards.md](docs/CodeStandards.md) | 代码规范（目录结构、配置、类型注解、命名、Git、测试） | 编写任何代码前 |
-| [docs/ADR.md](docs/ADR.md) | 架构决策记录（3 条 ADR） | 涉及架构选型或变更时 |
+| [docs/ADR.md](docs/ADR.md) | 架构决策记录（6 条 ADR） | 涉及架构选型或变更时 |
 | [docs/ModelConstruction.md](docs/ModelConstruction.md) | 完整架构设计、模块规格、训练策略 | 理解模块边界或训练流程时 |
 | [docs/vq-vae-plan.md](docs/vq-vae-plan.md) | VQ-VAE 实现计划 + 22 项 Grilling 决议 | 修改 VQ-VAE 或查阅设计决策时 |
 | [docs/MediaPipe-plan.md](docs/MediaPipe-plan.md) | 数据管线实现计划 + 33 项 Grilling 决议 | 修改数据管线或查阅设计决策时 |
 | [docs/video-splitter-plan.md](docs/video-splitter-plan.md) | 视频切分实现计划 + 13 项 Grilling 决议 | 修改 video_splitter 或查阅设计决策时 |
 | [docs/multimodal-dataset-plan.md](docs/multimodal-dataset-plan.md) | 多模态 Dataset 实现计划 + 12 项决议（B3-25…B3-36） | 修改多模态 Dataset 或数据产物时 |
+| [docs/emotiontalk-import-plan.md](docs/emotiontalk-import-plan.md) | EmotionTalk 导入实现计划 + Grilling 决议（E-1…） | 修改 EmotionTalk 导入或 data/raw 契约时 |
 
 ### ⚠️ CONTEXT.md —— 命名唯一权威来源
 

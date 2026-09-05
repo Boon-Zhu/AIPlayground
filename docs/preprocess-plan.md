@@ -105,7 +105,8 @@ Optional:
 data/raw/{clip_id}/
 ├── video.mp4            # 原始视频（任意分辨率/帧率）
 ├── transcript.txt       # 台词文本（UTF-8）
-└── context.json         # 结构化上下文
+├── audio.wav            # 可选（ADR-0006）：独立语音源，存在时音频链路优先
+└── context.json         # 可选（B2-5）：结构化上下文
     {
       "current_line": "角色正在说的台词",
       "dialogue_context": "前后2-3句对白，带说话人标签",

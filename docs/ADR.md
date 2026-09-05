@@ -41,3 +41,11 @@ ModelConstruction §10.3 要求阶段 2 附带 velocity 一致性损失（权重
 多个数据集将陆续汇入同一 `data/raw/` 根目录（CH-SIMS v2.0 首批 4403 条，后续 CN-CVS 等），而 clip_id 是贯穿 raw → processed 产物文件名 → 数据划分的主键。因此导入生成的 clip_id 采用 `{数据集前缀}_{video_id}_{clip_id}`（如 `cs2_video_0001_0001`），全局唯一、来源可反推，裸顺序编号不再使用。情绪标注与官方划分（mode）保持单一来源 `meta.csv`，需要时按 clip_id 反查 join；raw 目录只保留管线消费的最小文件（video.mp4 + transcript.txt）。
 
 **Considered Options**: 裸 4 位顺序编号（风格与既有冒烟数据一致，但无溯源、多数据集必然冲突）；顺序编号 + manifest 映射（需长期维护额外映射产物，且 ID 本身不表达来源，否决）。
+
+---
+
+# ADR 0006: raw clip 可携带可选 audio.wav，preprocess 优先作为语音源
+
+data/raw 的消费契约原为「每 clip 目录含 `video.mp4`（带音轨，供 ASR 对齐）+ `transcript.txt`」（video_splitter G-P1 / CH-SIMS C 系列）。EmotionTalk 的 mp4 视频音轨为**静音占位**（实测 mean ≈ −38.7dB），真实语音仅存在于配套独立 WAV（44.1kHz 双声道、PCM s16le）；若为维持单一文件契约而 mux wav 进 mp4，需对 19,250 个视频重编码（数小时 + ~20G 额外磁盘），违背导入「硬链接、零拷贝、源媒体无损」的整理哲学。因此扩展契约：**`audio.wav` 为可选的语音源文件**，preprocess 音频链路在 clip 目录存在 `audio.wav` 时以它为源，否则回退 `video.mp4` 音轨（既有 CH-SIMS clip 行为不变）。`video.mp4` 仍为画面强制件（blendshape 源），`transcript.txt` 契约不变。
+
+**Considered Options**: ffmpeg mux wav 入 mp4 保持单一文件契约（下游零改动，但需批量重编码、占额外磁盘、引入转码失败面）；接受静音轨 + ASR 直接改用 Audio 模态 wav（产物名义混乱、video.mp4 带音轨语义失真，否决）；扩展为可选 `audio.wav`（实测 `video.mp4` 音轨全库仅 `_extract_audio` 一处消费，改动集中在音频源解析，回归面小）。
