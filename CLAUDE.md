@@ -1,5 +1,7 @@
 # CLAUDE.md
 
+> ⚠️ **维护状态（2026-09-05）**：本文件与 `.claude/` 已暂停维护，内容可能滞后。规范以 [AGENTS.md](AGENTS.md) 与 `.codex/rules/` 为唯一权威；恢复使用 Claude Code 时再一次性同步更新。
+
 本文件为 Claude Code 在本仓库中工作时提供指导。
 
 ## 项目概述

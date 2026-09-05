@@ -1,10 +1,16 @@
 # AGENTS.md
 
-本文件为 Codex 在本仓库中工作时提供指导（对应 Claude Code 的 `CLAUDE.md`，两者需保持同步）。通用规则按模块拆分存放于 `.codex/rules/`，本文件只保留核心约定与索引；开始工作前按需阅读对应模块。
+本文件为 Codex 在本仓库中工作时提供指导（原与 Claude Code 的 `CLAUDE.md` 双向同步，2026-09-05 起 Claude 侧暂停维护，见 [Codex 工作约定](#codex-工作约定)）。通用规则按模块拆分存放于 `.codex/rules/`，本文件只保留核心约定与索引；开始工作前按需阅读对应模块。
 
 ## 项目概述
 
-基于 Transformer 的表情生成 AI —— 输入**语音音频 + 台词文本（含角色上下文）**，输出 **Apple ARKit 52 维 Blendshape** 面部表情参数。v0.1 范围：仅中文、单人、写实风格、离线推理。当前开发环境为wsl2下的Ubuntu系统。
+基于 Transformer 的表情生成 AI —— 输入**语音音频 + 台词文本（含角色上下文）**，输出 **Apple ARKit 52 维 Blendshape** 面部表情参数。v0.1 范围：仅中文、单人、写实风格、离线推理。
+
+## 开发环境
+
+- **平台**：WSL2 下 Ubuntu（2026-09-05 确认）。项目与 `.venv` 放在 Linux 文件系统内，不要以 `/mnt/c` 路径运行训练或大批量 I/O
+- **网络**：默认中国大陆直连，未配置代理/镜像。**默认不启用代理**；下载优先用已验证镜像，官方源失败且需要代理时**先停下通知用户**
+- **规范**：WSL2 / 网络细节与已验证下载源清单见 [.codex/rules/development-environment.md](.codex/rules/development-environment.md)
 
 ## 架构
 
@@ -28,6 +34,7 @@
 | [docs/emotiontalk-import-plan.md](docs/emotiontalk-import-plan.md) | EmotionTalk 导入计划 + Grilling 决议（E-1…） | 修改 EmotionTalk 导入或 data/raw 契约时 |
 | [.codex/rules/project-structure.md](.codex/rules/project-structure.md) | 目录结构 | 定位文件/模块时 |
 | [.codex/rules/development-commands.md](.codex/rules/development-commands.md) | 开发命令（lint / test / CLI / 训练） | 执行任何命令前 |
+| [.codex/rules/development-environment.md](.codex/rules/development-environment.md) | 开发环境：WSL2、网络/代理策略、已验证下载源 | 涉及下载/联网或环境相关操作前 |
 | [.codex/rules/implementation-status.md](.codex/rules/implementation-status.md) | 实现状态与已完成文件清单 | 了解进度或修改已有文件前 |
 | [.codex/rules/smoke-test.md](.codex/rules/smoke-test.md) | VQ-VAE 冒烟测试 | 验证模型端到端时 |
 
@@ -50,7 +57,7 @@ CONTEXT.md 定义本项目**标准术语映射**。所有变量名、类名、�
 - **设计压力测试**：方案/计划需要推敲时使用 `grilling` 或 `grill-with-docs` 技能（逐个提问、给出推荐答案）
 - **领域建模**：维护 CONTEXT.md 与 docs/adr/ 时使用 `domain-modeling` 技能
 - **权限**：执行策略见 [.codex/execpolicy.rules](.codex/execpolicy.rules)，审批与沙箱设置见 [.codex/config.toml](.codex/config.toml)
-- **同步维护**：修改项目规范时，`CLAUDE.md` ↔ `AGENTS.md`、`.claude/rules/` ↔ `.codex/rules/` 需同步更新
+- **Claude 侧维护（暂缓）**：2026-09-05 起暂停维护 `CLAUDE.md` 与 `.claude/`，规范以本文件与 `.codex/rules/` 为唯一权威；恢复使用 Claude Code 时再一次性全量同步，并恢复双向维护约定
 
 ## 实现状态
 
