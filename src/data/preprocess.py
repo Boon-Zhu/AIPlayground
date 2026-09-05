@@ -59,6 +59,7 @@ class ClipInfo:
     """单个片段的元数据。
 
     G-P5: character_overview 为 JSON 字符串，由嵌套对象经 json.dumps() 序列化。
+    ADR-0006: audio_path 为可选独立语音源（存在时音频链路优先消费）。
     """
 
     clip_id: str
@@ -66,6 +67,7 @@ class ClipInfo:
     transcript: str  # current_line（来自 transcript.txt）
     dialogue_context: str  # 对话上下文（来自 context.json）
     character_overview: str  # 角色概述 JSON 字符串（来自 context.json）
+    audio_path: Path | None = None  # 可选 audio.wav（ADR-0006，E-9）
 
 
 # ---------------------------------------------------------------------------
@@ -131,7 +133,23 @@ class ClipPreprocessor:
 
     # ---- 音频管线 -----------------------------------------------------------
 
-    def _extract_audio(self, video_path: Path) -> Path:
+    def _extract_audio(self, source_path: Path) -> Path:
+        """提取音频为单声道中间 WAV（保持原始采样率，重采样在 demucs 后）。
+
+        ADR-0006/E-9 双分支：已有 WAV 直读（torchaudio，mono 化）；否则
+        PyAV 从视频容器提取音频流。
+
+        Args:
+            source_path: 输入 WAV 或视频路径。
+
+        Returns:
+            提取的 WAV 文件路径（同目录 `{stem}_raw.wav`）。
+        """
+        if source_path.suffix.lower() == ".wav":
+            return self._extract_audio_from_wav(source_path)
+        return self._extract_audio_from_video(source_path)
+
+    def _extract_audio_from_video(self, video_path: Path) -> Path:
         """PyAV 从视频容器提取音频流，保存为 WAV 中间文件。
 
         保持原始采样率，不做重采样（重采样在 demucs 之后统一处理）。
@@ -182,6 +200,40 @@ class ClipPreprocessor:
         torchaudio.save(str(output_path), waveform, audio_stream.rate)
 
         logger.debug(f"音频提取完成: {output_path} ({waveform.shape[1]} 采样点)")
+        return output_path
+
+    def _extract_audio_from_wav(self, wav_path: Path) -> Path:
+        """独立 WAV 源直读并 mono 化，保存为中间 WAV（ADR-0006/E-9）。
+
+        与视频分支产物规格一致：单声道、保持原始采样率。直接引用源 WAV
+        不可行（调用方 finally 会删除 raw 中间件），必须生成副本。
+
+        Args:
+            wav_path: 输入 WAV 路径（如 raw clip 目录的 audio.wav）。
+
+        Returns:
+            中间 WAV 路径（同目录 `{stem}_raw.wav`）。
+
+        Raises:
+            FileNotFoundError: WAV 文件不存在。
+            RuntimeError: WAV 无法解码/为空。
+        """
+        if not os.path.isfile(str(wav_path)):
+            raise FileNotFoundError(f"音频文件不存在: {wav_path}")
+
+        output_path = wav_path.parent / f"{wav_path.stem}_raw.wav"
+        try:
+            waveform, sample_rate = torchaudio.load(str(wav_path))
+        except Exception as e:
+            raise RuntimeError(f"无法解码 WAV: {wav_path} ({e})") from e
+        if waveform.numel() == 0:
+            raise RuntimeError(f"WAV 无有效采样: {wav_path}")
+
+        if waveform.shape[0] > 1:
+            waveform = waveform.mean(dim=0, keepdim=True)  # → 单声道
+        torchaudio.save(str(output_path), waveform, sample_rate)
+
+        logger.debug(f"WAV 音频提取完成: {output_path} ({waveform.shape[1]} 采样点)")
         return output_path
 
     def _get_separator(self) -> Any:
@@ -336,6 +388,7 @@ class ClipPreprocessor:
             video_path = entry / "video.mp4"
             transcript_path = entry / "transcript.txt"
             context_path = entry / "context.json"
+            audio_path = entry / "audio.wav"
 
             if not video_path.is_file():
                 logger.warning(f"跳过 {clip_id}: 缺少 video.mp4")
@@ -374,6 +427,7 @@ class ClipPreprocessor:
                     transcript=transcript,
                     dialogue_context=dialogue_context,
                     character_overview=character_overview,
+                    audio_path=audio_path if audio_path.is_file() else None,
                 )
             )
 
@@ -411,7 +465,10 @@ class ClipPreprocessor:
         report: dict[str, Any] = {"clip_id": clip.clip_id, "steps": {}}
 
         # ---- 音频管线 ----
-        raw_audio = self._extract_audio(clip.video_path)
+        audio_source = (
+            clip.audio_path if clip.audio_path is not None else clip.video_path
+        )
+        raw_audio = self._extract_audio(audio_source)
         vocals_out: Path | None = None
 
         try:

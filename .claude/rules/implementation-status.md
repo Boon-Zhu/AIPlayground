@@ -40,15 +40,18 @@
 | `src/data/blendshape_extract.py` | `BlendshapeExtractor` — MediaPipe FaceLandmarker → (T, 52) .npy，支持插值/copy_last/drop |
 | `src/data/asr_align.py` | `ASRAligner` — Qwen3-ForcedAligner-0.6B → 词级时间戳 [{start, end, text, score}] |
 | `src/data/text_summarize.py` | `LLMTextSummarizer` — DeepSeek API → {emotion, traits, context}，同步 httpx + 指数退避重试 |
-| `src/data/preprocess.py` | `ClipPreprocessor` — 批量编排器，PyAV 音轨提取 + demucs 人声分离 + OpenCV 帧率重采样 + 三脚本串联 + 断点续跑 + LLM 线程池并发 |
+| `src/data/preprocess.py` | `ClipPreprocessor` — 批量编排器，PyAV 音轨提取 + demucs 人声分离 + OpenCV 帧率重采样 + 三脚本串联 + 断点续跑 + LLM 线程池并发；可选 `audio.wav` 语音源优先（ADR-0006/E-9：存在即用，否则回退 video.mp4 音轨） |
 | `src/data/video_splitter.py` | `VideoSplitter` — PyAV stream copy → {clip_id}/（video.mp4 + transcript.txt + context.json），2 层源优先级（Q13），B2-12 错误隔离 + Q4 失败清理 |
 | `src/data/ch_sims_import.py` | `ChSimsImporter` — CH-SIMS v2 → data/raw 整理（C-1…C-9）：溯源复合 clip_id（ADR 0005）+ 硬链接 + ffprobe 预检 + allowlist legacy 清理 + 幂等/force/dry-run + 报告 JSON + CLI |
 | `tests/test_ch_sims_import.py` | 13 项测试（产物/硬链接 / 垃圾计数 / 幂等 / force / corrupt / 预检 fail-fast / 清理语义 / dry-run / CLI 退出码） |
+| `src/data/emotiontalk_import.py` | `EmotionTalkImporter` — EmotionTalk 四模态 JSON + 媒体 → data/raw（E-1…E-9）：labels.json 四模态归一（官方键名/类型归一/split）+ 溯源 clip_id（ADR 0005）+ 硬链接 video/audio（ADR 0006）+ ffprobe 预检（mp4 不要求有效音轨）+ 零删除 + 幂等/force/dry-run + 报告 JSON + CLI |
+| `tests/test_emotiontalk_import.py` | 11 项测试（产物/硬链接/labels schema / 标记剥离 / 幂等 / force 零删除 / 预检 fail-fast / 组计数校验 / corrupt / WARNING / dry-run） |
 | `docs/ch-sims-import-plan.md` | CH-SIMS v2 导入实现计划 + 9 项决议（C-1…C-9）；ADR 0005 见 docs/ADR.md |
+| `docs/emotiontalk-import-plan.md` | EmotionTalk 导入实现计划 + 9 项决议（E-1…E-9）；ADR 0006 见 docs/ADR.md |
 | `configs/config.yaml` | Hydra 入口，引用 model/data/pipeline/training |
 | `configs/model/default.yaml` | VQ-VAE 超参数 + 共享 d_model（B3-22）+ audio_encoder/text_encoder/alignment/fusion 四节（B3-7/B3-22） |
 | `configs/data/default.yaml` | 数据参数（30 FPS, seq_len=90, stride=45, 合成数据配置）+ 多模态契约（max_words / audio_feature_dim / audio_feature_fps / max_cached_clips） |
-| `configs/pipeline/default.yaml` | 管线参数（blendshape_extract / asr_align / text_summarize / preprocess / video_splitter 五节） |
+| `configs/pipeline/default.yaml` | 管线参数（blendshape_extract / asr_align / text_summarize / preprocess / video_splitter / ch_sims / emotiontalk 七节） |
 | `configs/training/default.yaml` | 训练参数：公共键（device/cuda、cudnn_benchmark、data_dir/checkpoint_dir/output_dir、resume、keep_last_epochs/milestone_interval）+ 阶段 1（epochs=100, lr=1e-4, AdamW, cosine）+ `transformer:` 阶段 2 子节（T-6/T-9/T-13） |
 | `src/training/losses.py` | `vqvae_loss`（L1 + velocity L1 + commitment，T-4）/ `cross_entropy_loss`（valid_codes 掩码，B3-31）/ `velocity_consistency_loss`（STE，T-2/ADR 0004） |
 | `src/training/metrics.py` | `compute_blendshape_metrics`（MSE/MAE/Velocity MAE，valid_frames 掩码，T-11）+ `code_accuracy` |
@@ -58,7 +61,7 @@
 | `tests/test_blendshape_extract.py` | 18 项测试（输出形状 / 值域 / 缺失帧 / 多人脸 / N2 间隙 / 文件 I/O / CLI） |
 | `tests/test_asr_align.py` | 12 项测试（输出格式 / N12 命名 / N7 score / 时间单调 / 文件 I/O / CLI） |
 | `tests/test_text_summarize.py` | 13 项测试（三字段 / G13 超长 / 401/5xx 重试 / JSON 解析 / G18 同步 / CLI） |
-| `tests/test_preprocess.py` | 23 项测试（配置 / 片段扫描 / 处理管线 / B2-13 skip-force / B2-12 错误恢复 / checkpoint / 报告 / 限速 / keep_video / CLI） |
+| `tests/test_preprocess.py` | 29 项测试（配置 / 片段扫描 / 处理管线 / B2-13 skip-force / B2-12 错误恢复 / checkpoint / 报告 / 限速 / keep_video / CLI / audio.wav 语音源 6 项） |
 | `tests/test_video_splitter.py` | 26 项测试（配置校验 / manifest 解析 / PyAV mock 切分 / 契约文件 / Q4 失败清理 / CLI） |
 | `tests/test_audio_encoder.py` | 10 项测试（extract/forward 形状 / 冻结 / 懒加载 / 梯度流 / device-dtype 传递 / 加载失败包装） |
 | `tests/test_text_encoder.py` | 10 项测试（形状 / [CLS] 池化 / 冻结 / 截断 / summary_to_text / 加载失败包装） |
@@ -86,4 +89,4 @@
 4. ~~训练脚本~~（损失函数、评估指标、训练循环）✅
 5. **推理 API + 后处理**
 
-### 测试总计：250 项（`pytest tests/ -v` 实测；CH-SIMS 导入新增：13 test_ch_sims_import）
+### 测试总计：267 项（`pytest tests/ -v` 实测；EmotionTalk 导入新增：11 test_emotiontalk_import + 6 test_preprocess audio.wav 用例）

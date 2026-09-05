@@ -1,6 +1,6 @@
 # EmotionTalk 导入（data/raw 整理）实现计划
 
-> 日期：2026-09-05 ｜ 对应 [datasets-survey.md](datasets-survey.md) §三 建议组合 与 [ModelConstruction.md](ModelConstruction.md) §四 训练数据 ｜ 决策：E-1…E-9 ✅ ｜ 状态：设计完成，待实现
+> 日期：2026-09-05 ｜ 对应 [datasets-survey.md](datasets-survey.md) §三 建议组合 与 [ModelConstruction.md](ModelConstruction.md) §四 训练数据 ｜ 决策：E-1…E-9 ✅ ｜ 状态：✅ 实现完成（2026-09-05）：真实运行 19250 创建 / 0 失败 / 0 损坏 / WARNING 22，重跑全 skip
 
 ## 一、Context
 
@@ -296,6 +296,7 @@ python -m src.data.emotiontalk_import [--cfg configs/pipeline/default.yaml]
 | 2026-09-05 | E-7 ✅ | labels.json 内置 split（train/val/test 按录制组推导），导入器 15 组计数强校验 |
 | 2026-09-05 | E-8 ✅ | 零删除（含失败不回滚删除）；--force 仅覆盖本 clip 4 产物；幂等 skip/error 判定对齐 ch_sims |
 | 2026-09-05 | E-9 ✅ | preprocess 自动探测双分支（audio.wav 优先，否则 mp4 音轨），无新增配置；损坏不回退静音轨 |
+| 2026-09-05 | 实现 | `src/data/emotiontalk_import.py` + `configs/pipeline` 的 emotiontalk 节 + `test_emotiontalk_import.py` 11 项 + `test_preprocess.py` audio.wav 用例 6 项（总计 267）；真实运行与验收见 §5.4 |
 
 ## 八、收尾文档同步
 

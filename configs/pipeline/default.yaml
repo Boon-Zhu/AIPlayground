@@ -62,3 +62,13 @@ ch_sims:
   force: false
   ffprobe_workers: 8                  # 预检并行 ffprobe 线程数（C-7）
   ffprobe_timeout: 10.0               # 单条 ffprobe 超时（秒）
+
+emotiontalk:
+  # EmotionTalk 导入（docs/emotiontalk-import-plan.md，决策 E-1…E-9）
+  source_root: "data/Emotiontalk"
+  output_dir: "data/raw"
+  id_prefix: "etk"
+  media_check: true                    # ffprobe 预检（仅待创建/--force 行，E-9）
+  force: false
+  ffprobe_workers: 8                   # 预检并行 ffprobe 线程数
+  ffprobe_timeout: 10.0                # 单条 ffprobe 超时（秒）

@@ -34,6 +34,7 @@ def _make_clip_dir(
     with_context: bool = True,
     with_transcript: bool = True,
     with_video: bool = True,
+    with_audio: bool = False,
     empty_transcript: bool = False,
     context_json: dict | None = None,
 ) -> Path:
@@ -43,6 +44,9 @@ def _make_clip_dir(
 
     if with_video:
         (clip_dir / "video.mp4").touch()
+
+    if with_audio:
+        (clip_dir / "audio.wav").touch()
 
     if with_transcript:
         content = "" if empty_transcript else "这是测试台词"
@@ -662,3 +666,117 @@ class TestCLI:
         )
         assert r.returncode != 0
         assert "配置文件不存在" in r.stderr
+
+
+# ---------------------------------------------------------------------------
+# ADR-0006 / E-9：可选 audio.wav 语音源
+# ---------------------------------------------------------------------------
+
+
+class TestAudioWavSource:
+    def test_scan_clips_detects_audio_wav(self, tmp_path, preprocessor):
+        """clip 目录含 audio.wav 时 ClipInfo.audio_path 被填充。"""
+        _make_clip_dir(tmp_path, "clip_001", with_audio=True)
+        clips = preprocessor._scan_clips(tmp_path)
+        assert clips[0].audio_path == tmp_path / "clip_001" / "audio.wav"
+
+    def test_scan_clips_without_audio_wav_is_none(self, tmp_path, preprocessor):
+        """既有 clip（无 audio.wav）audio_path 为 None，行为不变。"""
+        _make_clip_dir(tmp_path, "clip_001")
+        clips = preprocessor._scan_clips(tmp_path)
+        assert clips[0].audio_path is None
+
+    def test_process_one_uses_audio_wav_when_present(
+        self, tmp_path, preprocessor
+    ) -> None:
+        """_process_one 音频源解析：存在 audio.wav 时优先传给 _extract_audio。"""
+        import torchaudio
+
+        in_dir = tmp_path / "clips"
+        out_dir = tmp_path / "out"
+        clip_dir = _make_clip_dir(in_dir, "clip_001", with_audio=True)
+
+        # 真实 44.1k 双声道 wav（torchaudio 可写，PyAV 分支不会被调用）
+        wav_path = clip_dir / "audio.wav"
+        torchaudio.save(
+            str(wav_path),
+            torch.zeros(2, 4410),
+            44100,
+        )
+
+        clip = preprocessor._scan_clips(in_dir)[0]
+        assert clip.audio_path == wav_path
+
+        captured: list[Path] = []
+        p2, p3 = self._patch_audio_core(preprocessor)
+
+        def _fake_extract(source_path: Path) -> Path:
+            captured.append(Path(source_path))
+            return source_path.parent / f"{source_path.stem}_raw.wav"
+
+        with mock.patch.object(
+            preprocessor, "_extract_audio", side_effect=_fake_extract
+        ):
+            with p2, p3:
+                with mock.patch.object(
+                    preprocessor,
+                    "_resample_video",
+                    side_effect=lambda p: p.parent / f"{p.stem}_30fps.mp4",
+                ):
+                    with mock.patch(
+                        "src.data.blendshape_extract.BlendshapeExtractor"
+                    ) as MockBS:
+                        MockBS.return_value.extract_to_file.return_value = None
+                        with mock.patch("src.data.asr_align.ASRAligner") as MockAligner:
+                            MockAligner.return_value.align_to_file.return_value = None
+                            report = preprocessor._process_one(
+                                clip, out_dir, force=False
+                            )
+
+        assert captured == [wav_path]
+        assert report["steps"]["audio"] == str(
+            out_dir / "clip_001" / "clip_001_vocals.wav"
+        )
+
+    @staticmethod
+    def _patch_audio_core(preprocessor):
+        """仅 patch demucs/重采样（不 patch _extract_audio，供调用方捕获参数）。"""
+        return (
+            mock.patch.object(
+                preprocessor,
+                "_separate_vocals",
+                side_effect=lambda p: p.parent / f"{p.stem}_vocals.wav",
+            ),
+            mock.patch.object(
+                preprocessor,
+                "_resample_audio",
+                side_effect=lambda src, dst: dst,
+            ),
+        )
+
+    def test_extract_audio_from_wav_creates_mono_raw(
+        self, tmp_path, preprocessor
+    ) -> None:
+        """wav 分支：双声道 44.1k 输入 → 单声道 44.1k 中间件。"""
+        import torchaudio
+
+        src = tmp_path / "audio.wav"
+        torchaudio.save(str(src), torch.zeros(2, 4410), 44100)
+
+        out = preprocessor._extract_audio(src)
+        assert out == tmp_path / "audio_raw.wav"
+        waveform, sr = torchaudio.load(str(out))
+        assert waveform.shape[0] == 1
+        assert sr == 44100
+
+    def test_extract_audio_from_wav_missing_raises(
+        self, tmp_path, preprocessor
+    ) -> None:
+        with pytest.raises(FileNotFoundError, match="音频文件不存在"):
+            preprocessor._extract_audio(tmp_path / "missing.wav")
+
+    def test_extract_audio_from_wav_empty_raises(self, tmp_path, preprocessor) -> None:
+        bad = tmp_path / "bad.wav"
+        bad.write_bytes(b"not-a-wav")
+        with pytest.raises(RuntimeError, match="无法解码 WAV"):
+            preprocessor._extract_audio(bad)
