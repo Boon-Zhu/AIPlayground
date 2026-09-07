@@ -1,0 +1,607 @@
+"""GPU/CPU 分片并发冒烟：N=1/2/3 worker 对比跑批吞吐与资源占用。
+
+用途：全量生产 preprocess 排期前，在**普通 WSL2 终端**（非沙箱、可访问 GPU）
+实测不同并发 worker 数的墙钟/显存/RAM 峰值，据此决定分片数与执行设备。
+详见 docs/real-data-training-eval.md §8.3。
+
+用法（仓库根目录，普通终端）：
+    python scripts/gpu_batch_smoke.py coordinator --sample-size 48 --max-n 3
+
+coordinator 会自动：确定性抽样（etk 为主 + 少量 cs2）→ 对 N=1..max_n 各跑一轮
+（每轮按 N 均分样本、并发 N 个 worker 子进程）→ 采样 nvidia-smi/free → 汇总报告。
+worker 模式由 coordinator 内部调用；也可单独运行：
+    python scripts/gpu_batch_smoke.py worker --ids-file /tmp/x.json --tag t1
+"""
+
+# ruff: noqa: E402 — 解释器切换保护必须先于第三方依赖导入执行
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import logging
+import os
+import shutil
+import subprocess
+import sys
+import time
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+# 启动保护：项目依赖安装在 .venv；用系统 python 直接运行时自动切换到 .venv 解释器。
+_REEXEC_VENV_PY = Path(__file__).resolve().parents[1] / ".venv" / "bin" / "python"
+if _REEXEC_VENV_PY.is_file() and os.path.realpath(sys.executable) != os.path.realpath(
+    str(_REEXEC_VENV_PY)
+):
+    os.execv(str(_REEXEC_VENV_PY), [str(_REEXEC_VENV_PY), *sys.argv])
+
+from omegaconf import DictConfig, OmegaConf
+
+os.environ.setdefault("HF_HUB_OFFLINE", "1")
+
+logging.basicConfig(
+    level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s"
+)
+logger = logging.getLogger("gpu_batch_smoke")
+
+ROOT = Path(__file__).resolve().parents[1]
+RAW_ROOT = ROOT / "data" / "raw"
+
+# 每 clip 的乐观耗时假设（秒），仅用于启动时的预计时长提示。
+ASSUMED_CLIP_SECONDS = 10.0
+
+
+# ---------------------------------------------------------------------------
+# 抽样（确定性，覆盖 etk 15 组 + cs2 主要来源家族）
+# ---------------------------------------------------------------------------
+
+
+def _spread_pick(sorted_ids: list[str], k: int, rng_seed: int) -> list[str]:
+    """从排序列表中等距确定性抽取 k 条（k <= len）。"""
+    n = len(sorted_ids)
+    k = min(k, n)
+    if k == 0:
+        return []
+    # 用索引取整等距采样，偏移随 seed 微调以覆盖不同切面
+    offset = rng_seed % max(n // max(k, 1), 1)
+    picks = [sorted_ids[(offset + i * n // k) % n] for i in range(k)]
+    # 去重保序（n 与 k 互质时可全异；兜底用集合）
+    seen: set[str] = set()
+    out: list[str] = []
+    for cid in picks:
+        if cid not in seen:
+            seen.add(cid)
+            out.append(cid)
+    return out
+
+
+def _family(cid: str) -> str:
+    """从 cs2 clip 目录名推断来源家族（用于分层）。"""
+    rest = cid[len("cs2_") :]
+    for token in ("aqgy3", "aqgy4", "aqgy5", "csbgs2", "video_"):
+        if rest.startswith(token):
+            return token.rstrip("_")
+    return "test"
+
+
+def _cs2_quotas(n: int) -> dict[str, int]:
+    """按家族池规模权重把 n 个 cs2 名额分配到五个主要家族（最大余数法）。"""
+    weights = {
+        "video": 0.33,
+        "aqgy5": 0.25,
+        "aqgy4": 0.22,
+        "aqgy3": 0.12,
+        "csbgs2": 0.08,
+    }
+    order = tuple(weights)
+    raw = {fam: n * w for fam, w in weights.items()}
+    quotas = {fam: int(raw[fam]) for fam in order}
+    remain = n - sum(quotas.values())
+    for fam in sorted(order, key=lambda f: raw[f] - int(raw[f]), reverse=True):
+        if remain <= 0:
+            break
+        quotas[fam] += 1
+        remain -= 1
+    return quotas
+
+
+def select_sample(sample_size: int, seed: int) -> list[str]:
+    """确定性抽样：etk 占大头（跨 15 组），cs2 按家族配额少量补充。"""
+    if not RAW_ROOT.is_dir():
+        raise FileNotFoundError(f"raw 数据目录不存在: {RAW_ROOT}")
+
+    etk_dirs = sorted(
+        d.name for d in RAW_ROOT.iterdir() if d.is_dir() and d.name.startswith("etk_")
+    )
+    cs2_dirs = sorted(
+        d.name for d in RAW_ROOT.iterdir() if d.is_dir() and d.name.startswith("cs2_")
+    )
+    if not etk_dirs or not cs2_dirs:
+        raise RuntimeError("data/raw 下未找到 etk_*/cs2_* 目录")
+
+    n_cs2 = min(sample_size, max(6, round(sample_size * 0.16)))
+    cs2_quota = _cs2_quotas(n_cs2)
+
+    # cs2：按家族配额抽样（配额不足时该族全取，剩余让给 etk）
+    picked_cs2: list[str] = []
+    for offset, fam in enumerate(cs2_quota, start=1):
+        pool = [c for c in cs2_dirs if _family(c) == fam]
+        picked_cs2.extend(_spread_pick(pool, cs2_quota[fam], seed + offset * 101))
+
+    n_etk = sample_size - len(picked_cs2)
+
+    # etk：按组等距抽样，组内配额均分剩余
+    groups: dict[str, list[str]] = {}
+    for cid in etk_dirs:
+        groups.setdefault(cid.split("_")[1], []).append(cid)
+    group_ids = sorted(groups)
+    picked_etk: list[str] = []
+    base, extra = divmod(n_etk, len(group_ids))
+    for i, g in enumerate(group_ids):
+        k = base + (1 if i < extra else 0)
+        picked_etk.extend(_spread_pick(groups[g], k, seed + i))
+
+    picked = sorted(set(picked_etk + picked_cs2))
+    if len(picked) < min(sample_size, 12):
+        raise RuntimeError(f"抽样不足: 仅 {len(picked)} 条")
+    logger.info(
+        "抽样 %d 条（etk %d + cs2 %d）", len(picked), len(picked_etk), len(picked_cs2)
+    )
+    return picked
+
+
+# ---------------------------------------------------------------------------
+# Worker：单进程跑 ClipPreprocessor + 计时探针（逻辑源自评估期 eval_driver）
+# ---------------------------------------------------------------------------
+
+
+def _clip_key(path_like: Any) -> str | None:
+    try:
+        parts = Path(str(path_like)).parts
+    except Exception:
+        return None
+    for part in parts:
+        if part.startswith(("cs2_", "etk_")):
+            return part
+    return None
+
+
+def _write_mock_summaries(clip_ids: Sequence[str], out_root: Path) -> None:
+    """预写 mock 摘要，跳过真实 DeepSeek 调用（冒烟不测 LLM）。"""
+    mock = {
+        "emotion": "冒烟 mock（未调用 API）",
+        "traits": ["冒烟"],
+        "context": "分片并发冒烟样本",
+    }
+    for cid in clip_ids:
+        d = out_root / cid
+        d.mkdir(parents=True, exist_ok=True)
+        (d / f"{cid}_summary.json").write_text(
+            json.dumps(mock, ensure_ascii=False), encoding="utf-8"
+        )
+
+
+def _setup(clip_ids: Sequence[str], raw_root: Path, out_root: Path) -> None:
+    """拷贝（cp）样本到临时根目录并预写 mock 摘要。"""
+    for root in (raw_root, out_root):
+        if root.exists():
+            shutil.rmtree(root)
+        root.mkdir(parents=True)
+    for cid in clip_ids:
+        src = RAW_ROOT / cid
+        dst = raw_root / cid
+        dst.mkdir()
+        for fn in ("video.mp4", "audio.wav", "transcript.txt"):
+            f = src / fn
+            if f.is_file():
+                shutil.copy2(f, dst / fn)
+        if not (dst / "video.mp4").is_file():
+            raise RuntimeError(f"{cid}: 缺少 video.mp4")
+    _write_mock_summaries(clip_ids, out_root)
+
+
+def run_worker(
+    clip_ids: Sequence[str], tag: str, out_root: Path, device: str
+) -> dict[str, Any]:
+    """单 worker：CPU/GPU 配置 + 计时探针 + 产物断言，返回汇总 dict。"""
+    from src.data.asr_align import ASRAligner
+    from src.data.blendshape_extract import BlendshapeExtractor
+    from src.data.preprocess import ClipPreprocessor
+
+    raw_root = out_root / f"raw_{tag}"
+    proc_root = out_root / f"proc_{tag}"
+    _setup(clip_ids, raw_root, proc_root)
+
+    timings: dict[str, dict[str, float]] = {}
+
+    # 阶段计时：preprocessor 内部方法
+    for name in (
+        "_extract_audio",
+        "_separate_vocals",
+        "_resample_audio",
+        "_resample_video",
+    ):
+        orig = getattr(ClipPreprocessor, name)
+
+        def make(name: str = name, orig: Any = orig) -> Any:
+            def wrapped(self: Any, *a: Any, **k: Any) -> Any:
+                t0 = time.monotonic()
+                try:
+                    return orig(self, *a, **k)
+                finally:
+                    added = False
+                    for x in list(a) + list(k.values()):
+                        if isinstance(x, (str, os.PathLike)):
+                            key = _clip_key(x)
+                            if key and not added:
+                                timings.setdefault(key, {})[name] = timings.get(
+                                    key, {}
+                                ).get(name, 0.0) + (time.monotonic() - t0)
+                                added = True
+
+            return wrapped
+
+        setattr(ClipPreprocessor, name, make())
+
+    # 逐帧人脸统计 + blendshape/asr 阶段计时
+    face_stats: dict[str, dict[str, int]] = {}
+    orig_frame = BlendshapeExtractor._process_frame
+
+    def process_frame(self: Any, landmarker: Any, frame: Any, timestamp_ms: int) -> Any:
+        arr, cnt = orig_frame(self, landmarker, frame, timestamp_ms)
+        st = face_stats.setdefault(
+            getattr(self, "_eval_clip", "?"),
+            {"frames": 0, "valid": 0, "no_face": 0, "multi_face": 0},
+        )
+        st["frames"] += 1
+        if cnt == 0:
+            st["no_face"] += 1
+        elif cnt >= 2:
+            st["multi_face"] += 1
+        else:
+            st["valid"] += 1
+        return arr, cnt
+
+    orig_extract = BlendshapeExtractor.extract
+
+    def extract(self: Any, video_path: Any) -> Any:
+        self._eval_clip = _clip_key(video_path) or "unknown"
+        return orig_extract(self, video_path)
+
+    BlendshapeExtractor._process_frame = process_frame
+    BlendshapeExtractor.extract = extract
+
+    for name, cls, meth in (
+        ("blendshape", BlendshapeExtractor, "extract_to_file"),
+        ("asr", ASRAligner, "align_to_file"),
+    ):
+        orig = getattr(cls, meth)
+
+        def make(name: str = name, orig: Any = orig) -> Any:
+            def wrapped(self: Any, *a: Any, **k: Any) -> Any:
+                t0 = time.monotonic()
+                try:
+                    return orig(self, *a, **k)
+                finally:
+                    added = False
+                    for x in a:
+                        if isinstance(x, (str, os.PathLike)):
+                            key = _clip_key(x)
+                            if key and not added:
+                                timings.setdefault(key, {})[name] = timings.get(
+                                    key, {}
+                                ).get(name, 0.0) + (time.monotonic() - t0)
+                                added = True
+
+            return wrapped
+
+        setattr(cls, meth, make())
+
+    # CPU/GPU 配置：gpu 保持 YAML 默认（cuda/bfloat16）；cpu 覆盖为 cpu/float32
+    class SmokePreprocessor(ClipPreprocessor):
+        _full_cfg: DictConfig | None = None
+
+        def _get_pipeline_cfg(self) -> DictConfig:
+            if self._full_cfg is None:
+                cfg = OmegaConf.load(str(ROOT / "configs/pipeline/default.yaml"))
+                if device == "cpu":
+                    cfg.asr_align.device = "cpu"
+                    cfg.asr_align.dtype = "float32"
+                type(self)._full_cfg = cfg
+            return self._full_cfg
+
+    full_cfg = OmegaConf.load(str(ROOT / "configs/pipeline/default.yaml"))
+    pp = SmokePreprocessor(full_cfg.preprocess)
+    t_start = time.monotonic()
+    reports = pp.process(str(raw_root), str(proc_root))
+    wall = time.monotonic() - t_start
+
+    result = {
+        "tag": tag,
+        "clips": list(clip_ids),
+        "wall_seconds": round(wall, 2),
+        "reports": reports,
+        "timings": timings,
+        "face_stats": face_stats,
+        "proc_root": str(proc_root),
+    }
+    (out_root / f"report_{tag}.json").write_text(
+        json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8"
+    )
+    ok = sum(1 for r in reports if r.get("status") == "ok")
+    print(f"[worker {tag}] {ok}/{len(reports)} ok, wall={wall:.1f}s")
+    return result
+
+
+def _verify_products(result: dict[str, Any]) -> dict[str, int]:
+    """轻量产物断言：vocals/blendshape/alignment 存在且非空（用于 QA 冒烟）。"""
+    import json as _json
+
+    proc_root = Path(result["proc_root"])
+    counts = {"clips": 0, "vocals": 0, "blendshape": 0, "align_nonempty": 0}
+    for r in result["reports"]:
+        if r.get("status") != "ok":
+            continue
+        cid = r["clip_id"]
+        d = proc_root / cid
+        counts["clips"] += 1
+        if (d / f"{cid}_vocals.wav").is_file():
+            counts["vocals"] += 1
+        if (d / f"{cid}_blendshape.npy").is_file():
+            counts["blendshape"] += 1
+        ap = d / f"{cid}_alignment.json"
+        if ap.is_file():
+            try:
+                words = _json.loads(ap.read_text(encoding="utf-8"))
+                if len(words) > 0:
+                    counts["align_nonempty"] += 1
+            except Exception:
+                pass
+    return counts
+
+
+# ---------------------------------------------------------------------------
+# Coordinator：抽样 → N 档并发 → 资源采样 → 汇总
+# ---------------------------------------------------------------------------
+
+
+def _sample_resources_loop(
+    csv_path: Path, stop_file: Path, interval: float = 1.0
+) -> None:
+    """后台线程/进程采样 nvidia-smi 与 free，写入 CSV。"""
+    with csv_path.open("w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(
+            ["epoch", "gpu_mem_mib", "gpu_util_pct", "ram_total_mib", "ram_used_mib"]
+        )
+        while not stop_file.exists():
+            gpu = (
+                subprocess.run(
+                    [
+                        "nvidia-smi",
+                        "--query-gpu=memory.used,utilization.gpu",
+                        "--format=csv,noheader,nounits",
+                    ],
+                    capture_output=True,
+                    text=True,
+                )
+                .stdout.strip()
+                .split(",")
+            )
+            gpu_mem = (
+                int(gpu[0])
+                if len(gpu) > 0 and gpu[0].strip().lstrip("-").isdigit()
+                else -1
+            )
+            gpu_util = (
+                int(gpu[1])
+                if len(gpu) > 1 and gpu[1].strip().lstrip("-").isdigit()
+                else -1
+            )
+            mem = subprocess.run(
+                ["free", "-m"], capture_output=True, text=True
+            ).stdout.splitlines()
+            parts = mem[1].split() if len(mem) > 1 else []
+            total = int(parts[1]) if len(parts) > 1 else -1
+            used = int(parts[2]) if len(parts) > 2 else -1
+            w.writerow([time.time(), gpu_mem, gpu_util, total, used])
+            f.flush()
+            time.sleep(interval)
+
+
+def run_coordinator(
+    sample_size: int,
+    max_n: int,
+    out_root: Path,
+    keep: bool,
+    device: str,
+    seed: int,
+) -> None:
+    ids = select_sample(sample_size, seed)
+    ids_file = out_root / "sample_ids.json"
+    out_root.mkdir(parents=True, exist_ok=True)
+    ids_file.write_text(json.dumps(ids, ensure_ascii=False), encoding="utf-8")
+
+    logger.info("抽样 %d 条 -> %s", len(ids), ids_file)
+    per_clip = ASSUMED_CLIP_SECONDS
+    sum_clip_runs = sum((len(ids) + n - 1) // n for n in range(1, max_n + 1))
+    logger.info(
+        "预计总墙钟 ≈ %.0f–%.0f 分钟（按 %.1fs/clip + 每轮启动 ~1 分钟）",
+        sum_clip_runs * per_clip / 60,
+        sum_clip_runs * per_clip / 60 + max_n,
+    )
+
+    summary: dict[str, Any] = {"device": device, "sample_size": len(ids), "runs": []}
+    for n in range(1, max_n + 1):
+        logger.info(
+            "===== N=%d workers（每 worker ~%d 条）=====", n, (len(ids) + n - 1) // n
+        )
+        # 轮询均分，保证各 worker 来源家族/帧数相对均衡
+        shards: list[list[str]] = [[] for _ in range(n)]
+        for i, cid in enumerate(ids):
+            shards[i % n].append(cid)
+
+        stop_file = out_root / f"stop_n{n}"
+        res_csv = out_root / f"resources_n{n}.csv"
+        if stop_file.exists():
+            stop_file.unlink()
+        sampler = subprocess.Popen(
+            [
+                sys.executable,
+                str(Path(__file__).resolve()),
+                "sampler",
+                str(res_csv),
+                str(stop_file),
+            ],
+            cwd=str(ROOT),
+        )
+        t_run0 = time.monotonic()
+        procs: list[subprocess.Popen[str]] = []
+        for i, shard in enumerate(shards):
+            if not shard:
+                continue
+            ids_f = out_root / f"ids_n{n}_{i}.json"
+            ids_f.write_text(json.dumps(shard), encoding="utf-8")
+            tag = f"n{n}_w{i}"
+            procs.append(
+                subprocess.Popen(
+                    [
+                        sys.executable,
+                        str(Path(__file__).resolve()),
+                        "worker",
+                        "--ids-file",
+                        str(ids_f),
+                        "--tag",
+                        tag,
+                        "--out-root",
+                        str(out_root),
+                        "--device",
+                        device,
+                    ],
+                    cwd=str(ROOT),
+                )
+            )
+        for p in procs:
+            p.wait()
+        wall_n = time.monotonic() - t_run0
+        stop_file.touch()
+        sampler.wait(timeout=15)
+
+        worker_results: list[dict[str, Any]] = []
+        for i, shard in enumerate(shards):
+            if not shard:
+                continue
+            rp = out_root / f"report_n{n}_w{i}.json"
+            if rp.is_file():
+                worker_results.append(json.loads(rp.read_text(encoding="utf-8")))
+        ok_total = sum(
+            1
+            for r in worker_results
+            for rep in r["reports"]
+            if rep.get("status") == "ok"
+        )
+        peak_gpu = -1
+        if res_csv.is_file():
+            with res_csv.open() as f:
+                for row in csv.DictReader(f):
+                    v = int(row["gpu_mem_mib"])
+                    if v > peak_gpu:
+                        peak_gpu = v
+        run_summary = {
+            "n": n,
+            "wall_seconds": round(wall_n, 1),
+            "clips": len(ids),
+            "ok": ok_total,
+            "worker_walls": [w["wall_seconds"] for w in worker_results],
+            "peak_gpu_mem_mib": peak_gpu,
+            "per_clip_seconds": round(wall_n / len(ids), 2),
+            "products": [_verify_products(w) for w in worker_results],
+        }
+        summary["runs"].append(run_summary)
+        logger.info(
+            "N=%d wall=%.0fs ok=%d/%d per_clip≈%.2fs peak_gpu=%dMiB",
+            n,
+            wall_n,
+            ok_total,
+            len(ids),
+            run_summary["per_clip_seconds"],
+            peak_gpu,
+        )
+        # 每轮结束清理大产物目录（除非 --keep）
+        if not keep:
+            for i, shard in enumerate(shards):
+                if not shard:
+                    continue
+                for root_name in (f"raw_n{n}_w{i}", f"proc_n{n}_w{i}"):
+                    d = out_root / root_name
+                    if d.exists():
+                        shutil.rmtree(d)
+
+    out_file = out_root / "summary.json"
+    out_file.write_text(
+        json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8"
+    )
+    print(f"\n汇总报告: {out_file}")
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="GPU/CPU 分片并发冒烟")
+    sub = parser.add_subparsers(dest="mode", required=True)
+
+    p_coord = sub.add_parser("coordinator", help="抽样并按 N=1..max_n 跑并发对比")
+    p_coord.add_argument(
+        "--sample-size", type=int, default=48, help="抽样 clip 数（默认 48）"
+    )
+    p_coord.add_argument(
+        "--max-n", type=int, default=3, help="最大并发 worker 数（默认 3）"
+    )
+    p_coord.add_argument("--device", default="gpu", choices=("gpu", "cpu"))
+    p_coord.add_argument("--seed", type=int, default=20260906)
+    p_coord.add_argument(
+        "--out-root", default="/tmp/gpu_batch_smoke", help="产物根目录"
+    )
+    p_coord.add_argument(
+        "--keep", action="store_true", help="保留各 worker 的 raw/proc 产物"
+    )
+
+    p_worker = sub.add_parser("worker", help="单 worker（coordinator 内部调用）")
+    p_worker.add_argument("--ids-file", required=True)
+    p_worker.add_argument("--tag", required=True)
+    p_worker.add_argument("--device", default="gpu", choices=("gpu", "cpu"))
+    p_worker.add_argument("--out-root", default="/tmp/gpu_batch_smoke")
+
+    p_sampler = sub.add_parser("sampler", help="资源采样进程（coordinator 内部调用）")
+    p_sampler.add_argument("csv_path")
+    p_sampler.add_argument("stop_file")
+
+    args = parser.parse_args()
+    if args.mode == "coordinator":
+        run_coordinator(
+            sample_size=args.sample_size,
+            max_n=args.max_n,
+            out_root=Path(args.out_root),
+            keep=args.keep,
+            device=args.device,
+            seed=args.seed,
+        )
+    elif args.mode == "worker":
+        os.chdir(str(ROOT))
+        sys.path.insert(0, str(ROOT))
+        ids = json.loads(Path(args.ids_file).read_text(encoding="utf-8"))
+        result = run_worker(ids, args.tag, Path(args.out_root), args.device)
+        counts = _verify_products(result)
+        print(f"[worker {args.tag}] products={counts}")
+    elif args.mode == "sampler":
+        _sample_resources_loop(Path(args.csv_path), Path(args.stop_file))
+
+
+if __name__ == "__main__":
+    main()
