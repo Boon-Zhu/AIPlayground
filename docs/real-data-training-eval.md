@@ -152,6 +152,7 @@ audio.wav 分支证据：etk 的 mp4 音轨 RMS 0.019（低音量占位），而
 对照 v0.1 训练目标 **30–50h**：
 
 - **唯一可用语料总量 ≈25.4h，未达 30h 下限**（缺口 ≥4.6h，相对可用量 ≈18%）；即使 blendshape/ASR 全部通过也不足。
+- **2026-09-06 生产范围决策**：人眼检查确认 aqgy3/4/5、csbgs2、test* 为影视原片直截、多人脸频发，本轮仅处理 **etk + cs2 video 家族**（21,606 clip / 25.98h）。该范围可用 ≈20,309 clip / ≈24.5h（≈94%），缺口 ≈5.5h。
 - 若按 90 帧窗口（50% 重叠）统计训练样本，约 **61.5k 窗口 ≈ 51h 窗口时长**，但其中 50% 为重叠内容，不能视为独立语料增量。
 - 结论：单靠 cs2+etk 无法满足 30h 目标；需补充数据源（如 CN-CVS / CHEAVD，见 datasets-survey）或下调目标下限；EmotionTalk 单源可用 ≈22.7h，是主体。
 
@@ -177,11 +178,13 @@ audio.wav 分支证据：etk 的 mp4 音轨 RMS 0.019（低音量占位），而
 
 ### 8.2 全量墙钟估算
 
-| 场景（单进程串行） | preprocess 23,653 | feature_extract（可用 ~21.4k） | LLM 摘要 | 合计 |
-|---------------------|-------------------|-------------------------------|----------|------|
-| **生产（普通终端，MediaPipe 6–7s/clip）** | ≈55–65h（≈9–10s/clip；GPU/CPU 差异 <2h，见注） | CPU ≈14.3–15.5h / GPU ≈3.0–4.5h | ≥1.31h（5rps 网络上限） | ≈70–80h（CPU feature）/ ≈60–70h（GPU feature） |
+| 场景（单进程串行） | preprocess（本轮 21,606） | feature_extract（可用 ~20.3k） | LLM 摘要 | 合计 |
+|---------------------|---------------------------|-------------------------------|----------|------|
+| **生产（普通终端实测，N 档见注）** | 单进程 ≈51.6h（8.6s/clip）；N=2 ≈27.2h；N=3 ≈20.5h | CPU ≈13.5–14.7h / GPU ≈4.5–5.6h | ≥1.13h（5rps 网络上限） | N=2 + GPU feature ≈32–34h；单进程 ≈66–72h |
 
-生产档说明（2026-09-06 实测组件）：demucs 0.18–0.48s、ASR 稳态 ≈1.0–1.2s、Whisper 特征 ≈0.8s/clip 均为沙箱外 RTX 5070 Ti 实测；视频重采样/音频 I/O 为 CPU（~1.0s）。**MediaPipe（XNNPACK CPU delegate）是全量墙钟的绝对主导**（≈6–7s/clip、按帧数 ~55–70ms/帧线性增长），GPU 无法加速当前实现，GPU 与 CPU 的全量 preprocess 差异仅来自 demucs/ASR（<2h）。短 clip（均值 4.4s）下 ASR 每 clip 重建模型（≈1s）亦为固定开销。**生产建议：按分片并行（4–8 进程 → ≈8–17h），并另行评估 MediaPipe GPU delegate / 降分辨率以突破该瓶颈（见 to-do-prompt.md）。**
+生产档说明（2026-09-06 实测）：N=1/2/3 并发冒烟（48 条，46 ok）单 clip 节奏 8.60s / 4.53s / 3.41s，扩展效率 ≈95% / 84%；峰值显存 6.4GB / 9.9GB / **11.8GB（12GB 卡余量 <0.5GB）**，峰值 RAM 6.4 / 9.4 / 11.7GB（总 15GB）。**MediaPipe（XNNPACK CPU）为墙钟主导且 GPU 不参与**，GPU/CPU 的 preprocess 差异仅来自 demucs/ASR（<2h）。**生产建议（本轮范围 21,606）：本机 N=2（安全、≈27h，分 3 批每批 ≈9h）；租 24GB 显存主机 N=4（≈15h）；N=3 仅在本机且错峰启动+断点续跑兜底时考虑。MediaPipe GPU delegate / 降分辨率优化另见 to-do-prompt.md。**
+
+> 本轮生产范围 21,606（etk 19,250 + cs2 video 2,356）的 3 批划分、命令与 QA 见 [docs/preprocess-production-run-plan.md](preprocess-production-run-plan.md)。全语料 23,653（含已排除家族）参考：单进程 56.5h / N=2 29.8h / N=3 22.4h。
 
 ### 8.3 分批与续跑建议
 
@@ -189,18 +192,26 @@ audio.wav 分支证据：etk 的 mp4 音轨 RMS 0.019（低音量占位），而
 - 建议执行顺序：先 etk（可用率 96.7% 且占时长 85%），再 cs2 非 aqgy5 子集；每片结束后 QA（见 §9）再进入 feature_extract。
 - feature_extract 产物磁盘：`.pt` bf16 ≈3.8MB/clip → 可用 ~21.4k ≈ **82GB**（float32 约 165GB）；vocals/blendshape/alignment/summary 合计 <10GB。
 
-**并发探针与分片数（2026-09-06 实测）**：本机 2 个并行 preprocess worker（各 4 条 etk）耗时 44.0s / 46.4s（≈11s/clip，与单 worker 无显著互拖）；GPU 显存采样峰值 **9.8GB / 12GB**，稳态每 worker ≈2–4.5GB（demucs + qwen + CUDA 上下文，加载峰值更高）；本机 RAM 15GB（可用 ~12GB）。
+**N=1/2/3 并发冒烟（2026-09-06 普通终端实测，48 条：etk 40 + cs2 8）**：
 
-- 本机（RTX 5070 Ti Laptop 12GB / RAM 15GB / 20 线程）：**建议 2 个并发 worker**（3 worker 在模型加载峰值下显存 ≈13.5GB、RAM ≈12–15GB，均有 OOM 风险）；对应全量 preprocess ≈28–33h。若错峰启动可再探 3 worker，但须在 50–100 条计时冒烟中实测。
-- 租用 24GB 显存 GPU 主机（RAM ≥32GB）：建议 4–6 worker → ≈10–17h；8GB 显存机型则 1–2 worker。
+| N | wall（48 条） | per-clip | 峰值显存 / RAM | 备注 |
+|---|--------------|----------|----------------|------|
+| 1 | 413.0s | 8.60s | 6.4 / 6.4GB | 单进程基线 |
+| 2 | 217.6s | 4.53s | 9.9 / 9.4GB | 扩展效率 ≈95%，显存余量 ~2.3GB |
+| 3 | 163.7s | 3.41s | **11.8 / 11.7GB** | 扩展效率 ≈84%；显存余量 <0.5GB，OOM 风险高 |
+
+三轮均 46/48 ok，两例失败为确定性数据问题（cs2_aqgy5_0028_00028、etk_G00001_26_01_017，人脸缺失/连续缺帧类），与跑批稳定性无关。
+
+- 本机（RTX 5070 Ti Laptop 12GB / RAM 15GB / 20 线程）：**建议 2 个并发 worker**（≈30h 全量；显存/RAM 均有安全余量）。N=3 全量 ≈22h 但显存余量 <0.5GB，长期跑批 OOM 风险高，不推荐无人值守。
+- 租用 24GB 显存 GPU 主机（RAM ≥32GB）：建议 **4 worker** → ≈15h（峰值显存预计 ~19GB，留有余量）；8GB 显存机型则 1–2 worker。
 - 分片原则：每 worker 独占互不相交的 clip 集合与独立输出/checkpoint 根目录（避免 checkpoint 文件并发写）；feature_extract 阶段（无 MediaPipe，VRAM 需求更低）可放宽到 3–4 worker。
-- **决策流程**：先做 50–100 条 GPU 计时冒烟（N=1/2/3 三档 × 同批样本，记录墙钟/显存/RAM 峰值/单 clip 节奏），确认 N=3 是否可行及设备是否承接全量，再定最终分片数与本机/租机执行。
+- **决策点（结合训练量决策）**：本机 N=2 ≈30h 可接受则可直接分批（如按 etk/cs2 或 split 分 4–8 片逐片续跑）；若希望一天内出全量则租 24GB 主机 N=4。工具脚本：`scripts/gpu_batch_smoke.py`。
 
 ## 九、阻塞项与建议动作（需用户决策）
 
-1. **GPU/执行环境（决策点 1）**：GPU 已在沙箱外确认可用（RTX 5070 Ti Laptop 12GB / CUDA 13.2，qwen-asr GPU/bf16 冒烟通过）；MediaPipe 生产口径已由普通终端确认为 ≈6–7s/clip（见 §8.1）。剩余：生产跑批以普通 WSL2 终端/升级权限执行（沙箱内看不到 GPU、且 MediaPipe 计时失真），并做 50–100 条 GPU 计时冒烟后按 §8.2 分片排期。
+1. **GPU/执行环境（决策点 1）**：GPU 沙箱外可用（RTX 5070 Ti Laptop 12GB / CUDA 13.2，qwen-asr GPU/bf16 冒烟通过）；N=1/2/3 并发冒烟已完成（§8.3）。生产跑批在普通 WSL2 终端执行（沙箱内看不到 GPU、MediaPipe 计时失真）。分片：本机 N=2 ≈30h；租 24GB 主机 N=4 ≈15h。
 2. **训练量目标（决策点 2）**：可用语料 ≈25.4h < 30h 下限。三选一：(a) 接受 ≈25h 先行训练（窗口口径 ≈61.5k/51h）；(b) 补充 CN-CVS / CHEAVD 等源（另立数据任务）；(c) 下调 v0.1 目标下限。
-3. **cs2 质量分层（决策点 3）**：aqgy5 家族可用率仅 44%（无人脸/长离脸为主），全量约 1,051 条 / 0.96h。可选：排除 aqgy5（其余 cs2 样本可用率升至 74.5%）、保留但分层加权、或整源观察后再定。建议最终 splits 按来源家族与情绪分层，避免质量塌陷。
+3. **cs2 质量分层（已决策 2026-09-06）**：人眼检查确认 aqgy3/4/5、csbgs2、test* 为影视原片直截、多人脸频发 → **本轮排除**，仅保留 etk + cs2 video 家族（video 家族可用率 72.2%）。恢复条件：若未来引入多人脸策略/人脸裁剪再做评估。
 4. **生产质量门（建议小改，附测试后可并）**：当前 ASR 失败（空 alignment）不会让 clip 失败（写空列表仍报 ok）。建议 preprocess/QA 增加「alignment 词数 ≥1」与「blendshape 有效帧占比」门槛；本次实测空 alignment 为 0，属防御性增强。
 5. **API 与配额（决策点 4）**：DeepSeek API 已确认可达且 schema 合法；全量 23,653 次摘要 ≥1.31h（5rps）。需确认生产网络策略（沙箱直连被拦）与 API 配额/费用；摘要可复用已有 mock/缓存产物。
 6. **工具链无需处理**：ffmpeg / gcc / 模型缓存均已就位，无需 sudo 安装。
@@ -208,8 +219,8 @@ audio.wav 分支证据：etk 的 mp4 音轨 RMS 0.019（低音量占位），而
 ## 十、就绪度结论
 
 - **代码与数据契约：就绪**。冒烟全链路（preprocess → feature_extract → MultimodalDataset → BlendshapeGenerator）通过；五项历史修复回归有效；audio.wav 分支首次在完整真实链路上验证通过；etk labels/契约 100% 完整，cs2 契约 100% 完整。
-- **不建议立即在本机启动全量生产跑批**：可用语料总量（≈25.4h）低于训练目标下限、cs2 存在来源级质量分层需先决策；墙钟层面 MediaPipe ≈60h 级串行（GPU 不可加速当前实现）需按分片并行规划。
-- **推荐路径**：确认 GPU 环境与训练量目标 → （可选）排除/加权 aqgy5 → 目标机上 50–100 条 GPU 计时冒烟 → 按 etk 优先 + 分片 checkpoint 分批执行 preprocess → 质量门后 feature_extract → 训练。
+- **不建议立即在本机启动全量生产跑批**：可用语料总量（本轮范围 ≈24.5h）低于训练目标下限；墙钟层面 MediaPipe ≈52h 级串行（GPU 不可加速当前实现），需按 3 批 N=2 分片执行（方案见 preprocess-production-run-plan.md）。
+- **推荐路径**：确认 §六（API/质量门/脚本落地）→ 按 3 批 N=2 执行（B1 ≈9.3h 可先行，B2/B3 逐日）→ 批内 QA → 合并后 feature_extract → 训练。
 
 ## 附：复现与产物位置（均为 /tmp 临时物，未污染 data/processed、data/raw）
 
