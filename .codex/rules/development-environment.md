@@ -8,6 +8,8 @@
 
 - **路径**：项目、`.venv`、数据产物均放 Linux 文件系统；不要以 `/mnt/c`（Windows 挂载）下的路径运行训练或大批量 I/O。需要跨系统访问时先复制到 Linux 侧，或用 `wslpath` 转换路径。
 - **GPU**：WSL2 内 `nvidia-smi` 可用即代表 GPU 驱动可用；NVIDIA 驱动安装在 Windows 侧，不要在 WSL 内安装 NVIDIA 驱动。
+- **GPU（本机实测快照，2026-09-06）**：RTX 5070 Ti Mobile 12GB，Driver 596.36，CUDA 13.2；venv 内 torch 2.13.0+cu130（cu130 需 driver ≥ 570，满足）。更换 venv / 升级驱动后需复核此条目。
+- **沙箱与 GPU**：沙箱内看不到 GPU，`nvidia-smi` 或 torch 报 "GPU access blocked by the operating system" 属沙箱限制，不是环境故障；沙箱外直接运行无问题。**需要 GPU 的管线/模型步骤不要在沙箱内执行，直接用升级权限运行。**
 - **端口/服务**：WSL2 默认 localhost 转发，Windows 侧可访问 WSL 内服务；反向访问（WSL → Windows 侧服务，如 Windows 上运行的代理）**不能直接使用 `127.0.0.1`**，需用宿主 IP（`ip route` 默认网关或实测地址）。
 - 此处按需补充后续会话验证过的其他 WSL2 经验，每条注明日期。
 

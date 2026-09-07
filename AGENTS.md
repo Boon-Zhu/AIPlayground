@@ -10,6 +10,7 @@
 
 - **平台**：WSL2 下 Ubuntu（2026-09-05 确认）。项目与 `.venv` 放在 Linux 文件系统内，不要以 `/mnt/c` 路径运行训练或大批量 I/O
 - **网络**：默认中国大陆直连，未配置代理/镜像。**默认不启用代理**；下载优先用已验证镜像，官方源失败且需要代理时**先停下通知用户**
+- **GPU**：RTX 5070 Ti Mobile 12GB，CUDA 13.2（2026-09-06 确认）。沙箱内看不到 GPU 属预期；需要 GPU 的步骤在沙箱外以升级权限运行，详见 [.codex/rules/development-environment.md](.codex/rules/development-environment.md)
 - **规范**：WSL2 / 网络细节与已验证下载源清单见 [.codex/rules/development-environment.md](.codex/rules/development-environment.md)
 
 ## 架构
