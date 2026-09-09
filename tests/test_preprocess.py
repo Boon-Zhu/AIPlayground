@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import time
+from contextlib import ExitStack
 from pathlib import Path
 from unittest import mock
 
@@ -16,7 +17,13 @@ import pytest
 import torch
 from omegaconf import DictConfig, OmegaConf
 
-from src.data.preprocess import ClipPreprocessor, ClipInfo
+from src.data.blendshape_extract import BlendshapeFrameStats
+from src.data.preprocess import (
+    ClipInfo,
+    ClipPreprocessor,
+    PreprocessQualityError,
+    _categorize_av_failure,
+)
 
 # 固定随机种子避免测试波动
 _FAKE_WAV = torch.zeros(2, 1600)  # (channels, samples)
@@ -96,6 +103,72 @@ def default_cfg() -> DictConfig:
 @pytest.fixture
 def preprocessor(default_cfg) -> ClipPreprocessor:
     return ClipPreprocessor(default_cfg)
+
+
+def _pipeline_mocks(
+    preprocessor: ClipPreprocessor,
+    *,
+    stats: BlendshapeFrameStats | None = None,
+    alignment_words: int = 5,
+) -> tuple[ExitStack, mock.MagicMock, mock.MagicMock]:
+    """Patch 音频/视频/Blendshape/ASR 依赖，供 _process_one 质量门测试。
+
+    alignment_words=0 时写出空时间对齐信号 JSON；stats 为 None 时模拟
+    BlendshapeExtractor 未暴露统计（质量门跳过）。
+    """
+    mock_bs = mock.MagicMock()
+    mock_bs.last_frame_stats = stats
+
+    def _write_alignment(audio_path, reference_text, output_path, force: bool = False):
+        words = [
+            {"text": f"w{i}", "start": float(i), "end": i + 0.5, "score": 1.0}
+            for i in range(alignment_words)
+        ]
+        Path(output_path).write_text(
+            json.dumps(words, ensure_ascii=False), encoding="utf-8"
+        )
+        return words
+
+    mock_asr = mock.MagicMock()
+    mock_asr.align_to_file.side_effect = _write_alignment
+
+    stack = ExitStack()
+    stack.enter_context(
+        mock.patch.object(
+            preprocessor,
+            "_extract_audio",
+            side_effect=lambda p: p.parent / f"{p.stem}_raw.wav",
+        )
+    )
+    stack.enter_context(
+        mock.patch.object(
+            preprocessor,
+            "_separate_vocals",
+            side_effect=lambda p: p.parent / f"{p.stem}_vocals.wav",
+        )
+    )
+    stack.enter_context(
+        mock.patch.object(
+            preprocessor, "_resample_audio", side_effect=lambda src, dst: dst
+        )
+    )
+    stack.enter_context(
+        mock.patch.object(
+            preprocessor,
+            "_resample_video",
+            side_effect=lambda p: p.parent / f"{p.stem}_30fps.mp4",
+        )
+    )
+    stack.enter_context(
+        mock.patch(
+            "src.data.blendshape_extract.BlendshapeExtractor",
+            return_value=mock_bs,
+        )
+    )
+    stack.enter_context(
+        mock.patch("src.data.asr_align.ASRAligner", return_value=mock_asr)
+    )
+    return stack, mock_bs, mock_asr
 
 
 # ---------------------------------------------------------------------------
@@ -627,6 +700,289 @@ class TestMocked:
         assert splitter_cfg.output_dir == str(in_dir)
         # run() 应被调用
         mock_splitter.run.assert_called_once_with(str(manifest), force=False)
+
+
+# ---------------------------------------------------------------------------
+# TestQualityGates（时间对齐信号空值门 + 有效帧占比门）
+# ---------------------------------------------------------------------------
+
+
+class TestQualityGates:
+    def test_alignment_word_count_helper(self, tmp_path, preprocessor) -> None:
+        path = tmp_path / "a.json"
+        assert preprocessor._alignment_word_count(path) is None
+
+        path.write_text("[]", encoding="utf-8")
+        assert preprocessor._alignment_word_count(path) == 0
+
+        path.write_text(json.dumps([{"text": "x"}]), encoding="utf-8")
+        assert preprocessor._alignment_word_count(path) == 1
+
+        path.write_text("not-json", encoding="utf-8")
+        assert preprocessor._alignment_word_count(path) is None
+
+    def test_empty_alignment_fails(self, tmp_path, preprocessor) -> None:
+        in_dir = tmp_path / "clips"
+        out_dir = tmp_path / "out"
+        _make_clip_dir(in_dir, "clip_001")
+        clip = preprocessor._scan_clips(in_dir)[0]
+
+        stack, _, _ = _pipeline_mocks(preprocessor, alignment_words=0)
+        with stack:
+            with pytest.raises(PreprocessQualityError) as exc_info:
+                preprocessor._process_one(clip, out_dir, force=False)
+
+        assert exc_info.value.step == "asr_align"
+        assert exc_info.value.category == "时间对齐信号为空"
+        assert "时间对齐信号为空" in str(exc_info.value)
+
+    def test_nonempty_alignment_passes(self, tmp_path, preprocessor) -> None:
+        in_dir = tmp_path / "clips"
+        out_dir = tmp_path / "out"
+        _make_clip_dir(in_dir, "clip_001")
+        clip = preprocessor._scan_clips(in_dir)[0]
+
+        stack, _, _ = _pipeline_mocks(preprocessor, alignment_words=3)
+        with stack:
+            report = preprocessor._process_one(clip, out_dir, force=False)
+
+        assert report["steps"]["alignment"].endswith("clip_001_alignment.json")
+
+    def test_valid_frame_ratio_below_threshold_fails(
+        self, tmp_path, preprocessor
+    ) -> None:
+        in_dir = tmp_path / "clips"
+        out_dir = tmp_path / "out"
+        _make_clip_dir(in_dir, "clip_001")
+        clip = preprocessor._scan_clips(in_dir)[0]
+
+        stats = BlendshapeFrameStats(
+            total_frames=100,
+            valid_frames=10,
+            no_face_frames=90,
+            multi_face_frames=0,
+        )
+        stack, _, _ = _pipeline_mocks(preprocessor, stats=stats, alignment_words=3)
+        with stack:
+            with pytest.raises(PreprocessQualityError) as exc_info:
+                preprocessor._process_one(clip, out_dir, force=False)
+
+        assert exc_info.value.step == "blendshape"
+        assert exc_info.value.category == "有效帧占比不足"
+        assert "10.0%" in str(exc_info.value)
+        assert "有效 10/100 帧" in str(exc_info.value)
+
+    def test_valid_frame_ratio_at_threshold_passes(
+        self, tmp_path, preprocessor
+    ) -> None:
+        """占比恰好等于阈值（0.5）不算失败（严格小于才失败）。"""
+        in_dir = tmp_path / "clips"
+        out_dir = tmp_path / "out"
+        _make_clip_dir(in_dir, "clip_001")
+        clip = preprocessor._scan_clips(in_dir)[0]
+
+        stats = BlendshapeFrameStats(
+            total_frames=100,
+            valid_frames=50,
+            no_face_frames=40,
+            multi_face_frames=10,
+        )
+        stack, _, _ = _pipeline_mocks(preprocessor, stats=stats, alignment_words=3)
+        with stack:
+            report = preprocessor._process_one(clip, out_dir, force=False)
+
+        assert report["steps"]["blendshape"].endswith("clip_001_blendshape.npy")
+
+    def test_min_valid_frame_ratio_override(self, tmp_path, preprocessor) -> None:
+        """YAML 阈值可被覆盖：0.6 在默认 0.5 下通过、在 0.7 下失败。"""
+        in_dir = tmp_path / "clips"
+        out_dir = tmp_path / "out"
+        _make_clip_dir(in_dir, "clip_001")
+        clip = preprocessor._scan_clips(in_dir)[0]
+        stats = BlendshapeFrameStats(
+            total_frames=100,
+            valid_frames=60,
+            no_face_frames=40,
+            multi_face_frames=0,
+        )
+
+        stack, _, _ = _pipeline_mocks(preprocessor, stats=stats, alignment_words=3)
+        with stack:
+            report = preprocessor._process_one(clip, out_dir, force=False)
+        assert report["steps"]["blendshape"]
+
+        override_cfg = OmegaConf.create(
+            {
+                "blendshape_extract": {"min_valid_frame_ratio": 0.7},
+                "asr_align": {},
+            }
+        )
+        stack, _, _ = _pipeline_mocks(preprocessor, stats=stats, alignment_words=3)
+        with stack:
+            with mock.patch.object(
+                preprocessor, "_get_pipeline_cfg", return_value=override_cfg
+            ):
+                with pytest.raises(PreprocessQualityError) as exc_info:
+                    preprocessor._process_one(clip, out_dir, force=False)
+        assert exc_info.value.category == "有效帧占比不足"
+
+    def test_invalid_min_valid_frame_ratio_raises(self, tmp_path, preprocessor) -> None:
+        in_dir = tmp_path / "clips"
+        out_dir = tmp_path / "out"
+        _make_clip_dir(in_dir, "clip_001")
+        clip = preprocessor._scan_clips(in_dir)[0]
+        bad_cfg = OmegaConf.create(
+            {
+                "blendshape_extract": {"min_valid_frame_ratio": 1.5},
+                "asr_align": {},
+            }
+        )
+        stack, _, _ = _pipeline_mocks(preprocessor, alignment_words=3)
+        with stack:
+            with mock.patch.object(
+                preprocessor, "_get_pipeline_cfg", return_value=bad_cfg
+            ):
+                with pytest.raises(ValueError, match="min_valid_frame_ratio"):
+                    preprocessor._process_one(clip, out_dir, force=False)
+
+    def test_config_default_loaded_from_yaml(self) -> None:
+        cfg = OmegaConf.load("configs/pipeline/default.yaml")
+        assert cfg.blendshape_extract.min_valid_frame_ratio == 0.5
+
+
+# ---------------------------------------------------------------------------
+# TestFailureCategorization
+# ---------------------------------------------------------------------------
+
+
+class TestFailureCategorization:
+    @pytest.mark.parametrize(
+        ("message", "expected_category"),
+        [
+            ("全部 100 帧未检出人脸，请检查视频内容", "全帧无人脸"),
+            ("连续缺失帧 16 超过 max_interpolation_gap=15", "连续缺失超限"),
+            ("多人脸帧占比 60.0%，超过 50% 阈值", "多人脸占比超限"),
+            ("完全未知的错误", "其他"),
+        ],
+    )
+    def test_categorize_av_failure(self, message, expected_category) -> None:
+        step, category = _categorize_av_failure(ValueError(message))
+        assert category == expected_category
+
+    def test_categorize_quality_error_passthrough(self) -> None:
+        exc = PreprocessQualityError(
+            step="asr_align",
+            category="时间对齐信号为空",
+            message="时间对齐信号为空",
+        )
+        assert _categorize_av_failure(exc) == ("asr_align", "时间对齐信号为空")
+
+    def test_av_failure_categories_cover_required_enum(self) -> None:
+        from src.data.preprocess import AV_FAILURE_CATEGORIES
+
+        required = {
+            "全帧无人脸",
+            "连续缺失超限",
+            "时间对齐信号为空",
+            "有效帧占比不足",
+            "其他",
+        }
+        assert required <= set(AV_FAILURE_CATEGORIES)
+
+
+# ---------------------------------------------------------------------------
+# TestFailuresFile（结构化失败清单）
+# ---------------------------------------------------------------------------
+
+
+class TestFailuresFile:
+    def test_write_failures_empty(self, tmp_path, preprocessor) -> None:
+        out_dir = tmp_path / "out"
+        out_dir.mkdir()
+        preprocessor._write_failures(out_dir, [], [])
+        data = json.loads(
+            (out_dir / "preprocess_failures.json").read_text(encoding="utf-8")
+        )
+        assert data == {"total": 0, "av_failures": [], "llm_failures": []}
+
+    def test_failures_file_separates_av_and_llm(self, tmp_path, preprocessor) -> None:
+        in_dir = tmp_path / "clips"
+        out_dir = tmp_path / "out"
+        for clip_id in ("clip_001", "clip_002", "clip_003"):
+            _make_clip_dir(in_dir, clip_id)
+
+        def _process_one(clip, output_dir, force):
+            if clip.clip_id == "clip_001":
+                raise ValueError("全部 100 帧未检出人脸，请检查视频内容")
+            return {"clip_id": clip.clip_id, "steps": {}}
+
+        def _summarize(clip, output_dir, force):
+            if clip.clip_id == "clip_002":
+                raise RuntimeError("API 超时")
+            return {"emotion": "平静", "traits": [], "context": ""}
+
+        with (
+            mock.patch.object(preprocessor, "_process_one", side_effect=_process_one),
+            mock.patch.object(preprocessor, "_call_summarize", side_effect=_summarize),
+            mock.patch.object(preprocessor, "_checkpoint_load", return_value=set()),
+            mock.patch.object(preprocessor, "_checkpoint_save"),
+        ):
+            reports = preprocessor.process(in_dir, out_dir)
+
+        data = json.loads(
+            (out_dir / "preprocess_failures.json").read_text(encoding="utf-8")
+        )
+        assert data["total"] == 2
+        assert data["av_failures"] == [
+            {
+                "clip_id": "clip_001",
+                "step": "blendshape",
+                "error": "全部 100 帧未检出人脸，请检查视频内容",
+                "category": "全帧无人脸",
+            }
+        ]
+        assert len(data["llm_failures"]) == 1
+        llm = data["llm_failures"][0]
+        assert llm["clip_id"] == "clip_002"
+        assert llm["step"] == "summary"
+        assert llm["category"] == "LLM 文本摘要失败"
+        assert "API 超时" in llm["error"]
+
+        # 成功 clip 不进入失败清单；report 同步带 step/category
+        report_by_id = {r["clip_id"]: r for r in reports}
+        assert report_by_id["clip_003"]["status"] == "ok"
+        assert report_by_id["clip_001"]["category"] == "全帧无人脸"
+        assert report_by_id["clip_002"]["category"] == "LLM 文本摘要失败"
+        failed_ids = {f["clip_id"] for f in data["av_failures"] + data["llm_failures"]}
+        assert failed_ids == {"clip_001", "clip_002"}
+
+    def test_process_writes_empty_failures_when_all_ok(
+        self, tmp_path, preprocessor
+    ) -> None:
+        in_dir = tmp_path / "clips"
+        out_dir = tmp_path / "out"
+        _make_clip_dir(in_dir, "clip_001")
+
+        with (
+            mock.patch.object(
+                preprocessor,
+                "_process_one",
+                return_value={"clip_id": "clip_001", "steps": {}},
+            ),
+            mock.patch.object(
+                preprocessor,
+                "_call_summarize",
+                return_value={"emotion": "平静", "traits": [], "context": ""},
+            ),
+            mock.patch.object(preprocessor, "_checkpoint_load", return_value=set()),
+            mock.patch.object(preprocessor, "_checkpoint_save"),
+        ):
+            preprocessor.process(in_dir, out_dir)
+
+        data = json.loads(
+            (out_dir / "preprocess_failures.json").read_text(encoding="utf-8")
+        )
+        assert data == {"total": 0, "av_failures": [], "llm_failures": []}
 
 
 # ---------------------------------------------------------------------------

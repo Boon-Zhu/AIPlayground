@@ -23,6 +23,7 @@ import argparse
 import logging
 import os
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -42,6 +43,32 @@ logger = logging.getLogger(__name__)
 
 class BlendshapeExtractionError(Exception):
     """Blendshape 提取过程中不可恢复的错误。"""
+
+
+# ---------------------------------------------------------------------------
+# 数据结构
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class BlendshapeFrameStats:
+    """单次 extract() 的逐帧人脸统计。
+
+    N1: valid_frames 仅计恰好检出单张人脸的帧；多人脸帧视为缺失，
+    因此 valid_frames + no_face_frames + multi_face_frames == total_frames。
+    """
+
+    total_frames: int
+    valid_frames: int
+    no_face_frames: int
+    multi_face_frames: int
+
+    @property
+    def valid_frame_ratio(self) -> float:
+        """有效帧占比 = valid_frames / total_frames；无帧时为 0.0。"""
+        if self.total_frames <= 0:
+            return 0.0
+        return self.valid_frames / self.total_frames
 
 
 # ---------------------------------------------------------------------------
@@ -69,12 +96,19 @@ class BlendshapeExtractor:
         self._missing_frame_strategy: str = cfg.missing_frame_strategy
         self._max_interpolation_gap: int = cfg.max_interpolation_gap
         self._fps_target: int | None = cfg.get("fps_target", None)
+        # 最近一次 extract() 的逐帧统计；extract_to_file 命中已存在文件时为 None。
+        self._last_frame_stats: BlendshapeFrameStats | None = None
 
         if self._missing_frame_strategy not in ("interpolate", "copy_last", "drop"):
             raise ValueError(
                 f"不支持的 missing_frame_strategy: {self._missing_frame_strategy}，"
                 f"可选: interpolate, copy_last, drop"
             )
+
+    @property
+    def last_frame_stats(self) -> BlendshapeFrameStats | None:
+        """最近一次 extract() 的逐帧人脸统计（未提取或跳过时为 None）。"""
+        return self._last_frame_stats
 
     # ---- 模型生命周期 -------------------------------------------------------
 
@@ -312,6 +346,7 @@ class BlendshapeExtractor:
 
         video_path = str(video_path)
         logger.info(f"开始提取 Blendshape: {video_path}")
+        self._last_frame_stats = None
 
         cap, fps, total_frames = self._open_video(video_path)
         logger.info(f"视频: {total_frames} 帧, {fps:.2f} FPS")
@@ -352,6 +387,14 @@ class BlendshapeExtractor:
                     frames_with_faces += 1
 
                 raw.append(blendshape)
+
+            # 暴露逐帧统计供调用方做质量门（不改变 extract() 返回契约）
+            self._last_frame_stats = BlendshapeFrameStats(
+                total_frames=len(raw),
+                valid_frames=frames_with_faces,
+                no_face_frames=frames_with_no_face,
+                multi_face_frames=frames_with_multi_face,
+            )
 
             # G11+N1: 多人脸占比校验
             total_with_face = frames_with_faces + frames_with_multi_face  # ≥1 脸

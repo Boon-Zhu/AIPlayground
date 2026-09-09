@@ -8,6 +8,10 @@ blendshape_extract:
   min_tracking_confidence: 0.5
   missing_frame_strategy: "interpolate"
   max_interpolation_gap: 15              # N2: 连续缺失帧上限
+  # 有效帧占比质量门：valid_frames / total_frames 低于此值 → clip 失败
+  # 0.5 依据 docs/reports/real-data-training-eval.md §6.2：etk 98.2%、cs2 可用 clip 中位 98.6%，
+  # 低于 0.5 意味着多数帧靠插值/复制合成，属失败类而非「插值偏多但仍可用」。
+  min_valid_frame_ratio: 0.5
   fps_target: null              # null = 保持原帧率；30fps 重采样由 preprocess.py 负责
 
 asr_align:
@@ -52,7 +56,7 @@ video_splitter:
   clip_id_template: "clip_{:04d}"      # 缺省 clip_id 生成模板（决策3）
 
 ch_sims:
-  # CH-SIMS v2 导入（docs/ch-sims-import-plan.md，决策 C-1…C-9）
+  # CH-SIMS v2 导入（docs/plans/ch-sims-import-plan.md，决策 C-1…C-9）
   meta_csv: "data/ch-simsv2s/meta.csv"
   raw_root: "data/ch-simsv2s/Raw"
   output_dir: "data/raw"
@@ -64,7 +68,7 @@ ch_sims:
   ffprobe_timeout: 10.0               # 单条 ffprobe 超时（秒）
 
 emotiontalk:
-  # EmotionTalk 导入（docs/emotiontalk-import-plan.md，决策 E-1…E-9）
+  # EmotionTalk 导入（docs/plans/emotiontalk-import-plan.md，决策 E-1…E-9）
   source_root: "data/Emotiontalk"
   output_dir: "data/raw"
   id_prefix: "etk"

@@ -2,27 +2,27 @@
 
 ## 第一批（VQ-VAE + Dataset）✅ | 2026-07-17
 
-设计决议见 [docs/vq-vae-plan.md](../../docs/vq-vae-plan.md)。
+设计决议见 [docs/plans/vq-vae-plan.md](../../docs/plans/vq-vae-plan.md)。
 
 ## 第二批（数据管线）✅ | 2026-07-28（video_splitter 收尾 2026-08-10）
 
-设计决议见 [docs/MediaPipe-plan.md](../../docs/MediaPipe-plan.md)；video_splitter 见 [docs/video-splitter-plan.md](../../docs/video-splitter-plan.md)。
+设计决议见 [docs/plans/mediapipe-plan.md](../../docs/plans/mediapipe-plan.md)；video_splitter 见 [docs/plans/video-splitter-plan.md](../../docs/plans/video-splitter-plan.md)。
 
 ## 第三批前半（Whisper 音频编码器 + BERT-zh 文本编码器 + 时间对齐嵌入层）✅ | 2026-08-15
 
-设计决议见 [docs/model-encoders-plan.md](../../docs/model-encoders-plan.md)（B3-1…B3-14）。
+设计决议见 [docs/plans/model-encoders-plan.md](../../docs/plans/model-encoders-plan.md)（B3-1…B3-14）。
 
 ## 第三批后半（Fusion Transformer + 主模型组装）✅ | 2026-08-22
 
-设计决议见 [docs/fusion-model-plan.md](../../docs/fusion-model-plan.md)（B3-15…B3-24）。
+设计决议见 [docs/plans/fusion-model-plan.md](../../docs/plans/fusion-model-plan.md)（B3-15…B3-24）。
 
 ## 第三批收尾（多模态 Dataset）✅ | 2026-08-26
 
-设计决议见 [docs/multimodal-dataset-plan.md](../../docs/multimodal-dataset-plan.md)（B3-25…B3-36）。
+设计决议见 [docs/plans/multimodal-dataset-plan.md](../../docs/plans/multimodal-dataset-plan.md)（B3-25…B3-36）。
 
 ## 第四批（训练脚本）✅ | 2026-08-31
 
-设计决议见 [docs/training-scripts-plan.md](../../docs/training-scripts-plan.md)（T-1…T-13）；GPU 选型（T-13，推荐 RTX 4090）与 STE 损失（ADR 0004）见 [docs/ADR.md](../../docs/ADR.md)。
+设计决议见 [docs/plans/training-scripts-plan.md](../../docs/plans/training-scripts-plan.md)（T-1…T-13）；GPU 选型（T-13，推荐 RTX 4090）与 STE 损失（ADR 0004）见 [docs/architecture/ADR.md](../../docs/architecture/ADR.md)。
 
 ## 已完成文件
 
@@ -46,8 +46,8 @@
 | `tests/test_ch_sims_import.py` | 13 项测试（产物/硬链接 / 垃圾计数 / 幂等 / force / corrupt / 预检 fail-fast / 清理语义 / dry-run / CLI 退出码） |
 | `src/data/emotiontalk_import.py` | `EmotionTalkImporter` — EmotionTalk 四模态 JSON + 媒体 → data/raw（E-1…E-9）：labels.json 四模态归一（官方键名/类型归一/split）+ 溯源 clip_id（ADR 0005）+ 硬链接 video/audio（ADR 0006）+ ffprobe 预检（mp4 不要求有效音轨）+ 零删除 + 幂等/force/dry-run + 报告 JSON + CLI |
 | `tests/test_emotiontalk_import.py` | 11 项测试（产物/硬链接/labels schema / 标记剥离 / 幂等 / force 零删除 / 预检 fail-fast / 组计数校验 / corrupt / WARNING / dry-run） |
-| `docs/ch-sims-import-plan.md` | CH-SIMS v2 导入实现计划 + 9 项决议（C-1…C-9）；ADR 0005 见 docs/ADR.md |
-| `docs/emotiontalk-import-plan.md` | EmotionTalk 导入实现计划 + 9 项决议（E-1…E-9）；ADR 0006 见 docs/ADR.md |
+| `docs/plans/ch-sims-import-plan.md` | CH-SIMS v2 导入实现计划 + 9 项决议（C-1…C-9）；ADR 0005 见 docs/architecture/ADR.md |
+| `docs/plans/emotiontalk-import-plan.md` | EmotionTalk 导入实现计划 + 9 项决议（E-1…E-9）；ADR 0006 见 docs/architecture/ADR.md |
 | `configs/config.yaml` | Hydra 入口，引用 model/data/pipeline/training |
 | `configs/model/default.yaml` | VQ-VAE 超参数 + 共享 d_model（B3-22）+ audio_encoder/text_encoder/alignment/fusion 四节（B3-7/B3-22） |
 | `configs/data/default.yaml` | 数据参数（30 FPS, seq_len=90, stride=45, 合成数据配置）+ 多模态契约（max_words / audio_feature_dim / audio_feature_fps / max_cached_clips） |
@@ -58,10 +58,10 @@
 | `src/training/train_vqvae.py` | 阶段 1 训练脚本：合成/真实数据（T-5/T-8）、warmup+cosine、TensorBoard、完整状态 checkpoint + 滚动/里程碑保留（T-3）+ 裸 vqvae_final.pt（B3-21） |
 | `src/training/train_transformer.py` | 阶段 2 训练脚本：clip_id 划分 + splits 文件 fail-fast（T-1/T-10）、teacher-forced 评估 + 自回归冒烟（T-3）、best 按验证加权总 loss、裸 generator_final.pt |
 | `tests/test_vq_vae.py` | 19 项测试（形状 / 量化 / EMA / 码本使用率 / 梯度流 / 合成数据） |
-| `tests/test_blendshape_extract.py` | 18 项测试（输出形状 / 值域 / 缺失帧 / 多人脸 / N2 间隙 / 文件 I/O / CLI） |
+| `tests/test_blendshape_extract.py` | 23 项测试（输出形状 / 值域 / 缺失帧 / 多人脸 / N2 间隙 / 文件 I/O / CLI / 5 项 `BlendshapeFrameStats` 有效帧统计） |
 | `tests/test_asr_align.py` | 12 项测试（输出格式 / N12 命名 / N7 score / 时间单调 / 文件 I/O / CLI） |
 | `tests/test_text_summarize.py` | 13 项测试（三字段 / G13 超长 / 401/5xx 重试 / JSON 解析 / G18 同步 / CLI） |
-| `tests/test_preprocess.py` | 29 项测试（配置 / 片段扫描 / 处理管线 / B2-13 skip-force / B2-12 错误恢复 / checkpoint / 报告 / 限速 / keep_video / CLI / audio.wav 语音源 6 项） |
+| `tests/test_preprocess.py` | 46 项测试（配置 / 片段扫描 / 处理管线 / B2-13 skip-force / B2-12 错误恢复 / checkpoint / 报告 / 限速 / keep_video / CLI / audio.wav 语音源 6 项 / 17 项质量门与 `preprocess_failures.json`） |
 | `tests/test_video_splitter.py` | 26 项测试（配置校验 / manifest 解析 / PyAV mock 切分 / 契约文件 / Q4 失败清理 / CLI） |
 | `tests/test_audio_encoder.py` | 10 项测试（extract/forward 形状 / 冻结 / 懒加载 / 梯度流 / device-dtype 传递 / 加载失败包装） |
 | `tests/test_text_encoder.py` | 10 项测试（形状 / [CLS] 池化 / 冻结 / 截断 / summary_to_text / 加载失败包装） |
@@ -75,8 +75,8 @@
 | `tests/test_train_vqvae.py` | 8 项测试（合成跑通 + checkpoint / resume / 滚动与里程碑保留 / 空验证集 / 真实文件划分 / 确定性） |
 | `tests/test_train_transformer.py` | 8 项测试（合成跑通 + checkpoint / resume / vqvae_checkpoint 校验 / 冒烟指标 / discover / splits fail-fast / 精确划分） |
 | `tests/test_dataset.py` | 22→26 项（新增 `files` 参数 + `window_valid_frames`，T-5/T-11） |
-| `docs/training-scripts-plan.md` | 第四批实现计划 + 13 项决议（T-1…T-13） |
-| `docs/multimodal-dataset-plan.md` | 多模态 Dataset 实现计划 + 12 项决议（B3-25…B3-36） |
+| `docs/plans/training-scripts-plan.md` | 第四批实现计划 + 13 项决议（T-1…T-13） |
+| `docs/plans/multimodal-dataset-plan.md` | 多模态 Dataset 实现计划 + 12 项决议（B3-25…B3-36） |
 | `requirements.txt` | 新增 transformers>=4.50, mediapipe, opencv-python, httpx, qwen-asr, openai, torchaudio, soundfile, librosa, demucs, tqdm, scipy, av |
 | `requirements-dev.txt` | 新增 pytest-mock、pyright[nodejs] |
 | `pyrightconfig.json` | pyright venv 解析配置（venvPath=.venv，pythonVersion=3.12） |
@@ -89,4 +89,4 @@
 4. ~~训练脚本~~（损失函数、评估指标、训练循环）✅
 5. **推理 API + 后处理**
 
-### 测试总计：267 项（`pytest tests/ -v` 实测；EmotionTalk 导入新增：11 test_emotiontalk_import + 6 test_preprocess audio.wav 用例）
+### 测试总计：289 项（`pytest tests/ -v` 实测；2026-09-08 新增 22 项：时间对齐信号空值门 + Blendshape 有效帧占比门 + `preprocess_failures.json` 结构化失败清单）

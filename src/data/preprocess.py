@@ -49,6 +49,47 @@ class PreprocessError(Exception):
     """预处理过程中不可恢复的错误。"""
 
 
+class PreprocessQualityError(PreprocessError):
+    """质量门判定的片段级失败（可归类，写入 preprocess_failures.json）。"""
+
+    def __init__(self, step: str, category: str, message: str) -> None:
+        super().__init__(message)
+        self.step = step
+        self.category = category
+
+
+# preprocess_failures.json 的 category 枚举（音视频失败）
+AV_FAILURE_CATEGORIES: tuple[str, ...] = (
+    "全帧无人脸",
+    "连续缺失超限",
+    "多人脸占比超限",
+    "时间对齐信号为空",
+    "有效帧占比不足",
+    "其他",
+)
+# LLM 文本摘要失败与音视频失败分列，使用独立 category
+LLM_FAILURE_CATEGORY = "LLM 文本摘要失败"
+
+
+def _categorize_av_failure(exc: BaseException) -> tuple[str, str]:
+    """把音视频阶段异常映射为 (step, category)，供结构化失败清单归类。"""
+    if isinstance(exc, PreprocessQualityError):
+        return exc.step, exc.category
+
+    message = str(exc)
+    if "未检出人脸" in message:
+        return "blendshape", "全帧无人脸"
+    if "连续缺失帧" in message:
+        return "blendshape", "连续缺失超限"
+    if "多人脸帧占比" in message:
+        return "blendshape", "多人脸占比超限"
+    if "时间对齐信号为空" in message:
+        return "asr_align", "时间对齐信号为空"
+    if "有效帧占比" in message:
+        return "blendshape", "有效帧占比不足"
+    return "其他", "其他"
+
+
 # ---------------------------------------------------------------------------
 # 数据结构
 # ---------------------------------------------------------------------------
@@ -441,6 +482,19 @@ class ClipPreprocessor:
 
     # ---- 单片段处理 ---------------------------------------------------------
 
+    @staticmethod
+    def _alignment_word_count(alignment_path: Path) -> int | None:
+        """读取时间对齐信号 JSON 的词数；文件缺失或非法时返回 None（无法判定）。"""
+        if not alignment_path.is_file():
+            return None
+        try:
+            data = json.loads(alignment_path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            return None
+        if isinstance(data, list):
+            return len(data)
+        return None
+
     def _process_one(
         self,
         clip: ClipInfo,
@@ -502,13 +556,41 @@ class ClipPreprocessor:
 
         try:
             # Blendshape 提取
-            from src.data.blendshape_extract import BlendshapeExtractor
+            from src.data.blendshape_extract import (
+                BlendshapeExtractor,
+                BlendshapeFrameStats,
+            )
 
             blendshape_cfg = self._get_pipeline_cfg().blendshape_extract
             blend_out = clip_out / f"{clip.clip_id}_blendshape.npy"
             extractor = BlendshapeExtractor(blendshape_cfg)
             extractor.extract_to_file(str(video_30fps), str(blend_out), force=force)
             report["steps"]["blendshape"] = str(blend_out)
+
+            # 有效帧占比质量门（阈值来自 configs/pipeline/default.yaml）
+            min_valid_frame_ratio = float(
+                blendshape_cfg.get("min_valid_frame_ratio", 0.5)
+            )
+            if not 0.0 <= min_valid_frame_ratio <= 1.0:
+                raise ValueError(
+                    f"blendshape_extract.min_valid_frame_ratio 必须在 [0, 1]，"
+                    f"当前: {min_valid_frame_ratio}"
+                )
+            stats = extractor.last_frame_stats
+            if isinstance(stats, BlendshapeFrameStats) and (
+                stats.valid_frame_ratio < min_valid_frame_ratio
+            ):
+                raise PreprocessQualityError(
+                    step="blendshape",
+                    category="有效帧占比不足",
+                    message=(
+                        f"有效帧占比 {stats.valid_frame_ratio:.1%} 低于阈值 "
+                        f"{min_valid_frame_ratio:.1%}"
+                        f"（有效 {stats.valid_frames}/{stats.total_frames} 帧，"
+                        f"无脸 {stats.no_face_frames}，"
+                        f"多人脸 {stats.multi_face_frames}）"
+                    ),
+                )
         finally:
             # G-P6: 默认删除重采样视频
             if not self._keep_video and video_30fps.exists():
@@ -524,6 +606,14 @@ class ClipPreprocessor:
             str(vocals_out), clip.transcript, str(alignment_out), force=force
         )
         report["steps"]["alignment"] = str(alignment_out)
+
+        # 时间对齐信号空值门：词数 = 0 视为该 clip 失败
+        if self._alignment_word_count(alignment_out) == 0:
+            raise PreprocessQualityError(
+                step="asr_align",
+                category="时间对齐信号为空",
+                message=f"时间对齐信号为空: {alignment_out.name} 词数为 0",
+            )
 
         return report
 
@@ -632,6 +722,31 @@ class ClipPreprocessor:
         )
         logger.info(f"处理报告已保存: {report_path}")
 
+    def _write_failures(
+        self,
+        output_dir: Path,
+        av_failures: list[dict[str, Any]],
+        llm_failures: list[dict[str, Any]],
+    ) -> None:
+        """写入结构化失败清单（与 checkpoint/report 同生命周期）。
+
+        元素为 {clip_id, step, error, category}；音视频失败与 LLM 文本摘要失败分列。
+        """
+        failures_path = output_dir / "preprocess_failures.json"
+        failures_path.write_text(
+            json.dumps(
+                {
+                    "total": len(av_failures) + len(llm_failures),
+                    "av_failures": av_failures,
+                    "llm_failures": llm_failures,
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        logger.info(f"失败清单已保存: {failures_path}")
+
     # ---- 主编排 -------------------------------------------------------------
 
     def process(
@@ -672,6 +787,8 @@ class ClipPreprocessor:
         # ---- Phase 1: 音视频管线（逐片段串行，GPU 安全） ----
         phase1_reports: list[dict[str, Any]] = []
         llm_clips: list[ClipInfo] = []
+        av_failures: list[dict[str, Any]] = []
+        llm_failures: list[dict[str, Any]] = []
 
         with tqdm(
             total=len(pending),
@@ -688,13 +805,24 @@ class ClipPreprocessor:
                     logger.info(
                         f"{clip.clip_id}: 音视频处理完成（{len(report['steps'])} 步）"
                     )
-                except Exception:
+                except Exception as exc:
                     logger.exception(f"{clip.clip_id}: 音视频处理失败，跳过")
+                    step, category = _categorize_av_failure(exc)
                     phase1_reports.append(
                         {
                             "clip_id": clip.clip_id,
                             "status": "error",
-                            "error": f"音视频处理失败: {sys.exc_info()[1]}",
+                            "error": f"音视频处理失败: {exc}",
+                            "step": step,
+                            "category": category,
+                        }
+                    )
+                    av_failures.append(
+                        {
+                            "clip_id": clip.clip_id,
+                            "step": step,
+                            "error": str(exc),
+                            "category": category,
                         }
                     )
                     # 失败也记 checkpoint（不再重试）
@@ -713,11 +841,11 @@ class ClipPreprocessor:
                 try:
                     result = self._call_summarize(c, out_dir, force)
                     return c.clip_id, {"status": "ok", "summary": result}
-                except Exception:
+                except Exception as exc:
                     logger.exception(f"{c.clip_id}: LLM 摘要失败")
                     return c.clip_id, {
                         "status": "error",
-                        "error": f"LLM 摘要失败: {sys.exc_info()[1]}",
+                        "error": f"LLM 摘要失败: {exc}",
                     }
 
             with ThreadPoolExecutor(max_workers=self._max_workers) as executor:
@@ -745,10 +873,21 @@ class ClipPreprocessor:
                                     )
                                 else:
                                     r["status"] = "error"
-                                    r["error"] = (
+                                    llm_error = (
                                         llm_result.get("error")
                                         if llm_result
                                         else "未知错误"
+                                    )
+                                    r["error"] = llm_error
+                                    r["step"] = "summary"
+                                    r["category"] = LLM_FAILURE_CATEGORY
+                                    llm_failures.append(
+                                        {
+                                            "clip_id": clip_id,
+                                            "step": "summary",
+                                            "error": llm_error,
+                                            "category": LLM_FAILURE_CATEGORY,
+                                        }
                                     )
                                 break
                         # 记 checkpoint
@@ -757,6 +896,7 @@ class ClipPreprocessor:
 
         # 统一写入报告
         self._write_report(out_dir, phase1_reports)
+        self._write_failures(out_dir, av_failures, llm_failures)
 
         succeeded = sum(1 for r in phase1_reports if r.get("status") == "ok")
         failed = len(phase1_reports) - succeeded
