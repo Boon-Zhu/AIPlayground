@@ -39,4 +39,4 @@ python -m src.training.train_vqvae training.epochs=1 training.batch_size=8 \
 python -m src.training.train_vqvae training.resume=checkpoints/vqvae/checkpoint_epoch_10.pt
 ```
 
-训练默认配置与 GPU 选型建议见 [docs/training-scripts-plan.md](../docs/training-scripts-plan.md)（T-13：推荐 RTX 4090/24GB）。
+训练默认配置与 GPU 选型建议见 [docs/plans/training-scripts-plan.md](../../docs/plans/training-scripts-plan.md)（T-13：推荐 RTX 4090/24GB）。

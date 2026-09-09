@@ -15,7 +15,7 @@
 
 ## 架构
 
-完整架构图见 [docs/ModelConstruction.md §10.1](docs/ModelConstruction.md#101-整体架构图)。
+完整架构图见 [docs/architecture/ModelConstruction.md §10.1](docs/architecture/ModelConstruction.md#101-整体架构图)。
 核心流程：音频 → Whisper encoder，文本 → BERT-zh，ASR 对齐 → 对齐嵌入 → Cross-Attention Transformer Decoder → VQ-VAE Decoder → Savitzky-Golay 平滑 → 52 blendshape。
 
 ## 规范索引
@@ -24,15 +24,16 @@
 
 | 源文件 | 内容 | 何时查阅 |
 |--------|------|---------|
+| [docs/README.md](docs/README.md) | **文档索引**（按任务查找） | **找任何文档时** |
 | [CONTEXT.md](CONTEXT.md) | **领域术语表**（中英文标准映射） | **任何命名前必须查阅** |
-| [docs/CodeStandards.md](docs/CodeStandards.md) | 代码规范 | 编写任何代码前 |
-| [docs/ADR.md](docs/ADR.md) | 架构决策记录（6 条 ADR） | 架构选型或变更时 |
-| [docs/ModelConstruction.md](docs/ModelConstruction.md) | 架构设计、模块规格、训练策略 | 理解模块边界或训练流程时 |
-| [docs/vq-vae-plan.md](docs/vq-vae-plan.md) | VQ-VAE 计划 + 22 项 Grilling 决议 | 修改 VQ-VAE 时 |
-| [docs/MediaPipe-plan.md](docs/MediaPipe-plan.md) | 数据管线计划 + 33 项 Grilling 决议 | 修改数据管线时 |
-| [docs/video-splitter-plan.md](docs/video-splitter-plan.md) | 视频切分计划 + 13 项 Grilling 决议 | 修改 video_splitter 时 |
-| [docs/multimodal-dataset-plan.md](docs/multimodal-dataset-plan.md) | 多模态 Dataset 计划 + 12 项决议（B3-25…B3-36） | 修改多模态 Dataset / 数据产物时 |
-| [docs/emotiontalk-import-plan.md](docs/emotiontalk-import-plan.md) | EmotionTalk 导入计划 + Grilling 决议（E-1…） | 修改 EmotionTalk 导入或 data/raw 契约时 |
+| [docs/standards/CodeStandards.md](docs/standards/CodeStandards.md) | 代码规范 | 编写任何代码前 |
+| [docs/architecture/ADR.md](docs/architecture/ADR.md) | 架构决策记录（6 条 ADR） | 架构选型或变更时 |
+| [docs/architecture/ModelConstruction.md](docs/architecture/ModelConstruction.md) | 架构设计、模块规格、训练策略 | 理解模块边界或训练流程时 |
+| [docs/plans/vq-vae-plan.md](docs/plans/vq-vae-plan.md) | VQ-VAE 计划 + 22 项 Grilling 决议 | 修改 VQ-VAE 时 |
+| [docs/plans/mediapipe-plan.md](docs/plans/mediapipe-plan.md) | 数据管线计划 + 33 项 Grilling 决议 | 修改数据管线时 |
+| [docs/plans/video-splitter-plan.md](docs/plans/video-splitter-plan.md) | 视频切分计划 + 13 项 Grilling 决议 | 修改 video_splitter 时 |
+| [docs/plans/multimodal-dataset-plan.md](docs/plans/multimodal-dataset-plan.md) | 多模态 Dataset 计划 + 12 项决议（B3-25…B3-36） | 修改多模态 Dataset / 数据产物时 |
+| [docs/plans/emotiontalk-import-plan.md](docs/plans/emotiontalk-import-plan.md) | EmotionTalk 导入计划 + Grilling 决议（E-1…） | 修改 EmotionTalk 导入或 data/raw 契约时 |
 | [.codex/rules/project-structure.md](.codex/rules/project-structure.md) | 目录结构 | 定位文件/模块时 |
 | [.codex/rules/development-commands.md](.codex/rules/development-commands.md) | 开发命令（lint / test / CLI / 训练） | 执行任何命令前 |
 | [.codex/rules/development-environment.md](.codex/rules/development-environment.md) | 开发环境：WSL2、网络/代理策略、已验证下载源 | 涉及下载/联网或环境相关操作前 |

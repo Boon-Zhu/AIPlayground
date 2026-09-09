@@ -184,7 +184,7 @@ audio.wav 分支证据：etk 的 mp4 音轨 RMS 0.019（低音量占位），而
 
 生产档说明（2026-09-06 实测）：N=1/2/3 并发冒烟（48 条，46 ok）单 clip 节奏 8.60s / 4.53s / 3.41s，扩展效率 ≈95% / 84%；峰值显存 6.4GB / 9.9GB / **11.8GB（12GB 卡余量 <0.5GB）**，峰值 RAM 6.4 / 9.4 / 11.7GB（总 15GB）。**MediaPipe（XNNPACK CPU）为墙钟主导且 GPU 不参与**，GPU/CPU 的 preprocess 差异仅来自 demucs/ASR（<2h）。**生产建议（本轮范围 21,606）：本机 N=2（安全、≈27h，分 3 批每批 ≈9h）；租 24GB 显存主机 N=4（≈15h）；N=3 仅在本机且错峰启动+断点续跑兜底时考虑。MediaPipe GPU delegate / 降分辨率优化另见 to-do-prompt.md。**
 
-> 本轮生产范围 21,606（etk 19,250 + cs2 video 2,356）的 3 批划分、命令与 QA 见 [docs/preprocess-production-run-plan.md](preprocess-production-run-plan.md)。全语料 23,653（含已排除家族）参考：单进程 56.5h / N=2 29.8h / N=3 22.4h。
+> 本轮生产范围 21,606（etk 19,250 + cs2 video 2,356）的 3 批划分、命令与 QA 见 [docs/plans/preprocess-production-run-plan.md](../plans/preprocess-production-run-plan.md)。全语料 23,653（含已排除家族）参考：单进程 56.5h / N=2 29.8h / N=3 22.4h。
 
 ### 8.3 分批与续跑建议
 
@@ -219,7 +219,7 @@ audio.wav 分支证据：etk 的 mp4 音轨 RMS 0.019（低音量占位），而
 ## 十、就绪度结论
 
 - **代码与数据契约：就绪**。冒烟全链路（preprocess → feature_extract → MultimodalDataset → BlendshapeGenerator）通过；五项历史修复回归有效；audio.wav 分支首次在完整真实链路上验证通过；etk labels/契约 100% 完整，cs2 契约 100% 完整。
-- **不建议立即在本机启动全量生产跑批**：可用语料总量（本轮范围 ≈24.5h）低于训练目标下限；墙钟层面 MediaPipe ≈52h 级串行（GPU 不可加速当前实现），需按 3 批 N=2 分片执行（方案见 preprocess-production-run-plan.md）。
+- **不建议立即在本机启动全量生产跑批**：可用语料总量（本轮范围 ≈24.5h）低于训练目标下限；墙钟层面 MediaPipe ≈52h 级串行（GPU 不可加速当前实现），需按 3 批 N=2 分片执行（方案见 ../plans/preprocess-production-run-plan.md）。
 - **推荐路径**：确认 §六（API/质量门/脚本落地）→ 按 3 批 N=2 执行（B1 ≈9.3h 可先行，B2/B3 逐日）→ 批内 QA → 合并后 feature_extract → 训练。
 
 ## 附：复现与产物位置（均为 /tmp 临时物，未污染 data/processed、data/raw）

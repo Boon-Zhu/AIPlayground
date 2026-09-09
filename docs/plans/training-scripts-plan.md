@@ -1,6 +1,6 @@
 # 第四批 实现计划（训练脚本）
 
-> 日期：2026-08-31 | 对应 [ModelConstruction.md](ModelConstruction.md#1051-第三批与数据集实现次序决议) §10.5.1 第 5 步 | 决策完成（T-1…T-13，记录见 §十二）
+> 日期：2026-08-31 | 对应 [ModelConstruction.md](../architecture/ModelConstruction.md#1051-第三批与数据集实现次序决议) §10.5.1 第 5 步 | 决策完成（T-1…T-13，记录见 §十二）
 > 状态：Grilling 完成（2026-08-31），待实施
 
 ## 一、Context
@@ -71,7 +71,7 @@
 | `requirements.txt` | 追加 `tensorboard` |
 | `tests/test_losses.py` / `tests/test_metrics.py` / `tests/test_train_vqvae.py` / `tests/test_train_transformer.py` | 新增（§十一） |
 | `tests/test_dataset.py` | 新增 1 项 `files` 参数兼容测试 |
-| `docs/training-scripts-plan.md` | 新增（本计划落盘） |
+| `docs/plans/training-scripts-plan.md` | 新增（本计划落盘） |
 | `CLAUDE.md` / `AGENTS.md` / `.codex/rules/implementation-status.md` / `.claude/rules/implementation-status.md` | 实现收尾时更新状态与测试计数（保留 AGENTS.md 现有未提交的用户改动） |
 
 ## 四、模块1：`src/training/losses.py`

@@ -5,7 +5,7 @@
 推理路径（generate）：逐码 argmax 自回归 → VQ-VAE 解码 → 连续 Blendshape
 （B, 3*max_codes, 52），Savitzky-Golay 平滑属第五批后处理。
 
-架构决议：B3-15…B3-24（docs/fusion-model-plan.md）。
+架构决议：B3-15…B3-24（docs/plans/fusion-model-plan.md）。
 """
 
 from __future__ import annotations

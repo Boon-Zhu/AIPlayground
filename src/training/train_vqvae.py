@@ -1,4 +1,4 @@
-"""阶段 1 训练脚本：VQ-VAE 预训练（第四批，docs/training-scripts-plan.md §六）。
+"""阶段 1 训练脚本：VQ-VAE 预训练（第四批，docs/plans/training-scripts-plan.md §六）。
 
 数据：SyntheticBlendshapeDataset（data.synthetic.enabled=true，T-8）或真实
 BlendshapeDataset（按文件随机划分，T-5）。损失：vqvae_loss（T-4）。

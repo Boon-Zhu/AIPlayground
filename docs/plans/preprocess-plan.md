@@ -6,9 +6,9 @@
 
 ## 一、Context
 
-`preprocess.py` 是数据管线的批量编排器，被 MediaPipe-plan.md 列为第二批唯一延后项。延后理由是"输入格式需进一步明确"。现在三个管线脚本（blendshape_extract、asr_align、text_summarize）已完成并经过 62 项测试验证，`preprocess.py` 是打通"原始视频 → 训练就绪数据"的最后一块拼图。
+`preprocess.py` 是数据管线的批量编排器，被 mediapipe-plan.md 列为第二批唯一延后项。延后理由是"输入格式需进一步明确"。现在三个管线脚本（blendshape_extract、asr_align、text_summarize）已完成并经过 62 项测试验证，`preprocess.py` 是打通"原始视频 → 训练就绪数据"的最后一块拼图。
 
-**为何现在实现**：它不依赖第三批模型代码，只需调用已完成的三管线脚本。投入产出比极高（纯编排代码，代码量 ≤500 行）。第三批模型开发期间的集成冒烟测试需要它产出真实数据（ModelConstruction.md §10.5.1 明确要求）。
+**为何现在实现**：它不依赖第三批模型代码，只需调用已完成的三管线脚本。投入产出比极高（纯编排代码，代码量 ≤500 行）。第三批模型开发期间的集成冒烟测试需要它产出真实数据（docs/architecture/ModelConstruction.md §10.5.1 明确要求）。
 
 ---
 
@@ -304,7 +304,7 @@ def preprocessor(default_cfg) -> ClipPreprocessor:
 | character_overview 格式 | `context.json` 中为嵌套对象，preprocess.py 内部 `json.dumps()` 序列化（G-P5） | 人工编写友好，避免转义错误 |
 | 视频中间文件 | 默认删除，`--keep_video` 保留（G-P6） | 训练阶段不消费视频，节省磁盘 |
 | 报告格式 | checkpoint（机器读，片段 ID 列表）+ report（人读，完整结构）分离（G-P8） | 职责分离；报告最后统一写入 |
-| video_splitter.py | 已实现 ✅（G-P9 闭环） | 第二批收尾补齐（2026-08-10），见 docs/video-splitter-plan.md |
+| video_splitter.py | 已实现 ✅（G-P9 闭环） | 第二批收尾补齐（2026-08-10），见 docs/plans/video-splitter-plan.md |
 | 输入结构 | `{clip_id}/` 子目录含 video.mp4 + transcript.txt + context.json | 遵循 B2-5 `{clip_id}` 约定 |
 | 配置位置 | `configs/pipeline/default.yaml` 新增 `preprocess` 节 | 与现有三节平级 |
 

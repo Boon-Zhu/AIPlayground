@@ -4,7 +4,7 @@
 （video.mp4 + transcript.txt），clip_id 采用「数据集前缀 + 来源 ID」
 溯源命名（ADR 0005，C-1）：{id_prefix}_{video_id}_{clip_id}。
 
-行为要点（docs/ch-sims-import-plan.md，决策 C-1…C-9）：
+行为要点（docs/plans/ch-sims-import-plan.md，决策 C-1…C-9）：
   - 仅导入 meta.csv 中 text 非空的行；`._*` 垃圾与无 meta 行的 mp4 仅计数。
   - 视频用硬链接落盘（C-3）；transcript.txt 为 text.strip()，UTF-8 无换行。
   - 预检 fail-fast（meta 列/ID 合法性/源文件存在且非空/text 非空）；

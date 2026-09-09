@@ -6,7 +6,7 @@
 
 `video_splitter.py` 是数据管线最上游工具，负责将长源视频按 `segments.json` 清单切成 `{clip_id}/` 片段目录，供 `preprocess.py` 消费。这是第二批数据管线唯一延后项（G-P9 决议："先完成 preprocess.py，打通链路后再追加 video_splitter.py"），当前正是补齐时机。
 
-preprocess.py 固定接收已切好的 `{clip_id}/` 目录（G-P1 决议，preprocess 不做切分）。**消费契约**（[preprocess.py:311-386](src/data/preprocess.py#L311-L386) `_scan_clips()`），每个 `data/raw/{clip_id}/` 目录需含：
+preprocess.py 固定接收已切好的 `{clip_id}/` 目录（G-P1 决议，preprocess 不做切分）。**消费契约**（[preprocess.py:311-386](../../src/data/preprocess.py#L311-L386) `_scan_clips()`），每个 `data/raw/{clip_id}/` 目录需含：
 - `video.mp4`（**带音轨**——preprocess `_extract_audio()` 用 PyAV 从容器提取，若被丢弃则 ASR 对齐链路断裂）
 - `transcript.txt`（UTF-8，非空 → `ClipInfo.transcript`）
 - `context.json`（**可选**，含 `dialogue_context` + `character_overview` **嵌套 dict**，G-P5：preprocess 内部自行 `json.dumps`，这里不做）
@@ -219,7 +219,7 @@ TestCLI 必选：`test_help`（rc==0，stdout 含 "manifest"）、`test_missing_
 7. `split_video` + `main()` CLI
 8. `tests/test_video_splitter.py`
 9. 质量门：`ruff check` + `ruff format` + `pyright` + `pytest tests/test_video_splitter.py -v`
-10. 收尾：更新 `docs/preprocess-plan.md` 决策表（G-P9 ✅）、`.claude/rules/implementation-status.md`、`CLAUDE.md` 测试计数与 CLI 命令
+10. 收尾：更新 `docs/plans/preprocess-plan.md` 决策表（G-P9 ✅）、`.claude/rules/implementation-status.md`、`CLAUDE.md` 测试计数与 CLI 命令
 
 ## 十一、验证
 

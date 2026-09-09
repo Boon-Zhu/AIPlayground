@@ -1,6 +1,6 @@
 # EmotionTalk 导入（data/raw 整理）实现计划
 
-> 日期：2026-09-05 ｜ 对应 [datasets-survey.md](datasets-survey.md) §三 建议组合 与 [ModelConstruction.md](ModelConstruction.md) §四 训练数据 ｜ 决策：E-1…E-9 ✅ ｜ 状态：✅ 实现完成（2026-09-05）：真实运行 19250 创建 / 0 失败 / 0 损坏 / WARNING 22，重跑全 skip
+> 日期：2026-09-05 ｜ 对应 [datasets-survey.md](../reports/datasets-survey.md) §三 建议组合 与 [ModelConstruction.md](../architecture/ModelConstruction.md) §四 训练数据 ｜ 决策：E-1…E-9 ✅ ｜ 状态：✅ 实现完成（2026-09-05）：真实运行 19250 创建 / 0 失败 / 0 损坏 / WARNING 22，重跑全 skip
 
 ## 一、Context
 
@@ -92,7 +92,7 @@ README 三划分按**录制组**聚合，实测与表完全一致：
 - CH-SIMS 4,403 个既有 clip 无 `audio.wav` → 回退分支与原代码路径一致，行为不变；现有 250 项测试中音频用例均 mock `_extract_audio/_separate_vocals/_resample_audio`，不受影响。
 - 语义边界：`video.mp4` 仍是画面强制件（blendshape 源）；`audio.wav` 是可选语音优化源（Etk mp4 音轨静音不可用，wav 为唯一真实语音）。不强制 Etk 之外的数据集提供 audio.wav。
 - 实现改动点：`ClipInfo` 增加 `audio_path: Path | None`；`_scan_clips` 探测 `audio.wav`；`_extract_audio` 支持「已有 WAV 直读（mono、保持原采样率）」与「PyAV 从 mp4 解码」双分支；新增 audio.wav 分支测试（E-9 细化）。
-- 此决策记 ADR-0006（见 [docs/ADR.md](ADR.md)）。
+- 此决策记 ADR-0006（见 [docs/architecture/ADR.md](../architecture/ADR.md)）。
 
 ## 三·六、E-2 决议：导入范围与标注形态（2026-09-05）
 
@@ -300,4 +300,4 @@ python -m src.data.emotiontalk_import [--cfg configs/pipeline/default.yaml]
 
 ## 八、收尾文档同步
 
-实现完成后更新 `.codex/rules/implementation-status.md` 与 `.claude/rules/implementation-status.md`；关键架构决策追加 [docs/ADR.md](ADR.md)。
+实现完成后更新 `.codex/rules/implementation-status.md` 与 `.claude/rules/implementation-status.md`；关键架构决策追加 [docs/architecture/ADR.md](../architecture/ADR.md)。

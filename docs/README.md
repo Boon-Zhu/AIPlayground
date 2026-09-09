@@ -1,0 +1,89 @@
+# 文档索引
+
+本目录是项目文档的唯一入口。文档按**类型**分层，不按模块分层；新增文档时请先确认下表的归属与命名。
+
+## 目录结构
+
+```
+docs/
+├── README.md          # 本文件
+├── architecture/      # 需求、架构设计、架构决策记录（ADR）
+├── standards/         # 代码规范
+├── plans/             # 各模块实现计划（含已完成）
+├── reports/           # 调研、评估与盘点
+└── archive/           # 已被取代的历史草稿
+```
+
+领域术语表在仓库根目录 [CONTEXT.md](../CONTEXT.md)，是命名唯一权威来源。
+
+## 按任务查找
+
+| 我要做什么 | 先读 |
+|-----------|------|
+| 了解项目需求与整体架构 | [architecture/ModelConstruction.md](architecture/ModelConstruction.md) |
+| 查架构选型理由 | [architecture/ADR.md](architecture/ADR.md) |
+| 写代码前查规范 | [standards/CodeStandards.md](standards/CodeStandards.md) |
+| 确认领域术语 | [CONTEXT.md](../CONTEXT.md) |
+| 修改 VQ-VAE | [plans/vq-vae-plan.md](plans/vq-vae-plan.md) |
+| 修改数据管线（MediaPipe / preprocess） | [plans/mediapipe-plan.md](plans/mediapipe-plan.md)、[plans/preprocess-plan.md](plans/preprocess-plan.md) |
+| 修改 video_splitter | [plans/video-splitter-plan.md](plans/video-splitter-plan.md) |
+| 跑 preprocess 生产批次 | [plans/preprocess-production-run-plan.md](plans/preprocess-production-run-plan.md) |
+| 修改音频/文本编码器与对齐层 | [plans/model-encoders-plan.md](plans/model-encoders-plan.md) |
+| 修改 Fusion Transformer / 主模型 | [plans/fusion-model-plan.md](plans/fusion-model-plan.md) |
+| 修改多模态 Dataset | [plans/multimodal-dataset-plan.md](plans/multimodal-dataset-plan.md) |
+| 修改训练脚本 | [plans/training-scripts-plan.md](plans/training-scripts-plan.md) |
+| 修改数据集导入（CH-SIMS / EmotionTalk） | [plans/ch-sims-import-plan.md](plans/ch-sims-import-plan.md)、[plans/emotiontalk-import-plan.md](plans/emotiontalk-import-plan.md) |
+| 选型训练数据集 | [reports/datasets-survey.md](reports/datasets-survey.md) |
+| 评估真实数据就绪度 | [reports/real-data-training-eval.md](reports/real-data-training-eval.md) |
+
+## 文档清单
+
+### architecture/
+
+| 文档 | 内容 |
+|------|------|
+| [ModelConstruction.md](architecture/ModelConstruction.md) | 需求文档 v0.1 + 详细架构设计（§10） |
+| [ADR.md](architecture/ADR.md) | 架构决策记录 0001–0006 |
+
+### standards/
+
+| 文档 | 内容 |
+|------|------|
+| [CodeStandards.md](standards/CodeStandards.md) | 项目代码规范 v1.0 |
+
+### plans/
+
+| 文档 | 范围 | 状态 |
+|------|------|------|
+| [vq-vae-plan.md](plans/vq-vae-plan.md) | 第一批：VQ-VAE | ✅ 完成 |
+| [mediapipe-plan.md](plans/mediapipe-plan.md) | 第二批：数据管线 | ✅ 完成 |
+| [video-splitter-plan.md](plans/video-splitter-plan.md) | 第二批：视频切分 | ✅ 完成 |
+| [preprocess-plan.md](plans/preprocess-plan.md) | 第二批：preprocess 编排器 | ✅ 完成 |
+| [preprocess-production-run-plan.md](plans/preprocess-production-run-plan.md) | 生产跑批方案（etk + cs2 video） | 进行中 |
+| [model-encoders-plan.md](plans/model-encoders-plan.md) | 第三批前半：Whisper / BERT-zh / 对齐层 | ✅ 完成 |
+| [fusion-model-plan.md](plans/fusion-model-plan.md) | 第三批后半：Fusion Transformer + 主模型 | ✅ 完成 |
+| [multimodal-dataset-plan.md](plans/multimodal-dataset-plan.md) | 第三批收尾：多模态 Dataset | ✅ 完成 |
+| [training-scripts-plan.md](plans/training-scripts-plan.md) | 第四批：训练脚本 | ✅ 完成 |
+| [ch-sims-import-plan.md](plans/ch-sims-import-plan.md) | CH-SIMS v2 导入 | ✅ 完成 |
+| [emotiontalk-import-plan.md](plans/emotiontalk-import-plan.md) | EmotionTalk 导入 | ✅ 完成 |
+
+### reports/
+
+| 文档 | 内容 |
+|------|------|
+| [datasets-survey.md](reports/datasets-survey.md) | v0.1 训练数据候选调研与建议组合 |
+| [real-data-training-eval.md](reports/real-data-training-eval.md) | data/raw 全量盘点与训练就绪度评估 |
+
+### archive/
+
+| 文档 | 说明 |
+|------|------|
+| [基于长上下文的和语音的表情生成AI.md](archive/基于长上下文的和语音的表情生成AI.md) | 早期需求草稿，已被 ModelConstruction.md 取代 |
+
+## 维护约定
+
+- **新增实现计划**放 `plans/`，命名 `<主题>-plan.md`（kebab-case）；状态用文档头部的「状态：」标注，已完成的不删除。
+- **新增调研/评估**放 `reports/`，命名 `<主题>.md`。
+- **架构决策**追加到 `architecture/ADR.md`，不新建零散文件。
+- **文档内链接**统一使用相对路径（如 `../architecture/ModelConstruction.md`），不要写 `docs/xxx.md`。
+- **代码/配置中的引用**统一使用仓库根相对路径（如 `docs/plans/training-scripts-plan.md`）。

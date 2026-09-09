@@ -4,7 +4,7 @@
 变长序列使用滑动窗口处理（决议 #13）。
 合成数据使用正弦波叠加 + 噪声（决议 #5），seed 可配置（决议 #12）。
 
-多模态 Dataset（B3-25…B3-36，见 docs/multimodal-dataset-plan.md）：
+多模态 Dataset（B3-25…B3-36，见 docs/plans/multimodal-dataset-plan.md）：
 每窗口返回 音频特征 / LLM 摘要文本 / 词级时间戳 / 离散码 / Blendshape /
 valid_frames / valid_codes / clip_id / start_frame；窗口起点强制为 3 的倍数。
 """

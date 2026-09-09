@@ -5,7 +5,7 @@
 labels.json。clip_id 采用「数据集前缀 + 来源 ID」溯源命名
 （ADR 0005，E-3）：{id_prefix}_{组}_{场次}_{说话人}_{句号}。
 
-行为要点（docs/emotiontalk-import-plan.md，决策 E-1…E-9）：
+行为要点（docs/plans/emotiontalk-import-plan.md，决策 E-1…E-9）：
   - video.mp4 / audio.wav 硬链接落盘（E-1/ADR 0006：audio.wav 为可选语音源，
     Etk mp4 音轨为静音占位）；transcript.txt 取自 Text JSON content，
     剥离全部 [...]/【...】 标记后 trim（E-4）。

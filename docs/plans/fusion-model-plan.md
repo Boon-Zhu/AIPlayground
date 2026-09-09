@@ -1,13 +1,13 @@
 # 第三批后半 实现计划（Fusion Transformer + 主模型组装）
 
-> 日期：2026-08-22 | 对应 [ModelConstruction.md §10.5.1](docs/ModelConstruction.md#1051-第三批与数据集实现次序决议) 第 2 步 | Grilling 完成（10 项决议 B3-15…B3-24，记录见 §十）
+> 日期：2026-08-22 | 对应 [ModelConstruction.md §10.5.1](../architecture/ModelConstruction.md#1051-第三批与数据集实现次序决议) 第 2 步 | Grilling 完成（10 项决议 B3-15…B3-24，记录见 §十）
 > 修订：2026-08-22 自洽性检查后更新（B3-16/B3-17/B3-22 修订、B3-24 新增，见 §十二）
 
 ## 一、Context
 
-按 [§10.5.1](docs/ModelConstruction.md#1051-第三批与数据集实现次序决议) 执行次序，第三批前半（Whisper 音频编码器 + BERT-zh 文本编码器 + 时间对齐嵌入层）已于 2026-08-15 完成，本批次实现第 2 步：**Fusion Transformer + 主模型组装**。多模态 Dataset（第 3 步）与真实样本端到端冒烟（第 4 步）不在本次范围。
+按 [§10.5.1](../architecture/ModelConstruction.md#1051-第三批与数据集实现次序决议) 执行次序，第三批前半（Whisper 音频编码器 + BERT-zh 文本编码器 + 时间对齐嵌入层）已于 2026-08-15 完成，本批次实现第 2 步：**Fusion Transformer + 主模型组装**。多模态 Dataset（第 3 步）与真实样本端到端冒烟（第 4 步）不在本次范围。
 
-规格来源：[§10.2 模块4](docs/ModelConstruction.md#模块4跨模态融合-transformer)（跨模态融合 Transformer）、[CONTEXT.md:60](CONTEXT.md)（Fusion Transformer 术语与超参数）、[ADR 0003](docs/ADR.md)（6 层 Decoder + 每层 Cross-Attention）、以及第三批前半决议 B3-2（K/V 拼接契约）、B3-5（30→10Hz 归属）、B3-8（max_words=200 Dataset 契约）。
+规格来源：[§10.2 模块4](../architecture/ModelConstruction.md#模块4跨模态融合-transformer)（跨模态融合 Transformer）、[CONTEXT.md:60](../../CONTEXT.md)（Fusion Transformer 术语与超参数）、[ADR 0003](../architecture/ADR.md)（6 层 Decoder + 每层 Cross-Attention）、以及第三批前半决议 B3-2（K/V 拼接契约）、B3-5（30→10Hz 归属）、B3-8（max_words=200 Dataset 契约）。
 
 ### 本次范围
 
@@ -47,7 +47,7 @@
 | `configs/model/default.yaml` | 提取共享 `d_model` + 新增 `fusion` 节 |
 | `tests/test_fusion.py` | 新增 |
 | `tests/test_model.py` | 新增 |
-| `docs/fusion-model-plan.md` | 新增（本计划落盘） |
+| `docs/plans/fusion-model-plan.md` | 新增（本计划落盘） |
 | `CLAUDE.md` / `AGENTS.md` / `.codex/rules/implementation-status.md` / `.claude/rules/implementation-status.md` | 实现收尾时更新状态与测试计数 |
 
 ## 四、模块1：`src/models/fusion.py`（Fusion Transformer）

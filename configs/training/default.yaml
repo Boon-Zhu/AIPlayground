@@ -2,7 +2,7 @@
 # 本文件作为已确认参数的文档记录，训练脚本在第四批实现
 # 训练公共参数（阶段 1/2 共用，第四批新增）：
 #   device: cuda            # 正式训练推荐租用 RTX 4090/24GB（FP32 性价比最高，
-#                           # 见 docs/training-scripts-plan.md §九 GPU 选型建议）；
+#                           # 见 docs/plans/training-scripts-plan.md §九 GPU 选型建议）；
 #                           # 本地 RTX 5070Ti/12GB 可跑开发、测试与冒烟
 device: cuda
 cudnn_benchmark: true       # cuDNN 自动选最优卷积算法（VQ-VAE 卷积加速，T-13）

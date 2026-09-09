@@ -1,6 +1,6 @@
 """EmotionTalk 导入器测试（真实文件系统 + mock ffprobe，无真实媒体依赖）。
 
-覆盖 docs/emotiontalk-import-plan.md §5.3：产物/硬链接/labels schema、
+覆盖 docs/plans/emotiontalk-import-plan.md §5.3：产物/硬链接/labels schema、
 标记剥离、幂等/force、零删除、预检 fail-fast、组计数校验、media_check、
 transcript 差异 WARNING、dry-run、报告。
 """

@@ -1,6 +1,6 @@
 # 数据集调研结论（v0.1 训练数据候选）
 
-> 日期：2026-08-24 ｜ 对应 [ModelConstruction.md §四 数据需求](ModelConstruction.md#四数据需求) ｜ 目的：在 CN-CVS 之外补充适合项目的候选数据集清单、契合度评估与建议组合
+> 日期：2026-08-24 ｜ 对应 [ModelConstruction.md §四 数据需求](../architecture/ModelConstruction.md#四数据需求) ｜ 目的：在 CN-CVS 之外补充适合项目的候选数据集清单、契合度评估与建议组合
 
 > 修订：2026-09-06 ｜ M3ED 因版权限制不发布原始视频、仅发布标注/音频与 DialogueRNN 格式 utterance 级特征，无法进入 v0.1 训练管线，已归档至「五、已淘汰清单」
 
@@ -66,7 +66,7 @@
 3. **域差**：EmotionTalk 为专业演员表演式录制、CMLR 为播音风格，与影视剧写实风格存在域差；混入主训练集时建议按源加权或分层采样。
 4. **训练集划分**：沿用 80/10/10 且同一角色/场景不跨 split 的约定。CH-SIMS 自带 split（其测试集说话人与训练集不重叠），接入时以本项目划分约定为准重新切分。
 5. **3D 数据转换成本**：FLAME/网格格式进主训练需先做 FLAME→ARKit 52 维 Blendshape 映射并验证一致性（目标 MSE < 0.01），成本较高；v0.1 建议只作预训练/验证用途。
-6. **文档口径同步**：ModelConstruction.md §四 中 CN-CVS「~100h」表述建议更正为「~300h」；CONTEXT.md 待决议事项 2（数据源获取）的 A+B 策略可补充本调研结论。
+6. **文档口径同步**：docs/architecture/ModelConstruction.md §四 中 CN-CVS「~100h」表述建议更正为「~300h」；CONTEXT.md 待决议事项 2（数据源获取）的 A+B 策略可补充本调研结论。
 
 ## 五、已淘汰清单
 

@@ -1,6 +1,6 @@
 """CH-SIMS v2 导入器测试（真实文件系统 + mock ffprobe，无真实视频依赖）。
 
-覆盖 docs/ch-sims-import-plan.md §五：产物/硬链接、垃圾与无 meta 计数、
+覆盖 docs/plans/ch-sims-import-plan.md §五：产物/硬链接、垃圾与无 meta 计数、
 幂等/force、ffprobe corrupt、预检 fail-fast、legacy 清理安全语义、
 dry-run 零变更、报告与退出码。
 """

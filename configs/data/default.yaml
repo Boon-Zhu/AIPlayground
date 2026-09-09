@@ -4,7 +4,7 @@ fps: 30
 seq_len: 90
 stride: 45
 
-# 多模态 Dataset 契约（B3-8/B3-29/B3-35，见 docs/multimodal-dataset-plan.md）
+# 多模态 Dataset 契约（B3-8/B3-29/B3-35，见 docs/plans/multimodal-dataset-plan.md）
 max_words: 200            # 时间戳批处理/padding 上界
 audio_feature_dim: 1280   # Whisper large-v3 特征维度（ADR 0001）
 audio_feature_fps: 50.0   # Whisper 特征帧率，与 WhisperAudioEncoder.FEATURE_FPS 一致

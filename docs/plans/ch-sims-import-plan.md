@@ -1,6 +1,6 @@
 # CH-SIMS v2 导入（data/raw 整理）实现计划
 
-> 日期：2026-09-03 ｜ 对应 [datasets-survey.md](datasets-survey.md) §三 建议组合 与 [ModelConstruction.md](ModelConstruction.md) §四 训练数据 ｜ 决策：C-1…C-9 ✅ ｜ 状态：✅ 实现完成（2026-09-03），真实运行 4403 创建 / 0 损坏，processed 清理 7 项，重跑全 skip
+> 日期：2026-09-03 ｜ 对应 [datasets-survey.md](../reports/datasets-survey.md) §三 建议组合 与 [ModelConstruction.md](../architecture/ModelConstruction.md) §四 训练数据 ｜ 决策：C-1…C-9 ✅ ｜ 状态：✅ 实现完成（2026-09-03），真实运行 4403 创建 / 0 损坏，processed 清理 7 项，重跑全 skip
 
 ## 一、Context
 
@@ -108,7 +108,7 @@ python -m src.data.ch_sims_import [--cfg configs/pipeline/default.yaml]
 | 2026-09-03 | C-1…C-9 确认 | C-9 定稿：raw 仅含最小文件，标注唯一来源 meta.csv；见 §二 |
 | 2026-09-03 | 实现 | `src/data/ch_sims_import.py` + `configs/pipeline` 的 `ch_sims` 节 + 13 项测试（总计 250）；真实运行见 §六 |
 
-> 2026-09-03：C-1 已记为 ADR 0005（见 [docs/ADR.md](ADR.md)）。
+> 2026-09-03：C-1 已记为 ADR 0005（见 [docs/architecture/ADR.md](../architecture/ADR.md)）。
 
 ## 八、收尾文档同步
 

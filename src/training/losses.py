@@ -1,4 +1,4 @@
-"""训练损失函数集合（第四批，docs/training-scripts-plan.md §四）。
+"""训练损失函数集合（第四批，docs/plans/training-scripts-plan.md §四）。
 
 阶段 1（VQ-VAE）：重建 L1 + velocity L1（T-4）+ commitment（量化器内置，决议 #18）。
 阶段 2（Transformer）：离散码交叉熵（valid_codes 掩码，B3-31）+ 直通估计（STE）

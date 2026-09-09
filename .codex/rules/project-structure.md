@@ -32,7 +32,13 @@ transformer_demo/
 │   └── training/default.yaml    # 训练超参数
 ├── tests/                       # pytest 测试（镜像 src/ 结构，165 项）
 ├── scripts/                     # 工具脚本
-├── docs/                        # 项目文档（ModelConstruction / CodeStandards / ADR / 各计划）
+├── docs/                        # 项目文档
+│   ├── README.md                # 文档索引
+│   ├── architecture/            # 需求、架构设计、ADR
+│   ├── standards/               # 代码规范
+│   ├── plans/                   # 各模块实现计划
+│   ├── reports/                 # 调研与评估
+│   └── archive/                 # 历史草稿
 ├── requirements.txt
 ├── requirements-dev.txt
 ├── CLAUDE.md / AGENTS.md        # Claude Code / Codex 项目指导

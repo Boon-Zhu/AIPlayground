@@ -2,7 +2,7 @@
 
 用途：全量生产 preprocess 排期前，在**普通 WSL2 终端**（非沙箱、可访问 GPU）
 实测不同并发 worker 数的墙钟/显存/RAM 峰值，据此决定分片数与执行设备。
-详见 docs/real-data-training-eval.md §8.3。
+详见 docs/reports/real-data-training-eval.md §8.3。
 
 用法（仓库根目录，普通终端）：
     python scripts/gpu_batch_smoke.py coordinator --sample-size 48 --max-n 3

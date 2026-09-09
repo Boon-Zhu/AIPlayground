@@ -1,11 +1,11 @@
 # 多模态 Dataset 实现计划（第三批收尾）
 
-> 日期：2026-08-26 | 对应 [ModelConstruction.md §10.5.1](docs/ModelConstruction.md#1051-第三批与数据集实现次序决议) 第 3 步 | 决策完成（12 项决议 B3-25…B3-36，记录见 §十）
+> 日期：2026-08-26 | 对应 [ModelConstruction.md §10.5.1](../architecture/ModelConstruction.md#1051-第三批与数据集实现次序决议) 第 3 步 | 决策完成（12 项决议 B3-25…B3-36，记录见 §十）
 > 修订：2026-08-26 审查修订（窗口对齐与码级掩码、LRU 缓存、原子写入续跑、Whisper 30s 补零事实，见 §十二）
 
 ## 一、Context
 
-按 [§10.5.1](docs/ModelConstruction.md#1051-第三批与数据集实现次序决议) 执行次序，第三批前半（Whisper 音频编码器 + BERT-zh 文本编码器 + 时间对齐嵌入层）与后半（Fusion Transformer + 主模型组装）已完成，本批次实现第 3 步：**多模态 Dataset**。此时模型接口已明确，Dataset 实现是机械的（§10.5.1）。
+按 [§10.5.1](../architecture/ModelConstruction.md#1051-第三批与数据集实现次序决议) 执行次序，第三批前半（Whisper 音频编码器 + BERT-zh 文本编码器 + 时间对齐嵌入层）与后半（Fusion Transformer + 主模型组装）已完成，本批次实现第 3 步：**多模态 Dataset**。此时模型接口已明确，Dataset 实现是机械的（§10.5.1）。
 
 管线已产出每片段 `{clip_id}_vocals.wav / _blendshape.npy / _alignment.json / _summary.json`；本批补齐 Whisper 特征 `.pt` 与离散码 `.npy` 两个离线产物（B3-14 延后项）。
 
@@ -55,7 +55,7 @@
 | `tests/test_dataset.py` | 新增 |
 | `tests/test_feature_extract.py` | 新增 |
 | `tests/test_model.py` | 新增 memory_mask 透传测试 |
-| `docs/multimodal-dataset-plan.md` | 新增（本计划落盘） |
+| `docs/plans/multimodal-dataset-plan.md` | 新增（本计划落盘） |
 | `CLAUDE.md` / `AGENTS.md` / `.codex/rules/implementation-status.md` / `.claude/rules/implementation-status.md` | 实现收尾时更新状态与测试计数 |
 
 ## 四、模块1：`src/data/feature_extract.py`（离线特征提取器）

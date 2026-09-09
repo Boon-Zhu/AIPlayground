@@ -45,10 +45,13 @@ transformer_demo/
 ├── tests/                       # 测试
 ├── scripts/                     # 工具脚本
 ├── docs/                        # 项目文档
-│   ├── ModelConstruction.md
-│   ├── CodeStandards.md         # 本文件
-│   ├── ADR.md
-│   └── 基于长上下文的和语音的表情生成AI.md
+│   ├── README.md                # 文档索引
+│   ├── architecture/            # 需求、架构设计、ADR
+│   ├── standards/
+│   │   └── CodeStandards.md     # 本文件
+│   ├── plans/                   # 各模块实现计划
+│   ├── reports/                 # 调研与评估
+│   └── archive/                 # 历史草稿
 ├── requirements.txt
 ├── requirements-dev.txt
 └── README.md

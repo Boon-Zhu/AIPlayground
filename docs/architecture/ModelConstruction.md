@@ -304,10 +304,15 @@ transformer_demo/
 │   └── test_dataset.py
 ├── scripts/                     # 工具脚本
 ├── docs/                        # 项目文档
-│   ├── ModelConstruction.md     # 需求 + 架构设计
-│   ├── CodeStandards.md         # 代码规范
-│   ├── ADR.md                   # 架构决策记录
-│   └── 基于长上下文的和语音的表情生成AI.md
+│   ├── README.md                # 文档索引
+│   ├── architecture/            # 需求、架构设计、ADR
+│   │   ├── ModelConstruction.md # 需求 + 架构设计
+│   │   └── ADR.md               # 架构决策记录
+│   ├── standards/
+│   │   └── CodeStandards.md     # 代码规范
+│   ├── plans/                   # 各模块实现计划
+│   ├── reports/                 # 调研与评估
+│   └── archive/                 # 历史草稿
 ├── requirements.txt
 ├── requirements-dev.txt
 └── README.md

@@ -5,7 +5,7 @@ Decoder（每层 Self-Attention + Cross-Attention + FFN，ADR 0003）融合，
 返回与输入等长的隐状态序列。Cross-Attention 的 Key/Value 为
 [文本嵌入; 时间对齐信号]（B3-2）。
 
-架构决议：B3-15…B3-24（docs/fusion-model-plan.md）：
+架构决议：B3-15…B3-24（docs/plans/fusion-model-plan.md）：
   - B3-15：音频块双向、码块因果的自回归逐码预测
   - B3-16：入口平均池化 30→10Hz（avg_pool1d k=3/s=3），契约 T30 % 3 == 0
   - B3-17：整条输入统一固定 Sinusoidal 位置编码；K/V 不加；max_input_len 超限报错

@@ -1,4 +1,4 @@
-"""训练评估指标（第四批，docs/training-scripts-plan.md §五）。
+"""训练评估指标（第四批，docs/plans/training-scripts-plan.md §五）。
 
 帧级指标（MSE / MAE / Velocity MAE）按 valid_frames 掩码（T-11），码级
 准确率按 valid_codes 掩码。目标阈值（MSE<0.01 / MAE<0.05 / Velocity

@@ -1,14 +1,14 @@
 # 第三批前半 实现计划（Whisper 音频编码器 + BERT-zh 文本编码器 + 时间对齐嵌入层）
 
-> 日期：2026-08-14 | 对应 [ModelConstruction.md §10.5.1](docs/ModelConstruction.md#1051-第三批与数据集实现次序决议) 第 1 步 | Grilling 完成（14 项决议 B3-1…B3-14，记录见 §十二）
+> 日期：2026-08-14 | 对应 [ModelConstruction.md §10.5.1](../architecture/ModelConstruction.md#1051-第三批与数据集实现次序决议) 第 1 步 | Grilling 完成（14 项决议 B3-1…B3-14，记录见 §十二）
 
 ## 一、Context
 
-按 [§10.5](docs/ModelConstruction.md#105-实现优先级) 优先级，第三批（P0）实现其余模型。本批次只做**前半**：三个「编码器/嵌入层」模块，不含 Fusion Transformer、主模型组装、多模态 Dataset（这些是后半，见 [§10.5.1](docs/ModelConstruction.md#1051-第三批与数据集实现次序决议) 次序 2–3）。
+按 [§10.5](../architecture/ModelConstruction.md#105-实现优先级) 优先级，第三批（P0）实现其余模型。本批次只做**前半**：三个「编码器/嵌入层」模块，不含 Fusion Transformer、主模型组装、多模态 Dataset（这些是后半，见 [§10.5.1](../architecture/ModelConstruction.md#1051-第三批与数据集实现次序决议) 次序 2–3）。
 
 核心结论（来自 §10.5.1）：先实现模型接口，再实现多模态 Dataset。本批次产出三个模块的**输入/输出形状契约**，供后半的 Dataset 定义 tensor shape。
 
-三个模块的规格来源：音频编码器 [§10.2 模块2](docs/ModelConstruction.md#模块2音频编码器)、文本编码器 [§10.2 模块3](docs/ModelConstruction.md#模块3文本编码器)、时间对齐信号 [CONTEXT.md:47](CONTEXT.md)、以及 [ADR 0001](docs/ADR.md)（音频离线预提取）、[ADR 0002](docs/ADR.md)（文本 [CLS] 单向量）、[ADR 0003](docs/ADR.md)（逐词对齐交互）。
+三个模块的规格来源：音频编码器 [§10.2 模块2](../architecture/ModelConstruction.md#模块2音频编码器)、文本编码器 [§10.2 模块3](../architecture/ModelConstruction.md#模块3文本编码器)、时间对齐信号 [CONTEXT.md:47](../../CONTEXT.md)、以及 [ADR 0001](../architecture/ADR.md)（音频离线预提取）、[ADR 0002](../architecture/ADR.md)（文本 [CLS] 单向量）、[ADR 0003](../architecture/ADR.md)（逐词对齐交互）。
 
 ### 本次范围
 
@@ -36,7 +36,7 @@
 | B3-3 | 编码器冻结策略 | 音频、文本**均冻结**（`freeze: true`），仅投影层可训练 | 与 ADR 0001 一致（v0.1 音频离线预提取、无梯度）；可微调留待 v0.2+；保留 `freeze` 开关便于后续解冻 |
 | B3-4 | 文本嵌入维度 | BERT-zh hidden_size=**768**，经 `Linear(768, d_model)` 投影到 **512** | bert-base-chinese 固定 768；K/V 维度必须等于 Q 维度 = d_model(512)，投影是架构强制 |
 | B3-5 | 音频特征时序 | Whisper encoder 输出 1280 维 ~50Hz → `Linear(1280, d_model)` → 插值到 30 FPS | §10.2「每~20ms一帧，插值对齐到 30 FPS」；**30→10Hz 码率下采样属后半 fusion/Dataset 职责**，不在本批次 |
-| B3-6 | 加载框架 | **transformers**（`WhisperModel` / `AutoModel`），沿用 asr_align 的 `from_pretrained` + 懒加载 + `resolve_device/resolve_dtype` 模式 | 与 [asr_align.py](src/data/asr_align.py) 既有惯例一致；CodeStandards §九已列 `transformers>=4.50` |
+| B3-6 | 加载框架 | **transformers**（`WhisperModel` / `AutoModel`），沿用 asr_align 的 `from_pretrained` + 懒加载 + `resolve_device/resolve_dtype` 模式 | 与 [asr_align.py](../../src/data/asr_align.py) 既有惯例一致；CodeStandards §九已列 `transformers>=4.50` |
 | B3-7 | 配置位置 | `configs/model/default.yaml` 追加三节，`d_model` 在各节内自包含（512），不与 VQ-VAE 平铺键冲突 | 沿用 pipeline 分组惯例；三处 `d_model` 保持一致（后续 fusion 可提取为共享键） |
 | B3-8 | 长度上限 | 片段目标约 15s；音频 `max_audio_duration: 30.0`（校验上限，同 asr_align），对齐 `max_words: 200`（Dataset 契约，非本模块） | `max_words` 为后半 Dataset 提供 padding/batch 上界；`max_audio_duration` 为 `extract` 校验上限。§10.5.1 明确「音频长度、对齐张量形状由 Batch 3 模型代码定义」 |
 | B3-9 | `score` 字段差异 | asr_align 实输出 `[{text,start,end,score}]` 4 字段，文档写 3 字段；对齐层**只消费 start/end**，忽略 text/score | 澄清文档与实现的字段数差异，避免下游误读 |
@@ -60,7 +60,7 @@
 | `tests/test_audio_encoder.py` | 新增 |
 | `tests/test_text_encoder.py` | 新增 |
 | `tests/test_alignment.py` | 新增 |
-| `docs/model-encoders-plan.md` | 新增（本计划落盘） |
+| `docs/plans/model-encoders-plan.md` | 新增（本计划落盘） |
 | `CLAUDE.md` / `.claude/rules/implementation-status.md` | 更新实现状态与测试计数（收尾） |
 
 ---
@@ -82,7 +82,7 @@ class WhisperAudioEncoder(nn.Module):
 ### 4.2 API 细节
 
 - `__init__(cfg)`：读 `cfg.model_name`（`"openai/whisper-large-v3"`）、`cfg.sample_rate`(16000)、`cfg.d_model`(512)、`cfg.freeze`(true)、`cfg.device`、`cfg.dtype`（均为配置，无默认值）。持有 `self._whisper: WhisperModel | None = None` 与 `self.proj = nn.Linear(1280, self.d_model)`。`device`/`dtype` 仅 `extract()` 加载 Whisper 时使用（B3-10）。
-- `_ensure_model_loaded()`：镜像 [asr_align.py:55-78](src/data/asr_align.py#L55-L78) —— `from transformers import WhisperModel`；`device = resolve_device(cfg.device)`、`dtype = resolve_dtype(cfg.dtype)`；`WhisperModel.from_pretrained(name, dtype=dtype, device_map=str(device))`；`freeze=True` 时 `for p in self._whisper.encoder.parameters(): p.requires_grad = False`；加载失败抛中文 `RuntimeError`。
+- `_ensure_model_loaded()`：镜像 [asr_align.py:55-78](../../src/data/asr_align.py#L55-L78) —— `from transformers import WhisperModel`；`device = resolve_device(cfg.device)`、`dtype = resolve_dtype(cfg.dtype)`；`WhisperModel.from_pretrained(name, dtype=dtype, device_map=str(device))`；`freeze=True` 时 `for p in self._whisper.encoder.parameters(): p.requires_grad = False`；加载失败抛中文 `RuntimeError`。
 - `extract(audio: torch.Tensor) -> torch.Tensor`：入参 16kHz 原始波形 `(B, T_audio)`；经 `WhisperFeatureExtractor` 得 log-mel → `whisper.encoder(input_features)` → `(B, T_feat, 1280)`。**离线跑一次**，frozen、无梯度，产出 `.pt` 缓存（对应 ADR 0001）。
 - `forward(features_1280: torch.Tensor) -> torch.Tensor`：入参 `.pt` 里的 1280 维特征 `(B, T_feat, 1280)` → `self.proj` → `(B, T_feat, d_model)` → 插值到 30 FPS → `(B, T_30fps, d_model)`。**训练路径**，`proj` 可训练（B3-10/B3-11）。
 - 插值：`F.interpolate`（转置到 `(B, C, T)` 后 linear 插值，再转回）。**先投影再插值**（`Linear` 逐帧作用、与线性插值可交换，先在 512 维上插值更省算力）。目标帧数由实际特征帧数 `T_feat` 推导：`T_feat × (30/50)`（Whisper encoder ~50Hz → 30 FPS）；`max_audio_duration` 仅作 `extract` 阶段的时长校验上限，不参与插值。
@@ -179,7 +179,7 @@ alignment:
 
 ## 七、配置变更汇总
 
-`configs/model/default.yaml` 保留现有 VQ-VAE 平铺键，末尾追加三节（内容见 §4.3 / §5.3 / §6.3）。`d_model` 三处均为 512，与 [CONTEXT.md:60](CONTEXT.md) Fusion 超参数一致（B3-7）。`device`/`dtype` 存字符串、运行时解析，沿用 asr_align 惯例（G16/G17）。
+`configs/model/default.yaml` 保留现有 VQ-VAE 平铺键，末尾追加三节（内容见 §4.3 / §5.3 / §6.3）。`d_model` 三处均为 512，与 [CONTEXT.md:60](../../CONTEXT.md) Fusion 超参数一致（B3-7）。`device`/`dtype` 存字符串、运行时解析，沿用 asr_align 惯例（G16/G17）。
 
 ## 八、依赖变更
 

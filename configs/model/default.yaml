@@ -32,7 +32,7 @@ text_encoder:
 alignment:
   d_model: ${..d_model}
 
-# 第三批后半：Fusion Transformer（B3-15…B3-24，设计决议见 docs/fusion-model-plan.md）
+# 第三批后半：Fusion Transformer（B3-15…B3-24，设计决议见 docs/plans/fusion-model-plan.md）
 fusion:
   d_model: ${..d_model}
   n_layers: 6

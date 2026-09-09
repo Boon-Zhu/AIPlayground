@@ -1,4 +1,4 @@
-"""阶段 2 训练脚本：Fusion Transformer 训练（第四批，docs/training-scripts-plan.md §七）。
+"""阶段 2 训练脚本：Fusion Transformer 训练（第四批，docs/plans/training-scripts-plan.md §七）。
 
 数据：真实 MultimodalDataset（clip_id 粒度 80/10/10，splits_file 优先，T-1/T-10）
 或 SyntheticMultimodalDataset（T-8）。损失：离散码 CE + STE velocity 一致性
