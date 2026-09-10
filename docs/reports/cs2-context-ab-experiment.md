@@ -4,6 +4,7 @@
 > 日期：2026-09-09 ｜ 环境：WSL2 Ubuntu，仓库 `/home/boon_zhu/project/transformer_demo`
 > 原始产物目录：`/tmp/cs2_context_exp/`（临时目录；未写入 `data/raw`、`data/processed`；未跑全量 preprocess）
 > 说明：本文为实验一手结论归档；`/tmp` 为临时目录，若需长期保留 18 个 `context.json` 与帧，请另行拷入仓库。
+> 成本口径提示：本报告 §5 的 vision token 为实验期按 OpenAI 公式的估算。V4.1-Flash（2026-09-10）起图片按 token 计费、单图上限 1024，最新成本以 [cs2-context-generation-plan.md](../plans/cs2-context-generation-plan.md) §六 为准。
 
 ---
 

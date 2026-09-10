@@ -1,6 +1,6 @@
 # cs2_video 背景上下文生成计划（preprocess 生产前置）
 
-> 状态：**草案 v0.3（2026-09-09）**，D6 已确认；待 `deepseek-v4.1-flash` 文档公布 + 通知后转正式
+> 状态：**v1.0（2026-09-10）** ｜ 方案已定；P0（脚本/配置/单测/零 API dry-run）已落地，全量执行待通知
 > 依据：A/B 对照实验结论（[reports/cs2-context-ab-experiment.md](../reports/cs2-context-ab-experiment.md)）+ [preprocess-production-run-plan.md](preprocess-production-run-plan.md) §六.5
 > 术语：本计划中的「背景上下文」= `context.json`（`current_line` + `dialogue_context` + `character_overview`），术语以 [CONTEXT.md](../../CONTEXT.md) 为准。
 
@@ -8,7 +8,8 @@
 
 - `preprocess.py` 把 `context.json` 作为**可选输入**：读 `dialogue_context`（str）与 `character_overview`（嵌套对象 → `json.dumps`），交给 `text_summarize` 生成 `{emotion, traits, context}` 摘要（preprocess-plan §4.1/§4.3、G-P5）。**无需改动 `preprocess.py`。**
 - `text_summarize.py` 当前只发送字符串 `content`，**无任何图片/vision 代码**；按用户决议**不修改已有脚本**，视觉能力放在新增脚本中。
-- 视觉后端：当前可用 `deepseek-v4-flash-vision-exp`（2026-08-20 上线，OpenAI 兼容，支持 base64 / URL / Files API，**单图 ≤384 tokens**，价格与 V4-Flash 同档）；**待定** `deepseek-v4.1-flash`（用户 2026-09-09 告知：明天上新，识图更好、价格更低，技术文档未公布）。后端在脚本里做成可配置接口，换模型只改 `configs/pipeline/default.yaml`。视觉成本从实验期按 OpenAI 公式估的「≈1k tokens/图」降到「≤384 tokens/图」，**绝对成本不再是 A/B 取舍的主导因素**（见 §六）。
+- 后端已定：**`deepseek-flash`（DeepSeek-V4.1-Flash，2026-09-10 12:00 上线并降价）**。原生多模态、OpenAI 兼容（base64 / 外部 URL / Files API），图片仅在 `user` 消息、支持 JPEG/PNG/GIF/WebP；旧名 `deepseek-v4-flash`、`deepseek-v4-flash-vision-exp` 已下线但被临时路由到 V4.1-Flash。脚本把后端做成可配置接口，换模型只改 `configs/pipeline/default.yaml`。
+- **图片计费口径已变（影响成本模型）**：图片先按 token 计费，进入模型前自动缩放（<≈544×544 的放大；更大的缩到约 1300×1300），**单图上限 1024 tokens**（旧 vision-exp 为 384）。`detail:"low"` 会先缩到 512×512 省 token，但会牺牲字幕/台标/表情细节。全量视觉仍 ≤约 50 万 tokens、绝对金额 ≤¥1（见 §六），**成本不是 A/B 取舍的主导因素**。
 - CH-SIMS 导入时明确**不生成** `context.json`（ch-sims-import-plan C-9），raw 目录当前只有 `video.mp4` + `transcript.txt`。
 - 生产跑批 §六.5 已把「cs2_video 背景上下文就绪」列为全量 preprocess 的**前置条件**。
 - 本计划目标：为 cs2_video **61 家族 / 2,356 clip** 产出家族级来源档案；仅对**可确认为单一影视剧叙事**的家族产出 `context.json`，使 preprocess 的 LLM 摘要阶段拿到合格输入。
@@ -41,7 +42,7 @@
   │                                                        ▼
   ├─[P3/P4] 第 2 层 逐片段 context 生成（策略 A：文本，按家族摊销）
   │        ├─ 输入：family provenance + 当前台词 + ±2 邻居台词
-  │        ├─ LLM：DeepSeek（deepseek-v4-flash 或降价后档位），JSON 模式
+  │        ├─ LLM：`deepseek-flash`（V4.1-Flash），JSON 模式、关闭 thinking
   │        └─→ data/raw/{clip_id}/context.json（D3 决定落盘）
   │
   ├─[P5] 选择性 B（视觉，低置信片段补 1 帧）
@@ -92,7 +93,7 @@
   5. 家族来源 `confidence=medium`（§3.2）。
 - 每命中片段抽 1 帧（片段中点），视觉后端给出「说话人性别/身份线索 + 当前情绪」，脚本据此重写 `character_overview` 与 `dialogue_context` 标签。
 - 预算上限：默认不超过第 2 层 clip 的 15%；超限的片段标记 `needs_human_review`，不静默降级。
-- 成本注：vision-exp 单图 ≤384 tokens，补帧的边际成本可忽略（§六），因此**准确性优先于省帧**。
+- 成本注：V4.1-Flash 单图 ≤1024 tokens，补帧的边际成本可忽略（§六），因此**准确性优先于省帧**。
 
 ### 3.4 QA 与人工复核
 
@@ -168,23 +169,26 @@
 | P5 | 选择性 B | ≈150–240 帧 | 修正后的 context.json | 补帧后错误率下降 |
 | P6 | QA + 人工复核 + 交付 | — | qa/review + preprocess 可读 | 生产跑批 §六.5 关闭 |
 
-## 六、成本模型（视觉 ≤384 tokens/图，文本按 V4-Flash 同档价）
+## 六、成本模型（`deepseek-flash` / V4.1-Flash，2026-09-10 价格）
 
-> 价格为数量级估算；执行前以官方 pricing 页 + 脚本 `--dry-run --estimate` 实测为准。
-> 视觉后端待定：若 `deepseek-v4.1-flash` 价格更低，本表视觉行只会更小；文本行不受影响。
+> 单价单位：元 / 百万 tokens；来源：官方「模型 & 价格」页（2026-09-10 12:00 生效）。峰段 = 北京时间周一至周五 9:00–12:00、14:00–18:00；**其余为空闲段**（含夜间与周末），空闲价 = 峰段价的一半。
+> 图片按 token 计费，单图上限 1024 tokens（旧 vision-exp 为 384）。下表为数量级估算；执行前以官方计算器 + 脚本 `--dry-run --estimate` 读回 `usage` 实测为准。
 
-| 项 | 量 | 估算 | 小计 |
-|---|---|---|---|
-| 第 1 层视觉 | 244 帧 | ≤384 tok/图 → ≤9.4 万 tokens | < ¥1 |
-| 选择性 B 视觉 | ≈150–240 帧 | ≤384 tok/图 → ≤9.2 万 tokens | < ¥1 |
-| 第 2 层文本输入（缓存未命中部分） | ≈1,400 次 × ≈0.5k tokens | ≈0.7M tokens | 数元 |
-| 第 2 层文本输入（缓存命中前缀） | ≈1,400 次 × ≈2k tokens | ≈2.8M tokens | < ¥1 |
-| 第 2 层文本输出 | ≈1,400 次 × ≈300 tokens | ≈0.42M tokens | 数元 |
-| **合计** | — | — | **约 ¥5–20（数量级）** |
+deepseek-flash 单价（空闲 / 峰段）：输入缓存命中 **0.02 / 0.04**；输入缓存未命中 **1 / 2**；输出 **4 / 8**。
 
-- 结论：**token 成本不再是 A/B 取舍的主导因素**。实验期「B 比 A 多 10.6× 图片 / +180 万 vision tokens」的**相对**倍数仍成立，但在 384 tok/图上限下**绝对金额可忽略**；选择依据转为产出质量、QA 人力与可复现性。
-- 省钱杠杆仍保留：DeepSeek context caching（家族 provenance 作为稳定前缀）、谷段计价、pilot 先校准 prompt 再全量。
-- 执行前先跑 `--dry-run --estimate`：按 pilot 实测的 input/output token 均值 × 全量 clip 数，给出「降价前/降价后」两列估算，超预算即停。
+| 项 | 量 | 估算 | 空闲段 | 峰段 |
+|---|---|---|---|---|
+| 第 1 层视觉 | 244 帧 × ≤1024 | ≤0.25M input tok | ≤¥0.25 | ≤¥0.50 |
+| 选择性 B 视觉 | ≤240 帧 × ≤1024 | ≤0.25M input tok | ≤¥0.25 | ≤¥0.49 |
+| 第 2 层文本输入（缓存未命中） | ≈1,400 × ≈0.5k | ≈0.70M tok | ≈¥0.70 | ≈¥1.40 |
+| 第 2 层文本输入（家族前缀缓存命中） | ≈1,400 × ≈2k | ≈2.80M tok | ≈¥0.06 | ≈¥0.11 |
+| 第 2 层文本输出 | ≈1,400 × ≈300 | ≈0.42M tok | ≈¥1.68 | ≈¥3.36 |
+| **合计** | — | — | **≈¥3** | **≈¥6** |
+
+- 结论：**成本仍非主导因素**，全量约 ¥3–6（每家族两次 12:00/谷段窗口即可再减半量级）。实验期「B 比 A 多 10.6× 图片 / +180 万 vision tokens」的**相对**倍数仍成立，但绝对金额可忽略；选择依据是产出质量、QA 人力与可复现性。
+- 关键杠杆：① **谷段执行**——批量排到夜间/周末，空闲价即峰段一半；② **context caching**——家族 provenance 作稳定前缀，缓存命中输入仅 ¥0.02/M（比未命中便宜 50×），且 V4.1 的 KV cache 比上代小 4×，命中率更高。
+- 注意事项：V4.1-Flash **默认开启 thinking（effort=high）**，思维链按输出 token 计费（¥4/¥8）。结构化抽取必须显式 `extra_body={"thinking":{"type":"disabled"}}`（既有 `text_summarize.py` 已如此，新增脚本沿用），否则输出成本可能翻数倍。
+- 执行前先跑 `--dry-run --estimate`：按 pilot 实测的 input/output token 均值 × 全量 clip 数，给出「空闲段/峰段」两列估算，超预算即停。
 
 ## 七、风险与缓解
 
@@ -207,33 +211,37 @@
 
 ## 八、与现有计划/代码的关系
 
-- **不改** `preprocess.py` / `text_summarize.py`：`context.json` 已是既有输入契约；`text_summarize.py` 无图片代码，视觉能力放新脚本。
-- 需要**新增**：`scripts/cs2_context.py`（子命令 `classify` / `generate` / `validate` / `qa`，共享视觉后端与配置）或等价拆分脚本，以及 `configs/pipeline/default.yaml` 的 `context_generate:` 节。
-- 需要**更新**：`preprocess-production-run-plan.md` §六.5 状态；`docs/README.md` 文档索引；批次农场脚本需把 `context.json` 一起硬链接。
-- 测试：`tests/test_context_generate.py`（mock LLM/视觉后端、schema、幂等、断点、限速、QA 门槛、deferred 家族跳过）。
+- **不改** `preprocess.py` / `text_summarize.py`：`context.json` 已是既有输入契约；`text_summarize.py` 无图片代码，视觉能力放新模块。
+- **已新增（P0 落地）**：`src/data/context_generate.py`（子命令 `scan` / `classify` / `generate` / `validate`；家族扫描、抽帧、第 1 层视觉识别、第 2 层摊销生成、D6 暂缓、契约校验、幂等、dry-run）+ `configs/pipeline/default.yaml` 的 `context_generate:` 节。
+- **已更新**：`preprocess-production-run-plan.md` §六.5（暂缓范围说明）；`docs/README.md` 索引；`.codex/rules/implementation-status.md` 文件清单。批次农场脚本落地时需把 `context.json` 一起硬链接（待办）。
+- 测试：`tests/test_context_generate.py`（35 项：mock 后端 + schema + 幂等 + dry-run 零副作用 + deferred 跳过；真实 ffmpeg 抽帧；后端请求构造（thinking 开关 / temperature 抑制）；重试与 thinking 回退；限流；CLI 子进程）。
+- `configs/pipeline/default.yaml` 的 `text_summarize.model` 已随 D1 改名 `deepseek-v4-flash` → `deepseek-flash`（旧名仍被路由，改名是为不依赖废弃别名）。
 
-## 九、决策表（D1–D6）
+## 九、决策表（D1–D7）
 
 | # | 决策 | 结论/推荐 | 状态 |
 |---|---|---|---|
-| D1 | 视觉后端 | 新增独立脚本、不改 `text_summarize.py` 已定；具体模型**待定**：优先 `deepseek-v4.1-flash`（待文档），回退 `deepseek-v4-flash-vision-exp` | ⏳ 待文档 |
+| D1 | 视觉/文本后端 | **已定**：`deepseek-flash`（V4.1-Flash，2026-09-10 上线）；新增独立脚本、不改 `text_summarize.py`；旧名 `deepseek-v4-flash`/`-vision-exp` 已被路由 | ✅ |
 | D2 | 范围 & 综艺 | 仅未 deferred 的 `film_or_tv` 产 `context.json`；综艺只标类别 | ✅ |
 | D3 | `context.json` 落盘位置 | 直接写 `data/raw/{clip_id}/context.json` | ✅ |
 | D4 | 人工复核深度 | LLM 初稿 + 自动 QA + 分层抽检，全量复核另立任务 | ✅ |
 | D5 | 执行时序 | 确认后先实现脚本+单测+零 API dry-run；降价通知后再跑全量 | ✅ |
 | D6 | 暂缓策略 | 综艺 / 短剧品牌多桥段 / `unknown` 均止步第 1 层；仍留 provenance | ✅ 已确认 |
+| D7 | thinking & 图片 detail | 第 1 层 `thinking=enabled`（effort=high）；第 2 层 `thinking=disabled`；`detail=original` | ✅ 用户决议 |
 
 ## 十、交付物清单
 
 - 计划：本文件（转正式后更新状态与决议）。
-- 代码：`scripts/cs2_context.py`（或等价拆分）+ 配置 `configs/pipeline/default.yaml` 的 `context_generate:` 节。
+- 代码：`src/data/context_generate.py` + 配置 `configs/pipeline/default.yaml` 的 `context_generate:` 节（已落地）。
 - 测试：`tests/test_context_generate.py`。
-- 数据产物：`family_classification.json`、`source_provenance/*.md`、`context.json`、`qa_report.json`、`review_queue.json`、`vision_observations.json`。
+- 数据产物：`family_classification.json`、`source_provenance/*.md`、`context.json`、`qa_report.json`（已实现）；`review_queue.json`、`vision_observations.json`、选择性 B 编排（P5/P6 待实现）。
 - 文档更新：`preprocess-production-run-plan.md`、`docs/README.md`。
 
 ## 十一、决议记录与待办
 
 - ✅ **D6 已确认（2026-09-09）**：短剧品牌多桥段 / 综艺 / `unknown` 均止步第 1 层，**保留 `source_provenance.md`，不产 `context.json`**。
 - ✅ **实验报告已归档**：`docs/reports/cs2-context-ab-experiment.md`（并在 `docs/README.md` 索引）。
-- ⏳ **视觉后端待定**：`deepseek-v4.1-flash`（2026-09-10 上新，识图更好、价格更低，文档未公布）。确定后通知我，只改配置项；在此之前不跑全量。
-- ⏳ **执行时序（D5）**：收到模型文档/通知后 → 实现 `scripts/cs2_context.py` + 单测 + 零 API dry-run → 再跑全量。
+- ✅ **后端已定（2026-09-10）**：`deepseek-flash`（V4.1-Flash，原生多模态、单图 ≤1024 tok、已降价）。旧 vision-exp 下线但被路由，无需改已有脚本。
+- ✅ **D7 已定（2026-09-10）**：第 1 层开启 reasoning（effort=high）；第 2 层关闭 thinking；图片 `detail=original`。
+- ✅ **P0 已落地（2026-09-10）**：`src/data/context_generate.py` + `context_generate:` 配置 + 35 项单测；`ruff`/`pyright`/`pytest`（324 项）全绿；对真实 `data/raw` 跑通零 API dry-run（61 家族 / 2,356 片段，抽帧下标与暂缓跳过符合预期），未写 `data/raw`。ffmpeg 抽帧、后端请求构造、重试/回退、限流、CLI 均已纳入测试。
+- ⏳ **全量执行（待通知）**：`classify` → 人工抽检第 1 层 → `generate` → 选择性 B（P5）→ QA；建议排空闲段（半价）。
