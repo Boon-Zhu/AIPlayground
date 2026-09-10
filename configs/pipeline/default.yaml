@@ -25,7 +25,7 @@ asr_align:
 text_summarize:
   api_base_url: "https://api.deepseek.com"
   api_key_env: "DEEPSEEK_API_KEY"
-  model: "deepseek-v4-flash"
+  model: "deepseek-flash"              # DeepSeek-V4.1-Flash（旧名 deepseek-v4-flash 已被路由）
   max_input_chars: 4000                 # G13(修正): 输入字符数上限
   max_tokens: 512
   temperature: 0.0
@@ -33,6 +33,43 @@ text_summarize:
   max_retries: 3
   retry_delay: 1.0
   requests_per_second: null             # G14: 限速（null=不限速）
+
+context_generate:
+  # cs2_video 背景上下文生成（docs/plans/cs2-context-generation-plan.md）
+  api_base_url: "https://api.deepseek.com"
+  api_key_env: "DEEPSEEK_API_KEY"
+  model: "deepseek-flash"               # DeepSeek-V4.1-Flash（原生多模态，2026-09-10 上线）
+  raw_root: "data/raw"
+  family_prefix: "cs2_video"
+  output_root: "data/context/cs2_video"
+
+  # 第 1 层：家族来源识别（视觉）
+  layer1:
+    n_frames: 4                         # 每家族抽帧数（含首末，均匀取点）
+    detail: "original"                  # original | low（low 省 token 但伤字幕/台标细节）
+    thinking: "enabled"                 # 用户决议：第一层开启 reasoning
+    reasoning_effort: "high"            # low | high | max（thinking=enabled 时生效）
+    max_tokens: 4096                    # 含思维链，需留足
+
+  # 第 2 层：逐片段 context 生成（文本，策略 A）
+  layer2:
+    neighbor_span: 2                    # ±2 句相邻对白
+    thinking: "disabled"                # 结构化抽取关闭 thinking
+    max_tokens: 1024
+    temperature: 0.0
+
+  # 选择性 B：低置信补帧（P5 使用）
+  selective_b:
+    enabled: true
+    detail: "original"
+    confidence_threshold: 0.7
+    max_ratio: 0.15
+
+  # 限流 / 重试
+  requests_per_second: 5
+  timeout: 120.0                        # thinking 模式较慢
+  max_retries: 3
+  retry_delay: 1.0
 
 preprocess:
   # 输入/输出

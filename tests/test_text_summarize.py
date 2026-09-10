@@ -45,7 +45,7 @@ def default_cfg() -> DictConfig:
         {
             "api_base_url": "https://api.deepseek.com",
             "api_key_env": "DEEPSEEK_API_KEY",
-            "model": "deepseek-v4-flash",
+            "model": "deepseek-flash",
             "max_input_chars": 4000,
             "max_tokens": 512,
             "temperature": 0.0,
@@ -69,7 +69,7 @@ def summarizer(default_cfg) -> LLMTextSummarizer:
 
 class TestConfig:
     def test_default_config(self, summarizer) -> None:
-        assert summarizer._model == "deepseek-v4-flash"
+        assert summarizer._model == "deepseek-flash"
         assert summarizer._max_input_chars == 4000
         assert summarizer._temperature == 0.0
 

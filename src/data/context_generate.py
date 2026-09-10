@@ -1,0 +1,1016 @@
+"""cs2_video 背景上下文生成：家族来源识别 + 逐片段 context.json。
+
+分两层执行（详见 docs/plans/cs2-context-generation-plan.md）：
+
+- 第 1 层（`classify`）：按家族抽 4 帧，用 ``deepseek-flash`` 视觉能力识别来源，
+  产出 ``family_classification.json`` 与 ``source_provenance/{family}.md``。
+  综艺 / 短剧品牌多桥段 / unknown / 低置信家族标记 ``deferred``，不进入第 2 层。
+- 第 2 层（`generate`）：对未 deferred 的 ``film_or_tv`` 家族，按家族摊销（策略 A），
+  仅用「来源档案 + 当前台词 + 相邻对白」生成 ``context.json``。
+
+落盘契约：
+- ``context.json`` 写入 ``data/raw/{clip_id}/context.json``（preprocess 可选输入）；
+- 家族级产物与审计侧车写入 ``data/context/cs2_video/``；
+- 实验/试运行用 ``--dry-run``，不调用 API、不写文件。
+
+本模块不改动 ``preprocess.py`` / ``text_summarize.py``：``context.json`` 已是既有输入契约。
+
+Usage:
+    python -m src.data.context_generate scan
+    python -m src.data.context_generate classify --dry-run
+    python -m src.data.context_generate classify
+    python -m src.data.context_generate generate --dry-run
+    python -m src.data.context_generate generate
+    python -m src.data.context_generate validate
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import logging
+import os
+import re
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Protocol
+
+import httpx
+from omegaconf import DictConfig, OmegaConf
+
+logger = logging.getLogger(__name__)
+
+# ---------------------------------------------------------------------------
+# 常量与契约
+# ---------------------------------------------------------------------------
+
+CONTEXT_FILENAME = "context.json"
+TRANSCRIPT_FILENAME = "transcript.txt"
+VIDEO_FILENAME = "video.mp4"
+CLASSIFICATION_FILENAME = "family_classification.json"
+QA_REPORT_FILENAME = "qa_report.json"
+
+# CONTEXT.md 术语：当前台词 / 对话上下文 / 角色概述
+CONTEXT_FIELDS = ("current_line", "dialogue_context", "character_overview")
+CHARACTER_OVERVIEW_FIELDS = ("name", "traits", "current_emotion")
+
+CATEGORY_FILM_OR_TV = "film_or_tv"
+CATEGORY_VARIETY = "variety"
+CATEGORY_SHORT_DRAMA = "short_drama"
+CATEGORY_UNKNOWN = "unknown"
+VALID_CATEGORIES = (
+    CATEGORY_FILM_OR_TV,
+    CATEGORY_VARIETY,
+    CATEGORY_SHORT_DRAMA,
+    CATEGORY_UNKNOWN,
+)
+CONFIDENCE_LEVELS = ("high", "medium", "low")
+
+DEFER_VARIETY = "variety"
+DEFER_BRAND_MULTI_STORY = "brand_multi_story"
+DEFER_SOURCE_UNIDENTIFIED = "source_unidentified"
+
+# 图片计费上限（deepseek-flash / V4.1-Flash），用于 dry-run 估算
+MAX_IMAGE_TOKENS = 1024
+CHARS_PER_TOKEN_ZH = 0.6
+
+IMAGE_MIME_BY_SUFFIX = {
+    "jpg": "image/jpeg",
+    "jpeg": "image/jpeg",
+    "png": "image/png",
+    "webp": "image/webp",
+    "gif": "image/gif",
+}
+
+# ---------------------------------------------------------------------------
+# 提示词
+# ---------------------------------------------------------------------------
+
+SYSTEM_PROMPT_LAYER1 = """你是影视内容来源识别专家。你会看到某个视频家族（同一来源被切成多个片段）的若干画面帧与台词。
+请综合画面元素（台标、字幕、服装、场景、演员脸）、台词文本与影视知识，判断该家族的来源，并以 JSON 输出。
+
+输出格式（严格 JSON，不要 markdown 代码块）：
+{
+  "category": "film_or_tv | variety | short_drama | unknown",
+  "source": "具体来源名（电影/电视剧/综艺/短剧品牌），无法确定填 unknown",
+  "confidence": "high | medium | low",
+  "multi_story": false,
+  "cast": ["主要角色或演员名"],
+  "evidence": {"visual": ["画面证据"], "text": ["台词证据"]}
+}
+
+判定规则：
+- film_or_tv：单一影视剧叙事，角色与剧情跨片段连续；
+- variety：综艺/演讲/选秀/访谈等节目；
+- short_drama：网络短剧品牌，每集自包含、角色随桥段更换（如陈翔六点半）；
+- unknown：无法从画面与台词确认来源；
+- multi_story：品牌级多桥段（同一品牌下各段剧情与角色都不同）时为 true；
+- confidence：只有存在台标、片名或专名等明确证据时才给 high。"""
+
+SYSTEM_PROMPT_LAYER2 = """你是影视剧角色分析助手。给定一部影视剧的来源档案（剧名与卡司）与某个片段的对话序列，
+请判断当前说话人并生成结构化角色概述，以 JSON 输出。
+
+输出格式（严格 JSON，不要 markdown 代码块）：
+{
+  "dialogue_context": "前后各 2 句对白，每行格式『角色名：台词』",
+  "character_overview": {
+    "name": "角色名",
+    "traits": ["性格标签"],
+    "current_emotion": "完整当前情感描述"
+  },
+  "confidence": 0.85,
+  "needs_frame": false
+}
+
+要求：
+- name 必须来自档案卡司；无法确定写 "unknown"，不要杜撰人名；
+- current_emotion 描述当前说话人此刻的情绪，可含语气变化；
+- traits 给 2~4 个性格关键词；
+- needs_frame=true 表示仅凭文本无法判断说话人身份、需要看画面确认；
+- confidence 为 0~1 的小数，表示对说话人判断的把握。"""
+
+# ---------------------------------------------------------------------------
+# 数据结构
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ClipEntry:
+    """家族内的一个片段目录。"""
+
+    clip_id: str
+    path: Path
+
+
+@dataclass(frozen=True)
+class FamilyScan:
+    """一个 cs2_video 家族（按时间顺序排列的片段集合）。"""
+
+    family_id: str
+    clips: tuple[ClipEntry, ...]
+
+    @property
+    def n_clips(self) -> int:
+        return len(self.clips)
+
+
+class ChatBackend(Protocol):
+    """对话补全后端抽象（便于测试注入假实现）。"""
+
+    def complete(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        max_tokens: int,
+        temperature: float | None,
+        thinking: bool,
+        reasoning_effort: str | None,
+    ) -> str:
+        """返回模型 content 字符串。"""
+        ...
+
+
+# ---------------------------------------------------------------------------
+# 家族扫描与抽帧
+# ---------------------------------------------------------------------------
+
+
+def family_id_of(clip_id: str) -> str:
+    """由片段目录名推出家族 id（去掉尾部 ``_数字``）。"""
+    match = re.match(r"^(.*)_\d+$", clip_id)
+    return match.group(1) if match else clip_id
+
+
+def _clip_sort_key(clip_id: str) -> tuple[int, int, str]:
+    match = re.search(r"(\d+)$", clip_id)
+    if match:
+        return (0, int(match.group(1)), clip_id)
+    return (1, 0, clip_id)
+
+
+def scan_families(raw_root: Path, family_prefix: str = "cs2_video") -> list[FamilyScan]:
+    """扫描 ``raw_root`` 下以 ``family_prefix`` 开头的片段目录，按家族分组。
+
+    Args:
+        raw_root: 片段目录父目录（如 ``data/raw``）。
+        family_prefix: 家族目录前缀（默认 ``cs2_video``）。
+
+    Returns:
+        按 family_id 排序的家族列表，家族内片段按序号升序。
+    """
+    groups: dict[str, list[ClipEntry]] = {}
+    for entry in sorted(raw_root.iterdir()):
+        if not entry.is_dir() or not entry.name.startswith(family_prefix):
+            continue
+        groups.setdefault(family_id_of(entry.name), []).append(
+            ClipEntry(clip_id=entry.name, path=entry)
+        )
+
+    scans: list[FamilyScan] = []
+    for family_id in sorted(groups):
+        clips = sorted(groups[family_id], key=lambda c: _clip_sort_key(c.clip_id))
+        scans.append(FamilyScan(family_id=family_id, clips=tuple(clips)))
+    return scans
+
+
+def select_frame_positions(n_clips: int, n_frames: int) -> list[int]:
+    """在 ``[0, n_clips)`` 上均匀取 ``n_frames`` 个片段下标（含首末，确定性）。"""
+    if n_clips <= 0 or n_frames <= 0:
+        return []
+    if n_frames >= n_clips:
+        return list(range(n_clips))
+    if n_frames == 1:
+        return [0]
+    step = (n_clips - 1) / (n_frames - 1)
+    positions = [int(i * step) for i in range(n_frames)]
+    positions[-1] = n_clips - 1
+    # 去重并保持顺序（n_clips 极小时可能重复）
+    seen: list[int] = []
+    for pos in positions:
+        if not seen or seen[-1] != pos:
+            seen.append(pos)
+    return seen
+
+
+def read_transcript(clip_dir: Path) -> str:
+    """读取片段台词文本，缺失时返回空字符串。"""
+    path = clip_dir / TRANSCRIPT_FILENAME
+    if not path.is_file():
+        return ""
+    return path.read_text(encoding="utf-8").strip()
+
+
+def probe_duration_seconds(
+    video_path: Path, *, ffprobe: str = "ffprobe", timeout: float = 10.0
+) -> float:
+    """用 ffprobe 读取视频时长（秒）。"""
+    cmd = [
+        ffprobe,
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration",
+        "-of",
+        "default=nw=1:nk=1",
+        str(video_path),
+    ]
+    result = subprocess.run(
+        cmd, capture_output=True, text=True, timeout=timeout, check=True
+    )
+    return float(result.stdout.strip())
+
+
+def extract_frame(
+    video_path: Path,
+    out_path: Path,
+    *,
+    at_ratio: float = 0.5,
+    ffmpeg: str = "ffmpeg",
+    timeout: float = 30.0,
+) -> Path:
+    """在视频时长的 ``at_ratio`` 处抽 1 帧（默认片段中点）。"""
+    duration = probe_duration_seconds(video_path)
+    timestamp = max(0.0, duration * at_ratio)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        ffmpeg,
+        "-nostdin",
+        "-v",
+        "error",
+        "-ss",
+        f"{timestamp:.3f}",
+        "-i",
+        str(video_path),
+        "-frames:v",
+        "1",
+        "-q:v",
+        "2",
+        "-y",
+        str(out_path),
+    ]
+    subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=True)
+    return out_path
+
+
+def encode_image_data_url(image_path: Path) -> str:
+    """将图片编码为 ``data:`` URL（base64 内联）。"""
+    suffix = image_path.suffix.lower().lstrip(".")
+    mime = IMAGE_MIME_BY_SUFFIX.get(suffix, "image/jpeg")
+    encoded = base64.b64encode(image_path.read_bytes()).decode("ascii")
+    return f"data:{mime};base64,{encoded}"
+
+
+# ---------------------------------------------------------------------------
+# 暂缓策略（D6）
+# ---------------------------------------------------------------------------
+
+
+def resolve_deferral(
+    category: str, confidence: str, multi_story: bool
+) -> tuple[bool, str | None]:
+    """按 D6 决议判定家族是否止步第 1 层。
+
+    Returns:
+        ``(deferred, defer_reason)``；不暂缓时原因为 ``None``。
+    """
+    if category == CATEGORY_VARIETY:
+        return True, DEFER_VARIETY
+    if category == CATEGORY_SHORT_DRAMA or multi_story:
+        return True, DEFER_BRAND_MULTI_STORY
+    if category == CATEGORY_UNKNOWN or confidence == "low":
+        return True, DEFER_SOURCE_UNIDENTIFIED
+    return False, None
+
+
+def normalize_classification(
+    family_id: str, raw: dict[str, Any], *, n_clips: int
+) -> dict[str, Any]:
+    """把 LLM 原始输出规范化为家族分类记录（deferred 由脚本判定）。"""
+    category = str(raw.get("category", CATEGORY_UNKNOWN))
+    if category not in VALID_CATEGORIES:
+        category = CATEGORY_UNKNOWN
+
+    confidence = str(raw.get("confidence", "low"))
+    if confidence not in CONFIDENCE_LEVELS:
+        confidence = "low"
+
+    multi_story = bool(raw.get("multi_story", False))
+    deferred, defer_reason = resolve_deferral(category, confidence, multi_story)
+
+    source = str(raw.get("source") or CATEGORY_UNKNOWN)
+    raw_cast = raw.get("cast") or []
+    cast = [str(item) for item in raw_cast] if isinstance(raw_cast, list) else []
+    evidence = raw.get("evidence") or {}
+
+    return {
+        "family_id": family_id,
+        "category": category,
+        "source": source,
+        "confidence": confidence,
+        "multi_story": multi_story,
+        "deferred": deferred,
+        "defer_reason": defer_reason,
+        "cast": cast,
+        "evidence": evidence,
+        "n_clips": n_clips,
+    }
+
+
+def render_provenance_markdown(record: dict[str, Any]) -> str:
+    """渲染人读的来源证据链（source_provenance/{family}.md）。"""
+    evidence = record.get("evidence") or {}
+    visual = evidence.get("visual") or [] if isinstance(evidence, dict) else []
+    text = evidence.get("text") or [] if isinstance(evidence, dict) else []
+    cast = record.get("cast") or []
+
+    lines = [
+        f"# {record['family_id']} 来源档案",
+        "",
+        f"- 类别：`{record['category']}`",
+        f"- 来源：{record['source']}",
+        f"- 置信度：`{record['confidence']}`",
+        f"- 品牌级多桥段：{record['multi_story']}",
+        f"- 生产决策：{'止步第 1 层' if record['deferred'] else '进入第 2 层'}"
+        f"（{record['defer_reason'] or 'ok'}）",
+        f"- 片段数：{record['n_clips']}",
+        "",
+        "## 画面证据",
+        "",
+    ]
+    lines += [f"- {item}" for item in visual] or ["- （无）"]
+    lines += ["", "## 台词证据", ""]
+    lines += [f"- {item}" for item in text] or ["- （无）"]
+    lines += ["", "## 卡司", ""]
+    lines += [f"- {item}" for item in cast] or ["- （无）"]
+    lines += [""]
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# context.json 校验
+# ---------------------------------------------------------------------------
+
+
+def validate_context(payload: Any, *, expected_line: str | None = None) -> list[str]:
+    """校验 context.json 是否符合 preprocess-plan §4.1 契约。
+
+    Returns:
+        错误信息列表；空列表表示通过。
+    """
+    errors: list[str] = []
+    if not isinstance(payload, dict):
+        return ["顶层必须是 JSON 对象"]
+
+    for field in CONTEXT_FIELDS:
+        if field not in payload:
+            errors.append(f"缺少字段: {field}")
+    if errors:
+        return errors
+
+    current_line = payload["current_line"]
+    if not isinstance(current_line, str) or not current_line.strip():
+        errors.append("current_line 必须是非空字符串")
+    elif expected_line is not None and current_line != expected_line:
+        errors.append("current_line 与 transcript.txt 不一致")
+
+    dialogue_context = payload["dialogue_context"]
+    if not isinstance(dialogue_context, str):
+        errors.append("dialogue_context 必须是字符串")
+    elif not dialogue_context.strip():
+        errors.append("dialogue_context 不能为空")
+
+    overview = payload["character_overview"]
+    if not isinstance(overview, dict):
+        errors.append("character_overview 必须是嵌套对象（不是 JSON 字符串）")
+        return errors
+
+    extra = set(overview) - set(CHARACTER_OVERVIEW_FIELDS)
+    if extra:
+        errors.append(f"character_overview 含多余字段: {sorted(extra)}")
+    for field in CHARACTER_OVERVIEW_FIELDS:
+        if field not in overview:
+            errors.append(f"character_overview 缺少字段: {field}")
+
+    name = overview.get("name")
+    if not isinstance(name, str) or not name.strip():
+        errors.append("character_overview.name 必须是非空字符串")
+
+    traits = overview.get("traits")
+    if not isinstance(traits, list) or not traits:
+        errors.append("character_overview.traits 必须是非空字符串列表")
+    elif not all(isinstance(item, str) and item.strip() for item in traits):
+        errors.append("character_overview.traits 元素必须是非空字符串")
+
+    emotion = overview.get("current_emotion")
+    if not isinstance(emotion, str) or not emotion.strip():
+        errors.append("character_overview.current_emotion 必须是非空字符串")
+
+    return errors
+
+
+def assemble_context(llm_output: dict[str, Any], current_line: str) -> dict[str, Any]:
+    """把 LLM 输出装配成 context.json（current_line 由脚本注入，不由 LLM 改写）。"""
+    return {
+        "current_line": current_line,
+        "dialogue_context": str(llm_output.get("dialogue_context", "")),
+        "character_overview": llm_output.get("character_overview", {}),
+    }
+
+
+# ---------------------------------------------------------------------------
+# 消息构建
+# ---------------------------------------------------------------------------
+
+
+def _image_block(image_path: Path, *, detail: str) -> dict[str, Any]:
+    return {
+        "type": "image_url",
+        "image_url": {"url": encode_image_data_url(image_path), "detail": detail},
+    }
+
+
+def build_layer1_messages(
+    family: FamilyScan,
+    frame_entries: list[tuple[ClipEntry, Path]],
+    *,
+    detail: str,
+) -> list[dict[str, Any]]:
+    """构建第 1 层消息：家族元信息 + 各帧画面。"""
+    header = (
+        f"家族：{family.family_id}\n"
+        f"片段数：{family.n_clips}\n"
+        f"片段范围：{family.clips[0].clip_id} ~ {family.clips[-1].clip_id}\n"
+        "以下是该家族的若干画面帧（含字幕）与对应片段台词。\n"
+    )
+    content: list[dict[str, Any]] = [{"type": "text", "text": header}]
+    for index, (clip, image_path) in enumerate(frame_entries, start=1):
+        transcript = read_transcript(clip.path) or "（无台词）"
+        content.append(
+            {
+                "type": "text",
+                "text": f"帧 {index}｜片段 {clip.clip_id}｜台词：{transcript}",
+            }
+        )
+        content.append(_image_block(image_path, detail=detail))
+    content.append({"type": "text", "text": "请按要求输出该家族来源识别的 JSON。"})
+    return [
+        {"role": "system", "content": SYSTEM_PROMPT_LAYER1},
+        {"role": "user", "content": content},
+    ]
+
+
+def build_dialogue_lines(
+    family: FamilyScan, index: int, span: int
+) -> list[tuple[str, str, bool]]:
+    """取当前片段 ±span 的台词窗口。
+
+    Returns:
+        ``(clip_id, text, is_current)`` 列表，按时间顺序。
+    """
+    lo = max(0, index - span)
+    hi = min(family.n_clips, index + span + 1)
+    window: list[tuple[str, str, bool]] = []
+    for pos in range(lo, hi):
+        clip = family.clips[pos]
+        window.append((clip.clip_id, read_transcript(clip.path), pos == index))
+    return window
+
+
+def build_layer2_messages(
+    family: FamilyScan,
+    index: int,
+    record: dict[str, Any],
+    *,
+    span: int,
+) -> list[dict[str, Any]]:
+    """构建第 2 层消息：家族来源档案 + 对话窗口（当前台词以 >>> 标记）。"""
+    cast = "、".join(record.get("cast") or []) or "（未知）"
+    header = (
+        f"来源：{record.get('source')}\n类别：{record.get('category')}\n卡司：{cast}\n"
+    )
+    lines = ["对话序列（时间顺序，>>> 标记当前台词）："]
+    for clip_id, text, is_current in build_dialogue_lines(family, index, span):
+        marker = ">>> " if is_current else "    "
+        lines.append(f"{marker}{clip_id}：{text or '（无台词）'}")
+    lines.append("\n请判断当前台词（>>> 行）的说话人，并输出 JSON。")
+    user_text = header + "\n" + "\n".join(lines)
+    return [
+        {"role": "system", "content": SYSTEM_PROMPT_LAYER2},
+        {"role": "user", "content": user_text},
+    ]
+
+
+# ---------------------------------------------------------------------------
+# JSON 解析
+# ---------------------------------------------------------------------------
+
+
+def parse_json_content(content: str) -> dict[str, Any]:
+    """解析模型返回的 JSON，容忍 ```json 代码块包裹。"""
+    text = content.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```[a-zA-Z]*\s*", "", text)
+        text = re.sub(r"\s*```$", "", text)
+    payload = json.loads(text)
+    if not isinstance(payload, dict):
+        raise ValueError(f"模型返回的 JSON 顶层不是对象: {type(payload)}")
+    return payload
+
+
+# ---------------------------------------------------------------------------
+# 后端实现
+# ---------------------------------------------------------------------------
+
+
+class RateLimiter:
+    """简单匀速限流器（requests_per_second 为 None 或 <=0 时不限速）。"""
+
+    def __init__(self, requests_per_second: float | None) -> None:
+        self._min_interval = (
+            1.0 / requests_per_second
+            if requests_per_second and requests_per_second > 0
+            else 0.0
+        )
+        self._last = 0.0
+
+    def acquire(self) -> None:
+        if self._min_interval <= 0:
+            return
+        elapsed = time.monotonic() - self._last
+        wait = self._min_interval - elapsed
+        if wait > 0:
+            time.sleep(wait)
+        self._last = time.monotonic()
+
+
+class DeepSeekBackend:
+    """DeepSeek（OpenAI 兼容）对话后端，支持图片块与 thinking 开关。"""
+
+    def __init__(self, cfg: DictConfig) -> None:
+        self._api_base_url: str = cfg.api_base_url
+        self._api_key_env: str = cfg.api_key_env
+        self._model: str = cfg.model
+        self._timeout: float = cfg.timeout
+        self._max_retries: int = cfg.max_retries
+        self._retry_delay: float = cfg.retry_delay
+        self._limiter = RateLimiter(cfg.get("requests_per_second"))
+
+    def complete(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        max_tokens: int,
+        temperature: float | None,
+        thinking: bool,
+        reasoning_effort: str | None,
+    ) -> str:
+        import openai
+
+        api_key = os.getenv(self._api_key_env)
+        if not api_key:
+            raise ValueError(
+                f"环境变量 {self._api_key_env} 未设置。请运行: export {self._api_key_env}=sk-..."
+            )
+
+        client = openai.OpenAI(
+            api_key=api_key,
+            base_url=self._api_base_url,
+            timeout=httpx.Timeout(self._timeout),
+        )
+        kwargs: dict[str, Any] = {
+            "model": self._model,
+            "messages": messages,
+            "max_tokens": max_tokens,
+            "response_format": {"type": "json_object"},
+            "extra_body": {"thinking": {"type": "enabled" if thinking else "disabled"}},
+        }
+        # thinking 模式不支持 temperature（官方文档），仅在非思考模式传
+        if not thinking and temperature is not None:
+            kwargs["temperature"] = temperature
+        if thinking and reasoning_effort:
+            kwargs["reasoning_effort"] = reasoning_effort
+
+        response = self._call_with_retry(client, kwargs)
+        return str(response.choices[0].message.content)
+
+    def _call_with_retry(self, client: Any, kwargs: dict[str, Any]) -> Any:
+        import openai
+
+        last_error: Exception | None = None
+        for attempt in range(self._max_retries + 1):
+            self._limiter.acquire()
+            try:
+                return client.chat.completions.create(**kwargs)
+            except openai.BadRequestError as exc:
+                message = str(exc).lower()
+                if ("thinking" in message or "reasoning" in message) and "thinking" in (
+                    kwargs.get("extra_body") or {}
+                ):
+                    logger.warning("API 不支持 thinking 参数，回退后重试")
+                    kwargs = {
+                        k: v for k, v in kwargs.items() if k != "reasoning_effort"
+                    }
+                    kwargs["extra_body"] = {}
+                    continue
+                raise
+            except (
+                openai.RateLimitError,
+                openai.APITimeoutError,
+                openai.APIConnectionError,
+                httpx.TimeoutException,
+                httpx.ConnectError,
+            ) as exc:
+                last_error = exc
+                delay = self._retry_delay * (2**attempt)
+                logger.warning(
+                    "调用失败(%s)，%.0fs 后重试 (%d/%d)",
+                    type(exc).__name__,
+                    delay,
+                    attempt + 1,
+                    self._max_retries,
+                )
+                time.sleep(delay)
+        raise RuntimeError(
+            f"API 调用失败（已重试 {self._max_retries} 次）: {last_error}"
+        )
+
+
+# ---------------------------------------------------------------------------
+# 编排
+# ---------------------------------------------------------------------------
+
+
+def _load_json(path: Path) -> dict[str, Any]:
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        logger.warning("%s 解析失败，忽略", path)
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_json(path: Path, payload: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+
+
+def estimate_layer1_tokens(n_frames: int) -> int:
+    """dry-run 估算：按单图上限计。"""
+    return n_frames * MAX_IMAGE_TOKENS
+
+
+def run_layer1(
+    families: list[FamilyScan],
+    cfg: DictConfig,
+    *,
+    backend: ChatBackend | None,
+    out_root: Path,
+    dry_run: bool,
+    force: bool,
+) -> dict[str, dict[str, Any]]:
+    """第 1 层：家族来源识别。"""
+    layer1_cfg = cfg.layer1
+    n_frames = int(layer1_cfg.n_frames)
+    detail = str(layer1_cfg.detail)
+    thinking = str(layer1_cfg.thinking) == "enabled"
+    reasoning_effort = layer1_cfg.get("reasoning_effort")
+    max_tokens = int(layer1_cfg.max_tokens)
+
+    classification_path = out_root / CLASSIFICATION_FILENAME
+    records: dict[str, dict[str, Any]] = (
+        {} if force else _load_json(classification_path)
+    )
+
+    for family in families:
+        if family.family_id in records and not force:
+            logger.info("[skip] 已分类: %s", family.family_id)
+            continue
+
+        positions = select_frame_positions(family.n_clips, n_frames)
+        frame_dir = out_root / "frames" / family.family_id
+        frame_entries: list[tuple[ClipEntry, Path]] = [
+            (
+                family.clips[pos],
+                frame_dir / f"{family.clips[pos].clip_id}.jpg",
+            )
+            for pos in positions
+        ]
+
+        estimate = estimate_layer1_tokens(len(frame_entries))
+        if dry_run:
+            logger.info(
+                "[dry-run] %s: %d 片段 → 抽 %d 帧（≤%d vision tokens）",
+                family.family_id,
+                family.n_clips,
+                len(frame_entries),
+                estimate,
+            )
+            continue
+
+        if backend is None:
+            raise RuntimeError("非 dry-run 模式必须提供 backend")
+
+        for clip, image_path in frame_entries:
+            if force or not image_path.is_file():
+                extract_frame(clip.path / VIDEO_FILENAME, image_path)
+
+        messages = build_layer1_messages(family, frame_entries, detail=detail)
+        raw = parse_json_content(
+            backend.complete(
+                messages,
+                max_tokens=max_tokens,
+                temperature=None,
+                thinking=thinking,
+                reasoning_effort=reasoning_effort,
+            )
+        )
+        record = normalize_classification(family.family_id, raw, n_clips=family.n_clips)
+        records[family.family_id] = record
+        provenance_path = out_root / "source_provenance" / f"{family.family_id}.md"
+        provenance_path.parent.mkdir(parents=True, exist_ok=True)
+        provenance_path.write_text(render_provenance_markdown(record), encoding="utf-8")
+        logger.info(
+            "[layer1] %s → %s（%s，deferred=%s）",
+            family.family_id,
+            record["source"],
+            record["category"],
+            record["deferred"],
+        )
+
+    if not dry_run:
+        _write_json(classification_path, records)
+    return records
+
+
+def run_layer2(
+    families: list[FamilyScan],
+    records: dict[str, dict[str, Any]],
+    cfg: DictConfig,
+    *,
+    backend: ChatBackend | None,
+    out_root: Path,
+    dry_run: bool,
+    force: bool,
+) -> dict[str, Any]:
+    """第 2 层：逐片段生成 context.json（策略 A，按家族摊销）。"""
+    layer2_cfg = cfg.layer2
+    span = int(layer2_cfg.neighbor_span)
+    thinking = str(layer2_cfg.thinking) == "enabled"
+    max_tokens = int(layer2_cfg.max_tokens)
+    temperature = layer2_cfg.get("temperature")
+
+    qa_report: dict[str, Any] = {}
+    n_written = 0
+    n_skipped = 0
+    n_failed = 0
+
+    for family in families:
+        record = records.get(family.family_id)
+        if record is None:
+            logger.warning("[skip] 无分类记录: %s", family.family_id)
+            continue
+        if record.get("deferred"):
+            logger.info(
+                "[skip] 家族已暂缓（%s）: %s",
+                record.get("defer_reason"),
+                family.family_id,
+            )
+            continue
+
+        for index, clip in enumerate(family.clips):
+            context_path = clip.path / CONTEXT_FILENAME
+            current_line = read_transcript(clip.path)
+            if not current_line:
+                n_failed += 1
+                qa_report[clip.clip_id] = {"status": "error", "reason": "空台词"}
+                continue
+
+            if context_path.is_file() and not force:
+                existing = _load_json(context_path)
+                if not validate_context(existing, expected_line=current_line):
+                    n_skipped += 1
+                    qa_report[clip.clip_id] = {"status": "skipped"}
+                    continue
+
+            if dry_run:
+                logger.info("[dry-run] %s: 将生成 context.json", clip.clip_id)
+                continue
+
+            if backend is None:
+                raise RuntimeError("非 dry-run 模式必须提供 backend")
+
+            messages = build_layer2_messages(family, index, record, span=span)
+            raw = parse_json_content(
+                backend.complete(
+                    messages,
+                    max_tokens=max_tokens,
+                    temperature=temperature,
+                    thinking=thinking,
+                    reasoning_effort=None,
+                )
+            )
+            payload = assemble_context(raw, current_line)
+            errors = validate_context(payload, expected_line=current_line)
+            if errors:
+                n_failed += 1
+                qa_report[clip.clip_id] = {"status": "error", "errors": errors}
+                logger.warning("[layer2] %s 校验失败: %s", clip.clip_id, errors)
+                continue
+
+            _write_json(context_path, payload)
+            n_written += 1
+            qa_report[clip.clip_id] = {
+                "status": "ok",
+                "family_id": family.family_id,
+                "confidence": raw.get("confidence"),
+                "needs_frame": raw.get("needs_frame"),
+            }
+            logger.info("[layer2] %s 已写入", clip.clip_id)
+
+    if not dry_run:
+        _write_json(out_root / QA_REPORT_FILENAME, qa_report)
+    logger.info(
+        "第 2 层完成: 写入 %d, 跳过 %d, 失败 %d", n_written, n_skipped, n_failed
+    )
+    return qa_report
+
+
+def run_validate(families: list[FamilyScan]) -> dict[str, Any]:
+    """校验已存在的 context.json，返回逐片段结果。"""
+    report: dict[str, Any] = {}
+    for family in families:
+        for clip in family.clips:
+            context_path = clip.path / CONTEXT_FILENAME
+            if not context_path.is_file():
+                continue
+            payload = _load_json(context_path)
+            errors = validate_context(
+                payload, expected_line=read_transcript(clip.path) or None
+            )
+            report[clip.clip_id] = {"ok": not errors, "errors": errors}
+    n_ok = sum(1 for item in report.values() if item["ok"])
+    logger.info("校验完成: %d 个 context.json，%d 通过", len(report), n_ok)
+    return report
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument(
+        "--cfg", default="configs/pipeline/default.yaml", help="管线配置文件路径"
+    )
+    common.add_argument("--raw-root", default=None, help="片段根目录（默认取配置）")
+    common.add_argument("--out-root", default=None, help="家族产物目录（默认取配置）")
+    common.add_argument(
+        "--families", default=None, help="逗号分隔的家族 id 过滤（默认全部）"
+    )
+    common.add_argument("--limit", type=int, default=None, help="最多处理多少个家族")
+    common.add_argument("--force", action="store_true", help="覆盖已有产物")
+    common.add_argument(
+        "--dry-run", action="store_true", help="只输出计划，不调用 API、不写文件"
+    )
+
+    parser = argparse.ArgumentParser(
+        description="cs2_video 背景上下文生成（家族来源识别 + context.json）",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+    for name, help_text in (
+        ("scan", "扫描家族与片段，输出计划"),
+        ("classify", "第 1 层：家族来源识别"),
+        ("generate", "第 2 层：逐片段生成 context.json"),
+        ("validate", "校验已生成的 context.json"),
+    ):
+        sub.add_parser(name, parents=[common], help=help_text)
+    return parser
+
+
+def _select_families(
+    families: list[FamilyScan], names: str | None, limit: int | None
+) -> list[FamilyScan]:
+    selected = families
+    if names:
+        wanted = {item.strip() for item in names.split(",") if item.strip()}
+        selected = [f for f in selected if f.family_id in wanted]
+    if limit is not None:
+        selected = selected[:limit]
+    return selected
+
+
+def main() -> None:
+    """CLI 入口。"""
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    )
+    args = _build_parser().parse_args()
+
+    if not os.path.isfile(args.cfg):
+        print(f"错误: 配置文件不存在: {args.cfg}", file=sys.stderr)
+        sys.exit(1)
+
+    cfg = OmegaConf.load(args.cfg).context_generate
+    raw_root = Path(args.raw_root or cfg.raw_root)
+    out_root = Path(args.out_root or cfg.output_root)
+
+    families = _select_families(
+        scan_families(raw_root, str(cfg.family_prefix)), args.families, args.limit
+    )
+    logger.info("扫描到 %d 个家族", len(families))
+
+    if args.command == "scan":
+        for family in families:
+            positions = select_frame_positions(family.n_clips, int(cfg.layer1.n_frames))
+            logger.info(
+                "%s: %d 片段，抽帧下标 %s", family.family_id, family.n_clips, positions
+            )
+        print(
+            json.dumps(
+                {family.family_id: family.n_clips for family in families},
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return
+
+    backend: ChatBackend | None = None
+    if not args.dry_run:
+        backend = DeepSeekBackend(cfg)
+
+    if args.command == "classify":
+        run_layer1(
+            families,
+            cfg,
+            backend=backend,
+            out_root=out_root,
+            dry_run=args.dry_run,
+            force=args.force,
+        )
+    elif args.command == "generate":
+        records = _load_json(out_root / CLASSIFICATION_FILENAME)
+        run_layer2(
+            families,
+            records,
+            cfg,
+            backend=backend,
+            out_root=out_root,
+            dry_run=args.dry_run,
+            force=args.force,
+        )
+    elif args.command == "validate":
+        run_validate(families)
+
+
+if __name__ == "__main__":
+    main()

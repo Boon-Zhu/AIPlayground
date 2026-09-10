@@ -1,6 +1,6 @@
 # AGENTS.md
 
-本文件为 Codex 在本仓库中工作时提供指导（原与 Claude Code 的 `CLAUDE.md` 双向同步，2026-09-05 起 Claude 侧暂停维护，见 [Codex 工作约定](#codex-工作约定)）。通用规则按模块拆分存放于 `.codex/rules/`，本文件只保留核心约定与索引；开始工作前按需阅读对应模块。
+本文件为在本仓库中工作的智能体（Codex, DeepseekHarness, Zcode, Claude等）提供指导。通用规则按模块拆分存放于 `.codex/rules/`，本文件只保留核心约定与索引；开始工作前按需阅读对应模块。回答时尽量使用中文。
 
 ## 项目概述
 
@@ -59,7 +59,7 @@ CONTEXT.md 定义本项目**标准术语映射**。所有变量名、类名、�
 - **设计压力测试**：方案/计划需要推敲时使用 `grilling` 或 `grill-with-docs` 技能（逐个提问、给出推荐答案）
 - **领域建模**：维护 CONTEXT.md 与 docs/adr/ 时使用 `domain-modeling` 技能
 - **权限**：执行策略见 [.codex/execpolicy.rules](.codex/execpolicy.rules)，审批与沙箱设置见 [.codex/config.toml](.codex/config.toml)
-- **Claude 侧维护（暂缓）**：2026-09-05 起暂停维护 `CLAUDE.md` 与 `.claude/`，规范以本文件与 `.codex/rules/` 为唯一权威；恢复使用 Claude Code 时再一次性全量同步，并恢复双向维护约定
+- **Claude 侧维护（暂缓）**：2026-09-05 起暂停维护 `CLAUDE.md` 与 `.claude/`，CLAUDE.md指向当前文件，规范以本文件与 `.codex/rules/` 为唯一权威；恢复使用 Claude Code 时再一次性全量同步，并恢复双向维护约定
 
 ## 实现状态
 

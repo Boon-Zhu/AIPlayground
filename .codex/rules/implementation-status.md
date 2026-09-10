@@ -46,12 +46,14 @@
 | `tests/test_ch_sims_import.py` | 13 项测试（产物/硬链接 / 垃圾计数 / 幂等 / force / corrupt / 预检 fail-fast / 清理语义 / dry-run / CLI 退出码） |
 | `src/data/emotiontalk_import.py` | `EmotionTalkImporter` — EmotionTalk 四模态 JSON + 媒体 → data/raw（E-1…E-9）：labels.json 四模态归一（官方键名/类型归一/split）+ 溯源 clip_id（ADR 0005）+ 硬链接 video/audio（ADR 0006）+ ffprobe 预检（mp4 不要求有效音轨）+ 零删除 + 幂等/force/dry-run + 报告 JSON + CLI |
 | `tests/test_emotiontalk_import.py` | 11 项测试（产物/硬链接/labels schema / 标记剥离 / 幂等 / force 零删除 / 预检 fail-fast / 组计数校验 / corrupt / WARNING / dry-run） |
+| `src/data/context_generate.py` | cs2_video 背景上下文生成（`docs/plans/cs2-context-generation-plan.md`）：第 1 层家族来源识别（4 帧/家族，`deepseek-flash` 视觉 + reasoning）→ `family_classification.json`/`source_provenance/*.md`；第 2 层按家族摊销生成 `context.json`（当前台词/对话上下文/角色概述）；D6 暂缓（variety/短剧品牌多桥段/unknown/低置信止步第 1 层）；抽帧/校验/幂等/dry-run/CLI |
+| `tests/test_context_generate.py` | 35 项测试（家族扫描/抽帧下标/暂缓判定/分类规范化/context.json 契约校验/JSON 解析/图片编码/第 1 层写入+reasoning/第 2 层写入+幂等+暂缓跳过+qa_report 落盘/dry-run 零副作用/validate/真实 ffmpeg 抽帧/后端请求构造(thinking 开关与 temperature)/重试与 thinking 回退/限流/CLI 子进程） |
 | `docs/plans/ch-sims-import-plan.md` | CH-SIMS v2 导入实现计划 + 9 项决议（C-1…C-9）；ADR 0005 见 docs/architecture/ADR.md |
 | `docs/plans/emotiontalk-import-plan.md` | EmotionTalk 导入实现计划 + 9 项决议（E-1…E-9）；ADR 0006 见 docs/architecture/ADR.md |
 | `configs/config.yaml` | Hydra 入口，引用 model/data/pipeline/training |
 | `configs/model/default.yaml` | VQ-VAE 超参数 + 共享 d_model（B3-22）+ audio_encoder/text_encoder/alignment/fusion 四节（B3-7/B3-22） |
 | `configs/data/default.yaml` | 数据参数（30 FPS, seq_len=90, stride=45, 合成数据配置）+ 多模态契约（max_words / audio_feature_dim / audio_feature_fps / max_cached_clips） |
-| `configs/pipeline/default.yaml` | 管线参数（blendshape_extract / asr_align / text_summarize / preprocess / video_splitter / ch_sims / emotiontalk 七节） |
+| `configs/pipeline/default.yaml` | 管线参数（blendshape_extract / asr_align / text_summarize / context_generate / preprocess / video_splitter / ch_sims / emotiontalk 八节） |
 | `configs/training/default.yaml` | 训练参数：公共键（device/cuda、cudnn_benchmark、data_dir/checkpoint_dir/output_dir、resume、keep_last_epochs/milestone_interval）+ 阶段 1（epochs=100, lr=1e-4, AdamW, cosine）+ `transformer:` 阶段 2 子节（T-6/T-9/T-13） |
 | `src/training/losses.py` | `vqvae_loss`（L1 + velocity L1 + commitment，T-4）/ `cross_entropy_loss`（valid_codes 掩码，B3-31）/ `velocity_consistency_loss`（STE，T-2/ADR 0004） |
 | `src/training/metrics.py` | `compute_blendshape_metrics`（MSE/MAE/Velocity MAE，valid_frames 掩码，T-11）+ `code_accuracy` |
