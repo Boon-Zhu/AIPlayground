@@ -109,7 +109,7 @@ N=1/2/3 并发冒烟实测（48 条、46 ok）：8.60s / 4.53s / 3.41s per clip�
 2. ~~**质量门小改**~~ ✅（2026-09-08 落地）：preprocess 已增加时间对齐信号词数 = 0 → error、Blendshape 有效帧占比 < `min_valid_frame_ratio`（默认 0.5）→ error，并输出 `preprocess_failures.json`（`av_failures` / `llm_failures` 分列）。
 3. **分片清单脚本落地**：上表"生成批清单/建农场"目前为方案草图；确认后实现为 `scripts/make_preprocess_batches.py`（生成 3 批清单 + 硬链接农场 + 打印两条运行命令），附幂等/清理选项与测试。
 4. **摘要前置任务落地**：实现 `scripts/summarize_first.py`（或 preprocess `--summarize-first`），使谷段窗口先跑摘要、媒体批后跑自动跳过。
-5. **起跑时机（2026-09-07 更新）**：**等待 cs2_video 背景上下文（context.json：对话上下文 / 角色概述）就绪后再开始全量处理**；就绪后顺序为：落地批次/摘要脚本 → 谷段执行摘要前置 → B1/B2/B3 媒体批。CN-CVS 申请结果与训练量缺口（可用 ≈24.5h < 30h）并行跟进，不阻塞 preprocess。
+5. **起跑时机（2026-09-09 更新）**：**等待 cs2_video 背景上下文（context.json：对话上下文 / 角色概述）就绪后再开始全量处理**；生成方案见 [cs2-context-generation-plan.md](cs2-context-generation-plan.md)（草案 v0.3，待 `deepseek-v4.1-flash` 文档/通知后执行）。就绪后顺序为：落地批次/摘要脚本 → 谷段执行摘要前置 → B1/B2/B3 媒体批。**范围说明**：综艺、短剧品牌多桥段（如陈翔六点半）、来源 unknown/低置信家族止步第 1 层、不产 `context.json`；preprocess 对缺失 `context.json` 的 clip 使用空上下文（既有可选契约），属预期而非故障。CN-CVS 申请结果与训练量缺口（可用 ≈24.5h < 30h）并行跟进，不阻塞 preprocess。
 
 ## 七、时间线建议（示例）
 

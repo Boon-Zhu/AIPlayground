@@ -28,6 +28,7 @@ docs/
 | 修改数据管线（MediaPipe / preprocess） | [plans/mediapipe-plan.md](plans/mediapipe-plan.md)、[plans/preprocess-plan.md](plans/preprocess-plan.md) |
 | 修改 video_splitter | [plans/video-splitter-plan.md](plans/video-splitter-plan.md) |
 | 跑 preprocess 生产批次 | [plans/preprocess-production-run-plan.md](plans/preprocess-production-run-plan.md) |
+| 生成 cs2_video 背景上下文（preprocess 前置） | [plans/cs2-context-generation-plan.md](plans/cs2-context-generation-plan.md) |
 | 修改音频/文本编码器与对齐层 | [plans/model-encoders-plan.md](plans/model-encoders-plan.md) |
 | 修改 Fusion Transformer / 主模型 | [plans/fusion-model-plan.md](plans/fusion-model-plan.md) |
 | 修改多模态 Dataset | [plans/multimodal-dataset-plan.md](plans/multimodal-dataset-plan.md) |
@@ -35,6 +36,7 @@ docs/
 | 修改数据集导入（CH-SIMS / EmotionTalk） | [plans/ch-sims-import-plan.md](plans/ch-sims-import-plan.md)、[plans/emotiontalk-import-plan.md](plans/emotiontalk-import-plan.md) |
 | 选型训练数据集 | [reports/datasets-survey.md](reports/datasets-survey.md) |
 | 评估真实数据就绪度 | [reports/real-data-training-eval.md](reports/real-data-training-eval.md) |
+| 查 cs2_video 来源识别 A/B 实验结论 | [reports/cs2-context-ab-experiment.md](reports/cs2-context-ab-experiment.md) |
 
 ## 文档清单
 
@@ -60,6 +62,7 @@ docs/
 | [video-splitter-plan.md](plans/video-splitter-plan.md) | 第二批：视频切分 | ✅ 完成 |
 | [preprocess-plan.md](plans/preprocess-plan.md) | 第二批：preprocess 编排器 | ✅ 完成 |
 | [preprocess-production-run-plan.md](plans/preprocess-production-run-plan.md) | 生产跑批方案（etk + cs2 video） | 进行中 |
+| [cs2-context-generation-plan.md](plans/cs2-context-generation-plan.md) | cs2_video 背景上下文生成（preprocess 前置） | 草案 v0.2 |
 | [model-encoders-plan.md](plans/model-encoders-plan.md) | 第三批前半：Whisper / BERT-zh / 对齐层 | ✅ 完成 |
 | [fusion-model-plan.md](plans/fusion-model-plan.md) | 第三批后半：Fusion Transformer + 主模型 | ✅ 完成 |
 | [multimodal-dataset-plan.md](plans/multimodal-dataset-plan.md) | 第三批收尾：多模态 Dataset | ✅ 完成 |
@@ -73,6 +76,7 @@ docs/
 |------|------|
 | [datasets-survey.md](reports/datasets-survey.md) | v0.1 训练数据候选调研与建议组合 |
 | [real-data-training-eval.md](reports/real-data-training-eval.md) | data/raw 全量盘点与训练就绪度评估 |
+| [cs2-context-ab-experiment.md](reports/cs2-context-ab-experiment.md) | cs2_video 来源识别 + 剧情上下文生成：策略 A/B 对照实验 |
 
 ### archive/
 
