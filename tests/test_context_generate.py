@@ -50,6 +50,14 @@ def default_cfg() -> DictConfig:
                 "max_tokens": 1024,
                 "temperature": 0.0,
             },
+            "review": {
+                "vote_rounds": 2,
+                "n_frames": 4,
+                "detail": "original",
+                "thinking": "enabled",
+                "reasoning_effort": "low",
+                "max_tokens": 8192,
+            },
             "selective_b": {
                 "enabled": True,
                 "detail": "original",
@@ -280,6 +288,40 @@ def test_parse_json_content_strips_fences() -> None:
     assert cg.parse_json_content('```json\n{"a": 1}\n```') == {"a": 1}
     with pytest.raises(ValueError):
         cg.parse_json_content("[1, 2]")
+
+
+def test_complete_json_retries_on_malformed_content() -> None:
+    """首轮返回半截 JSON 时提升 max_tokens 重试（0060 复核失败场景）。"""
+    backend = FakeBackend(['{"chosen": "半截', {"chosen": "A"}])
+    backend.max_tokens_ceiling = 16384  # type: ignore[attr-defined]
+
+    payload, usage = cg._complete_json(
+        backend,
+        [{"role": "user", "content": "x"}],
+        max_tokens=2048,
+        temperature=None,
+        thinking=True,
+        reasoning_effort="low",
+    )
+
+    assert payload == {"chosen": "A"}
+    assert usage is not None
+    assert len(backend.calls) == 2
+
+
+def test_complete_json_raises_after_retries() -> None:
+    backend = FakeBackend(['{"broken', '{"still broken'])
+    backend.max_tokens_ceiling = 8192  # type: ignore[attr-defined]
+
+    with pytest.raises(ValueError, match="无法解析为 JSON"):
+        cg._complete_json(
+            backend,
+            [{"role": "user", "content": "x"}],
+            max_tokens=2048,
+            temperature=None,
+            thinking=True,
+            reasoning_effort="low",
+        )
 
 
 def test_encode_image_data_url(tmp_path: Path) -> None:
@@ -815,6 +857,13 @@ def _empty_chat_response(reasoning: str = "长思维链") -> Any:
     return types.SimpleNamespace(choices=[choice])
 
 
+def _truncated_chat_response(content: str = '{"category": "film_or_tv",') -> Any:
+    """被 max_tokens 截断：content 非空但不是完整 JSON。"""
+    message = types.SimpleNamespace(content=content)
+    choice = types.SimpleNamespace(message=message, finish_reason="length")
+    return types.SimpleNamespace(choices=[choice])
+
+
 def _http_request() -> httpx.Request:
     return httpx.Request("POST", "https://api.deepseek.com/chat/completions")
 
@@ -898,6 +947,27 @@ def test_complete_escalates_max_tokens_on_empty_content(
         temperature=None,
         thinking=True,
         reasoning_effort="high",
+    )
+
+    assert result.content == '{"ok": 1}'
+    assert client.completions.calls[0]["max_tokens"] == 4096
+    assert client.completions.calls[1]["max_tokens"] == 8192
+
+
+def test_complete_escalates_on_truncated_output(
+    monkeypatch: pytest.MonkeyPatch, backend: cg.DeepSeekBackend
+) -> None:
+    """finish_reason=length（JSON 被截断）也要提升额度重试。"""
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+    client = _StubClient([_truncated_chat_response(), _chat_response('{"ok": 1}')])
+    monkeypatch.setattr(openai, "OpenAI", lambda **_: client)
+
+    result = backend.complete(
+        [{"role": "user", "content": "x"}],
+        max_tokens=4096,
+        temperature=None,
+        thinking=True,
+        reasoning_effort="low",
     )
 
     assert result.content == '{"ok": 1}'
@@ -1185,6 +1255,320 @@ def test_run_layer1_usage_report_written(
 # ---------------------------------------------------------------------------
 # CLI（子进程，端到端）
 # ---------------------------------------------------------------------------
+
+
+# ---------------------------------------------------------------------------
+# P3：家族级复核（候选投票 + 二选一 + 人工介入）
+# ---------------------------------------------------------------------------
+
+
+def _pending_record(
+    family_id: str, n_clips: int, *, first: str, second: str
+) -> dict[str, Any]:
+    """构造一个双通道不一致 → medium/pending 的家族记录。"""
+    raw = {
+        "category": "film_or_tv",
+        "source": first,
+        "confidence": "high",
+        "multi_story": False,
+        "cast": ["甲", "乙"],
+        "cast_on_screen": [{"name": "甲", "frame": 1}, {"name": "乙", "frame": 3}],
+        "candidates": [],
+        "evidence": {},
+    }
+    first_pass = cg.normalize_classification(family_id, raw, n_clips=n_clips)
+    second_pass = cg.normalize_classification(
+        family_id, dict(raw, source=second), n_clips=n_clips
+    )
+    return cg.apply_verification(first_pass, second_pass)
+
+
+def test_select_frame_positions_vote_avoids_used_groups() -> None:
+    used = [
+        cg.select_frame_positions(9, 4),
+        cg.select_frame_positions_alt(9, 4),
+    ]
+    first = cg.select_frame_positions_vote(9, 4, used=used)
+    assert first, "应能找到与既有两组都不同的第三组帧"
+    assert first not in used
+
+    used.append(first)
+    second = cg.select_frame_positions_vote(9, 4, used=used)
+    assert second and second not in used
+
+
+def test_build_review_messages_lists_candidates(tmp_path: Path) -> None:
+    raw_root = tmp_path / "raw"
+    raw_root.mkdir()
+    make_family(raw_root, "cs2_video_0001", ["一", "二", "三", "四", "五"])
+    family = cg.scan_families(raw_root)[0]
+    frame = tmp_path / "f.jpg"
+    frame.write_bytes(b"fake")
+
+    messages = cg.build_review_messages(
+        family,
+        ["电影《活着》", "电视剧《福贵》"],
+        [(family.clips[0], frame)],
+        detail="original",
+    )
+
+    user_content = messages[1]["content"]
+    assert any(
+        "电影《活着》" in block.get("text", "")
+        and "电视剧《福贵》" in block.get("text", "")
+        for block in user_content
+        if isinstance(block, dict)
+    )
+    assert any(block.get("type") == "image_url" for block in user_content)
+
+
+@pytest.mark.parametrize(
+    ("votes", "candidates", "pass_sources", "expected"),
+    [
+        (
+            ["A", "A"],
+            ["A", "B"],
+            ["A", "B"],
+            "A",
+        ),
+        (
+            ["A", "B"],
+            ["A", "B"],
+            ["A", "B"],
+            None,
+        ),
+        (
+            ["none", "none"],
+            ["A", "B"],
+            ["A", "B"],
+            None,
+        ),
+        # 投票选了「与两个通道都不同」的第三候选 → 转人工
+        (
+            ["C", "C"],
+            ["A", "B", "C"],
+            ["A", "B"],
+            None,
+        ),
+        # 候选清单为空 → 转人工
+        (
+            ["A", "A"],
+            [],
+            ["A"],
+            None,
+        ),
+    ],
+)
+def test_aggregate_votes(
+    votes: list[str],
+    candidates: list[str],
+    pass_sources: list[str],
+    expected: str | None,
+) -> None:
+    chosen, reasons = cg.aggregate_votes(
+        votes, candidates=candidates, pass_sources=pass_sources
+    )
+    assert chosen == expected
+    assert reasons
+
+
+def test_run_review_resolves_by_vote(
+    tmp_path: Path, default_cfg: DictConfig, no_ffmpeg: None
+) -> None:
+    raw_root = tmp_path / "raw"
+    raw_root.mkdir()
+    make_family(raw_root, "cs2_video_0001", [str(i) for i in range(9)])
+    out_root = tmp_path / "out"
+    records = {
+        "cs2_video_0001": _pending_record(
+            "cs2_video_0001", 9, first="电影《活着》", second="电视剧《福贵》"
+        )
+    }
+    assert records["cs2_video_0001"]["review_status"] == "pending"
+    backend = FakeBackend([{"chosen": "电影《活着》"}, {"chosen": "电影《活着》"}])
+
+    queue = cg.run_review(
+        cg.scan_families(raw_root),
+        records,
+        default_cfg,
+        backend=backend,
+        out_root=out_root,
+        dry_run=False,
+        force=False,
+    )
+
+    assert records["cs2_video_0001"]["review_status"] == "resolved_by_vote"
+    assert records["cs2_video_0001"]["source"] == "电影《活着》"
+    assert "cs2_video_0001" in queue["resolved"]
+    assert queue["needs_human"] == {}
+    written = json.loads(
+        (out_root / cg.REVIEW_QUEUE_FILENAME).read_text(encoding="utf-8")
+    )
+    assert written["resolved"]["cs2_video_0001"]["source"] == "电影《活着》"
+    assert (out_root / cg.USAGE_REVIEW_FILENAME).is_file()
+
+
+def test_run_review_escalates_to_human_on_tie(
+    tmp_path: Path, default_cfg: DictConfig, no_ffmpeg: None
+) -> None:
+    raw_root = tmp_path / "raw"
+    raw_root.mkdir()
+    make_family(raw_root, "cs2_video_0001", [str(i) for i in range(9)])
+    out_root = tmp_path / "out"
+    records = {
+        "cs2_video_0001": _pending_record(
+            "cs2_video_0001", 9, first="电影《活着》", second="电视剧《福贵》"
+        )
+    }
+    backend = FakeBackend([{"chosen": "电影《活着》"}, {"chosen": "电视剧《福贵》"}])
+
+    queue = cg.run_review(
+        cg.scan_families(raw_root),
+        records,
+        default_cfg,
+        backend=backend,
+        out_root=out_root,
+        dry_run=False,
+        force=False,
+    )
+
+    assert records["cs2_video_0001"]["review_status"] == "needs_human"
+    assert "cs2_video_0001" in queue["needs_human"]
+    # 转人工后仍未定案
+    assert records["cs2_video_0001"]["source"] == "电影《活着》"
+
+
+def test_run_review_skips_not_required_and_is_idempotent(
+    tmp_path: Path, default_cfg: DictConfig, no_ffmpeg: None
+) -> None:
+    raw_root = tmp_path / "raw"
+    raw_root.mkdir()
+    make_family(raw_root, "cs2_video_0001", [str(i) for i in range(9)])
+    out_root = tmp_path / "out"
+    records = {"cs2_video_0001": _film_record("cs2_video_0001", 9)}
+    assert records["cs2_video_0001"]["review_status"] == "not_required"
+    backend = FakeBackend([])
+
+    cg.run_review(
+        cg.scan_families(raw_root),
+        records,
+        default_cfg,
+        backend=backend,
+        out_root=out_root,
+        dry_run=False,
+        force=False,
+    )
+
+    assert backend.calls == []
+
+
+def test_run_review_dry_run_writes_nothing(
+    tmp_path: Path, default_cfg: DictConfig
+) -> None:
+    raw_root = tmp_path / "raw"
+    raw_root.mkdir()
+    make_family(raw_root, "cs2_video_0001", [str(i) for i in range(9)])
+    out_root = tmp_path / "out"
+    records = {
+        "cs2_video_0001": _pending_record(
+            "cs2_video_0001", 9, first="电影《活着》", second="电视剧《福贵》"
+        )
+    }
+
+    queue = cg.run_review(
+        cg.scan_families(raw_root),
+        records,
+        default_cfg,
+        backend=None,
+        out_root=out_root,
+        dry_run=True,
+        force=False,
+    )
+
+    assert queue == {"resolved": {}, "needs_human": {}}
+    assert not out_root.exists()
+
+
+def test_unknown_source_with_candidates_goes_to_review() -> None:
+    """来源未辨但候选里有具体来源 → 走 P3 复核，而不是直接暂缓（0060 场景）。"""
+    raw = {
+        "category": "film_or_tv",
+        "source": "unknown",
+        "confidence": "low",
+        "multi_story": False,
+        "cast": [],
+        "cast_on_screen": [],
+        "candidates": [],
+    }
+    first = cg.normalize_classification("cs2_video_0060", raw, n_clips=43)
+    second = cg.normalize_classification(
+        "cs2_video_0060",
+        dict(raw, source="电影《致我们终将逝去的青春》（2013）"),
+        n_clips=43,
+    )
+    verified = cg.apply_verification(first, second)
+
+    assert verified["review_candidates"]
+    assert verified["deferred"] is False
+    assert verified["review_status"] == "pending"
+    assert verified["verified_confidence"] == "low"
+
+
+def test_unknown_source_without_candidates_is_deferred() -> None:
+    raw = {
+        "category": "film_or_tv",
+        "source": "unknown",
+        "confidence": "low",
+        "multi_story": False,
+        "cast": [],
+        "cast_on_screen": [],
+        "candidates": [],
+    }
+    first = cg.normalize_classification("cs2_video_9999", raw, n_clips=5)
+    verified = cg.apply_verification(
+        first, cg.normalize_classification("cs2_video_9999", raw, n_clips=5)
+    )
+
+    assert verified["review_candidates"] == []
+    assert verified["deferred"] is True
+    assert verified["defer_reason"] == cg.DEFER_SOURCE_UNIDENTIFIED
+
+
+def test_effective_review_status_falls_back_for_legacy_records() -> None:
+    """旧记录没有 review_status 时按 verified_confidence 保守推断。"""
+    assert cg.effective_review_status({"verified_confidence": "high"}) == "not_required"
+    assert cg.effective_review_status({"verified_confidence": "medium"}) == "pending"
+    assert cg.effective_review_status({"verified_confidence": "low"}) == "pending"
+    assert cg.effective_review_status({}) == "pending"
+    assert (
+        cg.effective_review_status({"review_status": "resolved_by_vote"})
+        == "resolved_by_vote"
+    )
+
+
+def test_run_review_ignores_legacy_high_records(
+    tmp_path: Path, default_cfg: DictConfig, no_ffmpeg: None
+) -> None:
+    """旧记录（无 review_status）但 verified=high 的家族不应被复核。"""
+    raw_root = tmp_path / "raw"
+    raw_root.mkdir()
+    make_family(raw_root, "cs2_video_0001", [str(i) for i in range(9)])
+    out_root = tmp_path / "out"
+    record = _film_record("cs2_video_0001", 9)
+    record.pop("review_status")
+    backend = FakeBackend([])
+
+    cg.run_review(
+        cg.scan_families(raw_root),
+        {"cs2_video_0001": record},
+        default_cfg,
+        backend=backend,
+        out_root=out_root,
+        dry_run=False,
+        force=False,
+    )
+
+    assert backend.calls == []
 
 
 def _run_cli(args: list[str], *, cwd: Path) -> subprocess.CompletedProcess[str]:

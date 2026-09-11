@@ -35,6 +35,7 @@ import re
 import subprocess
 import sys
 import time
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -56,6 +57,8 @@ CLASSIFICATION_ERRORS_FILENAME = "classification_errors.json"
 QA_REPORT_FILENAME = "qa_report.json"
 USAGE_LAYER1_FILENAME = "usage_layer1.json"
 USAGE_LAYER2_FILENAME = "usage_layer2.json"
+USAGE_REVIEW_FILENAME = "usage_review.json"
+REVIEW_QUEUE_FILENAME = "review_queue.json"
 
 # CONTEXT.md 术语：当前台词 / 对话上下文 / 角色概述
 CONTEXT_FIELDS = ("current_line", "dialogue_context", "character_overview")
@@ -124,6 +127,24 @@ SYSTEM_PROMPT_LAYER1 = """你是影视内容来源识别专家。你会看到某
   ③ 能写出排除主要备选的依据；
 - 任一条件不满足就给 medium 或 low，并把仍未排除的备选写进 `candidates`；
 - 拿不准时宁可给 low，也不要给出一个自信但无画面支撑的结论。"""
+
+SYSTEM_PROMPT_REVIEW = """你是影视来源复核员。前两轮独立判定对同一个视频家族给出了不同结论，
+现在给你**候选来源清单**和该家族新抽取的画面帧。请只在候选清单里选出最可能的一个。
+
+输出格式（严格 JSON，不要 markdown 代码块）：
+{
+  "chosen": "候选清单中的某一项（必须与清单里的字符串完全一致）",
+  "matched_cast": [{"name": "演员名", "frame": 1, "cue": "画面上可辨认的特征"}],
+  "reason": "为什么选它而不是其它候选",
+  "confidence": "high | medium | low"
+}
+
+要求：
+- **只能从候选清单中选择**，不要新增清单外的来源；选项原样复制；
+- 判断依据是画面中实际出现的演员与场景，不要凭剧情相似度或作品名气；
+- 若所有候选都与画面明显不符，`chosen` 填 "none"，并在 reason 里说明原因；
+- `matched_cast` 写出你在画面上认出的人（认不出就留空数组），不要编造。"""
+
 
 SYSTEM_PROMPT_LAYER2 = """你是影视剧角色分析助手。给定一部影视剧的来源档案（剧名与卡司）与某个片段的对话序列，
 请判断当前说话人并生成结构化角色概述，以 JSON 输出。
@@ -274,6 +295,30 @@ def select_frame_positions_alt(n_clips: int, n_frames: int) -> list[int]:
     if positions == select_frame_positions(n_clips, n_frames):
         return []
     return positions
+
+
+def select_frame_positions_vote(
+    n_clips: int, n_frames: int, *, used: list[list[int]]
+) -> list[int]:
+    """第三组帧（家族级复核投票用）：偏移取样，尽量不与已用过的两组重合。
+
+    Args:
+        used: 已使用过的帧下标组合（主通道、第二通道、此前投票轮次）。
+
+    Returns:
+        帧下标列表；找不到与 ``used`` 都不同的组合时返回空列表。
+    """
+    if n_clips <= 0 or n_frames <= 0:
+        return []
+    for offset in (0.25, 0.75, 0.1, 0.9, 0.4, 0.6):
+        positions: list[int] = []
+        for index in range(min(n_frames, n_clips)):
+            pos = min(n_clips - 1, int((index + offset) * n_clips / n_frames))
+            if pos not in positions:
+                positions.append(pos)
+        if positions and all(positions != group for group in used):
+            return positions
+    return []
 
 
 def read_transcript(clip_dir: Path) -> str:
@@ -454,6 +499,9 @@ def apply_verification(
         bool(str(record.get("source", "")).strip())
         and record.get("source") != CATEGORY_UNKNOWN,
     )
+    # 来源未辨但候选清单里有具体来源 → 交给 P3 复核，而不是直接丢弃
+    if deferred and defer_reason == DEFER_SOURCE_UNIDENTIFIED and review_candidates:
+        deferred, defer_reason = False, None
     # 需要复核的家族（medium/low）不得直接进入第 2 层，先走 P3
     review_status = "not_required" if (deferred or level == "high") else "pending"
 
@@ -496,6 +544,17 @@ def _merge_review_candidates(
             if isinstance(item, dict):
                 add(item.get("source"))
     return merged
+
+
+def effective_review_status(record: dict[str, Any]) -> str:
+    """读取复核状态；旧记录缺该字段时按 ``verified_confidence`` 推断（D8b 迁移）。
+
+    推断方向偏保守：非 ``high`` 一律视为 ``pending``，避免未经复核就进入第 2 层。
+    """
+    status = record.get("review_status")
+    if isinstance(status, str) and status:
+        return status
+    return "not_required" if record.get("verified_confidence") == "high" else "pending"
 
 
 def normalize_classification(
@@ -759,6 +818,71 @@ def build_layer2_messages(
     ]
 
 
+def build_review_messages(
+    family: FamilyScan,
+    candidates: list[str],
+    frame_entries: list[tuple[ClipEntry, Path]],
+    *,
+    detail: str,
+) -> list[dict[str, Any]]:
+    """构建家族级复核消息：候选清单 + 新一组画面帧。"""
+    listing = "\n".join(
+        f"{index}. {name}" for index, name in enumerate(candidates, start=1)
+    )
+    header = (
+        f"家族：{family.family_id}\n"
+        f"片段数：{family.n_clips}\n"
+        "候选来源（只能从中选择）：\n"
+        f"{listing}\n\n"
+        "以下是该家族新抽取的画面帧与对应台词。\n"
+    )
+    content: list[dict[str, Any]] = [{"type": "text", "text": header}]
+    for index, (clip, image_path) in enumerate(frame_entries, start=1):
+        transcript = read_transcript(clip.path) or "（无台词）"
+        content.append(
+            {
+                "type": "text",
+                "text": f"帧 {index}｜片段 {clip.clip_id}｜台词：{transcript}",
+            }
+        )
+        content.append(_image_block(image_path, detail=detail))
+    content.append({"type": "text", "text": "请只从候选清单中选择一个，并输出 JSON。"})
+    return [
+        {"role": "system", "content": SYSTEM_PROMPT_REVIEW},
+        {"role": "user", "content": content},
+    ]
+
+
+def aggregate_votes(
+    votes: list[str], *, candidates: list[str], pass_sources: list[str]
+) -> tuple[str | None, list[str]]:
+    """汇总复核投票（D8b）。
+
+    Returns:
+        ``(chosen, reasons)``；``chosen=None`` 表示必须转人工（§3.3）。
+    """
+    reasons: list[str] = []
+    if not candidates:
+        return None, ["候选清单为空"]
+    if not votes:
+        return None, ["没有可用的投票"]
+
+    valid = [vote for vote in votes if vote in candidates]
+    if len(valid) != len(votes):
+        reasons.append(f"{len(votes) - len(valid)} 票不在候选清单中（按无效处理）")
+    if not valid:
+        return None, reasons + ["没有有效票"]
+
+    counts = Counter(valid)
+    top, top_count = counts.most_common(1)[0]
+    if top_count * 2 <= len(votes):
+        return None, reasons + [f"投票无多数：{dict(counts)}"]
+    if top not in pass_sources:
+        return None, reasons + [f"投票结果「{top}」与两个通道都不同，需人工确认"]
+    reasons.append(f"{top_count}/{len(votes)} 票选中「{top}」，且与既有通道一致")
+    return top, reasons
+
+
 # ---------------------------------------------------------------------------
 # JSON 解析
 # ---------------------------------------------------------------------------
@@ -814,6 +938,13 @@ def _content_or_none(response: Any) -> str | None:
     return str(content)
 
 
+def _finish_reason(response: Any) -> str | None:
+    """提取 ``finish_reason``（``length`` 表示被 max_tokens 截断）。"""
+    choice = response.choices[0]
+    reason = getattr(choice, "finish_reason", None)
+    return str(reason) if reason is not None else None
+
+
 def _usage_dict(response: Any) -> dict[str, Any] | None:
     """提取计费用量（DeepSeek 另含 prompt_cache_hit/miss_tokens）。"""
     usage = getattr(response, "usage", None)
@@ -842,6 +973,11 @@ class DeepSeekBackend:
         self._retry_delay: float = cfg.retry_delay
         self._max_tokens_ceiling: int = int(cfg.get("max_output_tokens_ceiling", 32768))
         self._limiter = RateLimiter(cfg.get("requests_per_second"))
+
+    @property
+    def max_tokens_ceiling(self) -> int:
+        """输出 token 上限（供调用方在 JSON 解析失败时提升重试）。"""
+        return self._max_tokens_ceiling
 
     def complete(
         self,
@@ -880,17 +1016,30 @@ class DeepSeekBackend:
 
         response = self._call_with_retry(client, kwargs)
         content = _content_or_none(response)
-        # thinking 占满 max_tokens 时 content 会为空：提升额度重试一次
-        if content is None and max_tokens < self._max_tokens_ceiling:
-            raised = min(max_tokens * 2, self._max_tokens_ceiling)
+        finish_reason = _finish_reason(response)
+        # content 为空、或被 max_tokens 截断（如 JSON 写一半）→ 逐步提升额度重试
+        escalated = 0
+        while (
+            (content is None or finish_reason == "length")
+            and kwargs["max_tokens"] < self._max_tokens_ceiling
+            and escalated < 3
+        ):
+            raised = min(kwargs["max_tokens"] * 2, self._max_tokens_ceiling)
+            if raised == kwargs["max_tokens"]:
+                break
+            escalated += 1
             logger.warning(
-                "content 为空（thinking 可能占满 %d tokens），提升到 %d 重试",
-                max_tokens,
+                "输出未完成（content_empty=%s, finish_reason=%s，上限 %d tokens），"
+                "提升到 %d 重试",
+                content is None,
+                finish_reason,
+                kwargs["max_tokens"],
                 raised,
             )
             kwargs["max_tokens"] = raised
             response = self._call_with_retry(client, kwargs)
             content = _content_or_none(response)
+            finish_reason = _finish_reason(response)
 
         if content is None:
             choice = response.choices[0]
@@ -1001,6 +1150,52 @@ def _sum_usage(log: list[dict[str, Any]]) -> dict[str, int]:
     return totals
 
 
+def _complete_json(
+    backend: ChatBackend,
+    messages: list[dict[str, Any]],
+    *,
+    max_tokens: int,
+    temperature: float | None,
+    thinking: bool,
+    reasoning_effort: str | None,
+    max_attempts: int = 2,
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """调用后端并解析 JSON；解析失败时提升 max_tokens 重试（截断兜底）。
+
+    Returns:
+        ``(payload, usage)``。
+
+    Raises:
+        ValueError: 重试后仍无法解析为 JSON。
+    """
+    ceiling = int(getattr(backend, "max_tokens_ceiling", 32768))
+    tokens = max_tokens
+    last_error: Exception | None = None
+    for attempt in range(max_attempts):
+        result = backend.complete(
+            messages,
+            max_tokens=tokens,
+            temperature=temperature,
+            thinking=thinking,
+            reasoning_effort=reasoning_effort,
+        )
+        try:
+            return parse_json_content(result.content), result.usage
+        except ValueError as exc:
+            last_error = exc
+            raised = min(tokens * 2, ceiling)
+            if attempt + 1 >= max_attempts or raised == tokens:
+                break
+            logger.warning(
+                "JSON 解析失败（第 %d 次，max_tokens=%d），提升到 %d 重试",
+                attempt + 1,
+                tokens,
+                raised,
+            )
+            tokens = raised
+    raise ValueError(f"模型返回内容无法解析为 JSON（已重试）: {last_error}")
+
+
 def classify_family_once(
     family: FamilyScan,
     frame_entries: list[tuple[ClipEntry, Path]],
@@ -1022,16 +1217,16 @@ def classify_family_once(
             extract_frame(clip.path / VIDEO_FILENAME, image_path)
 
     messages = build_layer1_messages(family, frame_entries, detail=detail)
-    result = backend.complete(
+    raw, usage = _complete_json(
+        backend,
         messages,
         max_tokens=max_tokens,
         temperature=None,
         thinking=thinking,
         reasoning_effort=reasoning_effort,
     )
-    raw = parse_json_content(result.content)
     record = normalize_classification(family.family_id, raw, n_clips=family.n_clips)
-    return record, result.usage
+    return record, usage
 
 
 def run_layer1(
@@ -1167,6 +1362,192 @@ def run_layer1(
     return records
 
 
+def review_family_once(
+    family: FamilyScan,
+    frame_entries: list[tuple[ClipEntry, Path]],
+    candidates: list[str],
+    *,
+    backend: ChatBackend,
+    detail: str,
+    max_tokens: int,
+    thinking: bool,
+    reasoning_effort: str | None,
+    force: bool,
+) -> tuple[str, dict[str, Any] | None]:
+    """抽帧 + 一次候选约束式复核投票。
+
+    Returns:
+        ``(chosen, usage)``；``chosen`` 为模型选中的候选原文（可能是 ``none``）。
+    """
+    for clip, image_path in frame_entries:
+        if force or not image_path.is_file():
+            extract_frame(clip.path / VIDEO_FILENAME, image_path)
+
+    messages = build_review_messages(family, candidates, frame_entries, detail=detail)
+    raw, usage = _complete_json(
+        backend,
+        messages,
+        max_tokens=max_tokens,
+        temperature=None,
+        thinking=thinking,
+        reasoning_effort=reasoning_effort,
+    )
+    return str(raw.get("chosen", "")).strip(), usage
+
+
+def run_review(
+    families: list[FamilyScan],
+    records: dict[str, dict[str, Any]],
+    cfg: DictConfig,
+    *,
+    backend: ChatBackend | None,
+    out_root: Path,
+    dry_run: bool,
+    force: bool,
+) -> dict[str, Any]:
+    """P3：家族级复核（候选投票 + 二选一 + 人工介入兜底）。"""
+    review_cfg = cfg.review
+    rounds = int(review_cfg.vote_rounds)
+    n_frames = int(review_cfg.n_frames)
+    detail = str(review_cfg.detail)
+    thinking = str(review_cfg.thinking) == "enabled"
+    reasoning_effort = review_cfg.get("reasoning_effort")
+    max_tokens = int(review_cfg.max_tokens)
+
+    classification_path = out_root / CLASSIFICATION_FILENAME
+    queue_path = out_root / REVIEW_QUEUE_FILENAME
+    usage_path = out_root / USAGE_REVIEW_FILENAME
+    queue: dict[str, Any] = {"resolved": {}, "needs_human": {}}
+    usage_log: list[dict[str, Any]] = []
+
+    for family in families:
+        record = records.get(family.family_id)
+        if record is None or record.get("deferred"):
+            continue
+        status = effective_review_status(record)
+        if status == "not_required":
+            continue
+        if status in ("resolved_by_vote", "needs_human") and not force:
+            logger.info("[skip] 已复核(%s): %s", status, family.family_id)
+            continue
+
+        candidates = [str(item) for item in (record.get("review_candidates") or [])]
+        if dry_run:
+            logger.info(
+                "[dry-run] %s: 候选 %s → 投票 %d 轮",
+                family.family_id,
+                candidates,
+                rounds,
+            )
+            continue
+        if backend is None:
+            raise RuntimeError("非 dry-run 模式必须提供 backend")
+
+        pass_sources = [str(item.get("source")) for item in record.get("passes") or []]
+        used: list[list[int]] = [
+            group
+            for group in (
+                select_frame_positions(family.n_clips, n_frames),
+                select_frame_positions_alt(family.n_clips, n_frames),
+            )
+            if group
+        ]
+        votes: list[str] = []
+        vote_frame_groups: list[list[int]] = []
+        vote_dir = out_root / "frames" / family.family_id / "review"
+        try:
+            for round_index in range(rounds):
+                positions = select_frame_positions_vote(
+                    family.n_clips, n_frames, used=used
+                )
+                if not positions:
+                    break
+                used.append(positions)
+                vote_frame_groups.append(positions)
+                entries = [
+                    (
+                        family.clips[pos],
+                        vote_dir
+                        / f"r{round_index + 1}_{family.clips[pos].clip_id}.jpg",
+                    )
+                    for pos in positions
+                ]
+                chosen, usage = review_family_once(
+                    family,
+                    entries,
+                    candidates,
+                    backend=backend,
+                    detail=detail,
+                    max_tokens=max_tokens,
+                    thinking=thinking,
+                    reasoning_effort=reasoning_effort,
+                    force=force,
+                )
+                _accumulate_usage(
+                    usage_log,
+                    family_id=family.family_id,
+                    pass_index=round_index + 1,
+                    usage=usage,
+                )
+                votes.append(chosen)
+        except Exception as exc:
+            logger.error(
+                "[review] %s 复核失败: %s", family.family_id, exc, exc_info=True
+            )
+            record["review_status"] = "needs_human"
+            record["review_evidence"] = {
+                "votes": votes,
+                "reasons": [f"复核异常: {type(exc).__name__}: {exc}"],
+            }
+            queue["needs_human"][family.family_id] = record["review_evidence"]
+            _write_json(classification_path, records)
+            _write_json(queue_path, queue)
+            continue
+
+        chosen, reasons = aggregate_votes(
+            votes, candidates=candidates, pass_sources=pass_sources
+        )
+        record["review_evidence"] = {
+            "votes": votes,
+            "reasons": reasons,
+            "vote_frames": vote_frame_groups,
+        }
+        if chosen is None:
+            record["review_status"] = "needs_human"
+            queue["needs_human"][family.family_id] = {
+                "candidates": candidates,
+                "votes": votes,
+                "reasons": reasons,
+            }
+            logger.warning(
+                "[review] %s → 转人工：%s", family.family_id, "; ".join(reasons)
+            )
+        else:
+            record["review_status"] = "resolved_by_vote"
+            record["source"] = chosen
+            queue["resolved"][family.family_id] = {
+                "source": chosen,
+                "votes": votes,
+                "reasons": reasons,
+            }
+            logger.info(
+                "[review] %s → 定为 %s（票：%s）", family.family_id, chosen, votes
+            )
+
+        _write_json(classification_path, records)
+        _write_json(queue_path, queue)
+
+    if not dry_run:
+        _write_json(queue_path, queue)
+        _write_json(usage_path, {"calls": usage_log, "totals": _sum_usage(usage_log)})
+        logger.info(
+            "P3 复核完成：投票定案 %d，转人工 %d",
+            len(queue["resolved"]),
+            len(queue["needs_human"]),
+        )
+    return queue
+
+
 def run_layer2(
     families: list[FamilyScan],
     records: dict[str, dict[str, Any]],
@@ -1202,10 +1583,10 @@ def run_layer2(
                 family.family_id,
             )
             continue
-        if record.get("review_status") in ("pending", "needs_human"):
+        if effective_review_status(record) in ("pending", "needs_human"):
             logger.info(
                 "[skip] 家族待 P3 复核（%s）: %s",
-                record.get("review_status"),
+                effective_review_status(record),
                 family.family_id,
             )
             continue
@@ -1338,6 +1719,7 @@ def _build_parser() -> argparse.ArgumentParser:
     for name, help_text in (
         ("scan", "扫描家族与片段，输出计划"),
         ("classify", "第 1 层：家族来源识别"),
+        ("review", "P3：家族级复核（候选投票 + 人工介入）"),
         ("generate", "第 2 层：逐片段生成 context.json"),
         ("validate", "校验已生成的 context.json"),
     ):
@@ -1400,6 +1782,17 @@ def main() -> None:
     if args.command == "classify":
         run_layer1(
             families,
+            cfg,
+            backend=backend,
+            out_root=out_root,
+            dry_run=args.dry_run,
+            force=args.force,
+        )
+    elif args.command == "review":
+        records = _load_json(out_root / CLASSIFICATION_FILENAME)
+        run_review(
+            families,
+            records,
             cfg,
             backend=backend,
             out_root=out_root,

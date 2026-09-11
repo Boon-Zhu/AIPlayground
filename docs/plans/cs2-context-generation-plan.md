@@ -1,6 +1,6 @@
 # cs2_video 背景上下文生成计划（preprocess 生产前置）
 
-> 状态：**v1.1（2026-09-11）** ｜ D1–D8b 已定；P0/P1 已落地，D8 置信度机制已实现；**P3 家族级复核待实现**，之后才跑全量
+> 状态：**v1.2（2026-09-11）** ｜ D1–D8b 全部已定；P0/P1、D8 置信度机制、**P3 家族级复核**均已落地；全量执行（P2 → P3 → P4/P5 → P6 → P7）待通知
 > 依据：A/B 对照实验结论（[reports/cs2-context-ab-experiment.md](../reports/cs2-context-ab-experiment.md)）+ [preprocess-production-run-plan.md](preprocess-production-run-plan.md) §六.5
 > 术语：本计划中的「背景上下文」= `context.json`（`current_line` + `dialogue_context` + `character_overview`），术语以 [CONTEXT.md](../../CONTEXT.md) 为准。
 
@@ -188,7 +188,7 @@
 | P0 ✅ 09-10 | 脚本/配置/单测 + 零 API dry-run | — | `src/data/context_generate.py` | ✅ ruff / pyright / 单测 |
 | P1 ✅ 09-10~11 | 第 1 层 pilot（12 家族）+ 人工复核 | 48 帧 | classification + provenance | ⚠️ 未达标 10/12 → 触发 D8（§十二） |
 | P2 | 第 1 层全量（双通道 D8） | 61 家族 / 488 帧 | 全量 classification + `verified_confidence` + `usage_layer1.json` | 双通道完成率 100% + 成本对账（§六、§12.7） |
-| **P3（新增）** | **家族级复核（D8b）**：`medium`/`low` → 候选投票 + 二选一 + **人工介入** | ≈40 家族 × 2–3 次调用 | `review_queue.json` + **家族清单冻结** | 无未决 `needs_human`；`high`/`resolved_by_vote` 才解锁第 2 层 |
+| **P3（新增，已实现 ✅）** | **家族级复核（D8b）**：`medium`/`low` → 候选投票 + 二选一 + **人工介入** | ≈40 家族 × 2–3 次调用 | `review_queue.json` + **家族清单冻结** | 无未决 `needs_human`；`high`/`resolved_by_vote` 才解锁第 2 层（验证见 §12.8） |
 | P4 | 第 2 层 pilot（每确认家族 3 clip） | ≈100–140 clip | context.json | schema 100% + 人工抽检 ≥ 90% |
 | P5 | 第 2 层全量 | ≈1,200–1,600 clip | 全量 context.json | QA 通过率 + 成本对账（含 `usage_layer2.json`） |
 | P6 | 片段级选择性 B（§3.4） | ≈150–240 帧 | 修正后的 context.json | 补帧后错误率下降 |
@@ -364,4 +364,34 @@ deepseek-flash 单价（空闲 / 峰段）：输入缓存命中 **0.02 / 0.04**�
 - 双通道不一致 → `verified_confidence=medium` + `review_status=pending`，**不再直接降 `low`/暂缓**；家族进入 §3.3 的候选投票 + 二选一 + **人工介入**。
 - 复核通过前 `generate` 直接跳过该家族（`review_status in (pending, needs_human)`），因此不会用未确认的来源生成 `context.json`。
 - 本轮 12 家族中 8 个会进入 P3（`0001`/`0020`/`0027`/`0030`/`0040`/`0060` 及两个 variety 之外的判定），其中 `0001`/`0020`/`0040` 的来源实际正确、有望靠投票救回。
-- **尚未实现**：P3 本身（候选投票、二选一、`review_queue.json`、`resolved_by_vote`/`needs_human` 回写）——待实现后再跑全量。
+- ~~**尚未实现**：P3 本身~~ → ✅ 已实现，验证见 §12.8。
+
+### 12.8 P3 家族级复核落地与真实验证（2026-09-11）
+
+已实现 `review` 子命令（`src/data/context_generate.py`）：
+
+- **候选清单**：合并两个通道的 `source` 与 `candidates`（去重、剔除 unknown）；
+- **补帧投票**：第三组帧（偏移取样，与主通道/第二通道都不同），候选**枚举进提示词**做约束式选择，默认 2 轮多数决；候选恰为 2 个时即为「二选一」；
+- **人工介入**：无多数 / 与两通道都不同 / 候选为空 / 复核异常 → 写入 `review_queue.json` 且 `review_status=needs_human`，**阻塞第 2 层**；
+- `review_status` 取值 `not_required`（verified=high）/ `resolved_by_vote` / `needs_human`；旧记录缺该字段时按 `verified_confidence` 保守推断。
+
+**真实验证（挑最难的 3 个家族）**：
+
+| 家族 | 复核前状态 | P3 结果 |
+|---|---|---|
+| `0030` | medium（通道 A：平凡的世界 / 通道 B：**百鸟朝凤**） | ✅ **resolved_by_vote → 电影《百鸟朝凤》**（2 票一致，与人工复核结论相同） |
+| `0060` | medium（6 个候选，含正确的「致青春」） | ⚠️ 转人工：两票分投「青春派」「致青春」→ 无多数 → `needs_human` |
+| `0027` | high（两通道**一致**判《福贵》，实为《活着》） | ❌ **未被 P3 覆盖**（`not_required`） |
+
+**顺带修掉的健壮性问题**：
+
+- `finish_reason=length` 但 content 非空（JSON 写一半）此前不会重试 → 现按「输出未完成」处理；
+- JSON 解析失败 → 提升 `max_tokens` 重试一次（`_complete_json`）；
+- 输出未完成的提升由「单次」改为「最多 3 次循环」直到 `max_output_tokens_ceiling`；
+- `review.max_tokens` 2048 → 8192（2048 时复核频繁因 thinking 截断失败）；
+- 来源未辨但候选非空的家族改为进 P3，而不是直接暂缓。
+
+**已知局限（诚实记录）**：
+
+1. **双通道一致 ≠ 正确**。`0027` 两轮都判《福贵》，agreement=True → `high` → 跳过 P3。**自洽性只能发现「不稳定」，发现不了「稳定地错」**——这类错误只能靠人工抽检或第 6 层片段级视觉复核兜底。
+2. 投票也可能不收敛（`0060` 1:1）。此时人工介入是唯一出路，这正是 D8b 保留人工兜底的原因。

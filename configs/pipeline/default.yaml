@@ -59,6 +59,15 @@ context_generate:
     max_tokens: 1024
     temperature: 0.0
 
+  # P3：家族级复核（候选投票 + 二选一 + 人工介入兜底）
+  review:
+    vote_rounds: 2                      # 投票轮数（每轮换一组帧），多数决
+    n_frames: 4                         # 每轮抽帧数
+    detail: "original"
+    thinking: "enabled"
+    reasoning_effort: "low"
+    max_tokens: 8192                    # 含思维链，留足（2048 时复核常因截断失败）
+
   # 选择性 B：低置信补帧（P5 使用）
   selective_b:
     enabled: true
