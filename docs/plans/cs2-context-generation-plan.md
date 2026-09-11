@@ -1,6 +1,6 @@
 # cs2_video 背景上下文生成计划（preprocess 生产前置）
 
-> 状态：**v1.0（2026-09-10）** ｜ 方案已定；P0（脚本/配置/单测/零 API dry-run）已落地，全量执行待通知
+> 状态：**v1.1（2026-09-11）** ｜ D1–D8b 已定；P0/P1 已落地，D8 置信度机制已实现；**P3 家族级复核待实现**，之后才跑全量
 > 依据：A/B 对照实验结论（[reports/cs2-context-ab-experiment.md](../reports/cs2-context-ab-experiment.md)）+ [preprocess-production-run-plan.md](preprocess-production-run-plan.md) §六.5
 > 术语：本计划中的「背景上下文」= `context.json`（`current_line` + `dialogue_context` + `character_overview`），术语以 [CONTEXT.md](../../CONTEXT.md) 为准。
 
@@ -20,12 +20,13 @@
 |---|---|---|
 | cs2_video 家族 | 61 | `video_0001`–`video_0060` + `video_xjzw` |
 | cs2_video clip | 2,356 | 与生产跑批范围一致 |
-| 第 1 层识别 | 61 家族 | 每家族 4 帧（沿用实验口径），共 244 帧 |
-| 第 2 层 `context.json` | 仅 `film_or_tv` 且未 deferred 的家族 | 实验样本 75% 影视剧、≈38.6 clip/家族 → 上限 ≈1,700 clip；扣除暂缓后实际预计 ≈1,200–1,600，以第 1 层分类为准 |
+| 第 1 层识别 | 61 家族 | 每家族 8 帧（双通道 4+4，D8），共 488 帧 |
+| 家族级复核（P3） | 判定为 `medium`/`low` 的家族（12 家族实测 8 个，≈67%） | 候选投票 + 二选一 + **人工介入兜底**（§3.3），≈40 家族 × 2–3 次调用 |
+| 第 2 层 `context.json` | 仅 `film_or_tv` 且复核通过（`high`/`resolved_by_vote`）的家族 | 实验样本 75% 影视剧、≈38.6 clip/家族 → 上限 ≈1,700 clip；扣除暂缓与待人工后实际预计 ≈1,100–1,500，以 P3 冻结清单为准 |
 | `variety` 家族 | 只标类别 | 止步第 1 层，不产 `context.json`（D2/D6） |
 | `short_drama` / 品牌多桥段家族 | 只标类别 | **新增暂缓**：止步第 1 层（D6，见 §3.1 与 §七） |
-| `unknown` / 低置信来源 | 只标类别 | 止步第 1 层，进人工队列（D6） |
-| 选择性 B 补帧 | ≈10%–15% 的第 2 层 clip | 低置信片段补 1 帧，≈150–240 帧 |
+| `unknown` 家族 | 只标类别 | 止步第 1 层，进人工队列（D6） |
+| 片段级选择性 B（P6） | ≈10%–15% 的第 2 层 clip | 低置信片段补 1 帧，≈150–240 帧 |
 | 明确不做 | aqgy3/4/5、csbgs2、test* | 本轮 preprocess 已排除，不产上下文 |
 
 ## 三、总体架构
@@ -33,22 +34,27 @@
 ```text
 61 家族
   │
-  ├─[P1/P2] 第 1 层 家族来源识别（视觉，4 帧/家族）
+  ├─[P2] 第 1 层 家族来源识别（视觉，双通道 4 帧 × 2/家族）
   │        └─→ family_classification.json + source_provenance/{family}.md
-  │             ├─ film_or_tv（未 deferred） ─────────────┐
-  │             ├─ variety      → deferred，止步第 1 层   │
-  │             ├─ short_drama  → deferred，止步第 1 层   │
-  │             └─ unknown/low  → deferred，止步第 1 层   │
-  │                                                        ▼
-  ├─[P3/P4] 第 2 层 逐片段 context 生成（策略 A：文本，按家族摊销）
+  │             ├─ film_or_tv 且 verified=high ────────────────┐
+  │             ├─ film_or_tv 但 verified=medium/low ──┐       │
+  │             ├─ variety     → deferred，止步第 1 层 │       │
+  │             ├─ short_drama → deferred，止步第 1 层 │       │
+  │             └─ unknown     → deferred，止步第 1 层 │       │
+  │                                                    ▼       │
+  ├─[P3] 家族级复核（D8b：候选投票 + 二选一 + 人工介入）        │
+  │        ├─ resolved_by_vote ────────────────────────────────┤
+  │        └─ needs_human → review_queue.json（阻塞第 2 层）    │
+  │                                                            ▼
+  ├─[P4/P5] 第 2 层 逐片段 context 生成（策略 A：文本，按家族摊销）
   │        ├─ 输入：family provenance + 当前台词 + ±2 邻居台词
   │        ├─ LLM：`deepseek-flash`（V4.1-Flash），JSON 模式、关闭 thinking
   │        └─→ data/raw/{clip_id}/context.json（D3 决定落盘）
   │
-  ├─[P5] 选择性 B（视觉，低置信片段补 1 帧）
+  ├─[P6] 片段级选择性 B（视觉，低置信片段补 1 帧）
   │        └─→ 修正 speaker / current_emotion，覆盖重写 context.json
   │
-  └─[P6] QA + 人工复核 + 交付 preprocess 生产批
+  └─[P7] QA + 人工复核 + 交付 preprocess 生产批
 ```
 
 ### 3.0 执行架构：生产用脚本，开发/试点用 subagent（回答 Q2）
@@ -83,19 +89,37 @@
 - 置信度策略：家族 `confidence=high` 走常规门控；`confidence=medium` 的家族**默认所有 clip 走选择性 B**；`confidence=low` 已 deferred。
 - 幂等：`context.json` 已存在且非空 → 跳过；`--force` 覆盖；按家族/片段 checkpoint。
 
-### 3.3 选择性 B：低置信补帧（视觉）
+### 3.3 家族级复核（D8b：候选投票 + 二选一 + 人工介入）
+
+第 1 层判定为 `medium`/`low` 的家族，**必须在生成 `context.json` 之前**复核，避免用错误来源污染第 2 层。顺序上这是第 2 层的**前置门**（见 §五 P3）。
+
+- **候选清单**：合并两个通道的 `source` 与 `candidates`（去重、去掉 `unknown`），得到 2–4 个候选。
+- **补帧投票**：再取第三组帧（与两个通道都不同），把候选**枚举进提示词**，要求模型只在这些候选里选（约束式选择，避免引入新的错误项）。默认投 2 轮取多数。
+- **二选一**：候选恰好 2 个时，直接呈现双方的 `cast_on_screen` 证据做强制选择。
+- **人工介入（必要兜底）**：以下任一情况**不得自动定论**，写入 `review_queue.json` 并**阻塞该家族第 2 层**：
+  1. 投票无多数；
+  2. 投票结果与两个通道都不同；
+  3. 候选清单为空，或全部候选都不是具体来源；
+  4. 复核后判定仍为 `low`。
+- **产出**：家族记录新增 `review_status`（`not_required` / `resolved_by_vote` / `needs_human`）与 `review_evidence`（票数、每票来源、补帧清单）。
+- **成本**：每需复核家族 2–3 次调用 ≈ ¥0.07；按 12 家族实测 8 个需复核（≈67%）估算，61 家族 <¥4。
+- **Gate**：`needs_human` 家族在人工确认前**不进入第 2 层**；`high` 与 `resolved_by_vote` 才解锁。
+
+### 3.4 片段级选择性 B：低置信补帧（视觉）
+
+> 与 §3.3 的**家族级**复核不同：这里处理的是「来源已确认，但某个片段说不清是谁在说/什么情绪」。
 
 - 触发规则（可配置）：
   1. `speaker_candidates` > 1 且无称呼/关系消歧；
   2. LLM 自评 `confidence` < 0.7；
   3. 家族级 A 说话人错误率 > 10%（`multi_story` 家族默认命中）；
   4. 高情绪片段（哭泣/争吵/临终/强感叹）；
-  5. 家族来源 `confidence=medium`（§3.2）。
+  5. 家族来源为 `resolved_by_vote` 且复核后仍为 `medium`（§3.3）。
 - 每命中片段抽 1 帧（片段中点），视觉后端给出「说话人性别/身份线索 + 当前情绪」，脚本据此重写 `character_overview` 与 `dialogue_context` 标签。
 - 预算上限：默认不超过第 2 层 clip 的 15%；超限的片段标记 `needs_human_review`，不静默降级。
 - 成本注：V4.1-Flash 单图 ≤1024 tokens，补帧的边际成本可忽略（§六），因此**准确性优先于省帧**。
 
-### 3.4 QA 与人工复核
+### 3.5 QA 与人工复核
 
 - 自动 QA 门槛（全部硬校验，失败即 `status=error`）：
   - 三字段齐全、`character_overview` 为嵌套对象、子字段仅 `name/traits/current_emotion`、类型正确；
@@ -104,7 +128,7 @@
   - `dialogue_context` 含说话人标签且不引用未出现的角色；
   - JSON 可被 `preprocess.py` 读取（dry-run 校验）。
 - 分层抽检：100% 低置信 + 10% 随机 + 每个 `film_or_tv` 家族至少 1 个 clip 人工看。
-- 全量人工复核不属本任务，另立任务；本计划只产出 `review_queue.json`。
+- 家族级人工介入见 §3.3（`needs_human` 队列）；片段级全量人工复核不属本任务，另立任务，本计划只产出 `review_queue.json`。
 
 ## 四、数据契约
 
@@ -161,13 +185,16 @@
 
 | 阶段 | 内容 | 量 | 产出 | Gate |
 |---|---|---|---|---|
-| P0 | 决策确认 + 脚本/配置/单测落地 + 零 API dry-run | — | 代码 + 4 家族回归 | 单测 + ruff/pyright |
-| P1 | 第 1 层 pilot（含已有 4 家族，共 12 家族） | 48 帧 | classification + provenance | 人工抽检 ≥ 10/12 正确；暂缓规则分类正确 |
-| P2 | 第 1 层全量 | 61 家族 / 244 帧 | 全量 classification | 人工抽检 + 置信度分布 + **deferred 清单冻结** |
-| P3 | 第 2 层 pilot（每未 deferred 的 `film_or_tv` 家族 3 clip） | ≈100–140 clip | context.json | schema 100% + 人工抽检 ≥ 90% |
-| P4 | 第 2 层全量 | ≈1,200–1,600 clip | 全量 context.json | QA 通过率 + 成本对账 |
-| P5 | 选择性 B | ≈150–240 帧 | 修正后的 context.json | 补帧后错误率下降 |
-| P6 | QA + 人工复核 + 交付 | — | qa/review + preprocess 可读 | 生产跑批 §六.5 关闭 |
+| P0 ✅ 09-10 | 脚本/配置/单测 + 零 API dry-run | — | `src/data/context_generate.py` | ✅ ruff / pyright / 单测 |
+| P1 ✅ 09-10~11 | 第 1 层 pilot（12 家族）+ 人工复核 | 48 帧 | classification + provenance | ⚠️ 未达标 10/12 → 触发 D8（§十二） |
+| P2 | 第 1 层全量（双通道 D8） | 61 家族 / 488 帧 | 全量 classification + `verified_confidence` + `usage_layer1.json` | 双通道完成率 100% + 成本对账（§六、§12.7） |
+| **P3（新增）** | **家族级复核（D8b）**：`medium`/`low` → 候选投票 + 二选一 + **人工介入** | ≈40 家族 × 2–3 次调用 | `review_queue.json` + **家族清单冻结** | 无未决 `needs_human`；`high`/`resolved_by_vote` 才解锁第 2 层 |
+| P4 | 第 2 层 pilot（每确认家族 3 clip） | ≈100–140 clip | context.json | schema 100% + 人工抽检 ≥ 90% |
+| P5 | 第 2 层全量 | ≈1,200–1,600 clip | 全量 context.json | QA 通过率 + 成本对账（含 `usage_layer2.json`） |
+| P6 | 片段级选择性 B（§3.4） | ≈150–240 帧 | 修正后的 context.json | 补帧后错误率下降 |
+| P7 | QA + 人工复核 + 交付 | — | qa/review + preprocess 可读 | 生产跑批 §六.5 关闭 |
+
+> **顺序变更（2026-09-11）**：原计划是「先生成 `context.json`，再做复核」。现改为**第 1 层第一轮之后就复核**（P2 → P3 → P4）。理由：家族级只有 61 个决策单元、复核便宜（≈¥0.07/家族），而第 2 层是 1,200+ 个片段；先冻结来源再生成，可避免用错误卡司批量污染 `context.json`。
 
 ## 六、成本模型（`deepseek-flash` / V4.1-Flash，2026-09-10 价格）
 
@@ -187,7 +214,7 @@ deepseek-flash 单价（空闲 / 峰段）：输入缓存命中 **0.02 / 0.04**�
 
 - 结论：**成本仍非主导因素**，全量约 ¥3–6（每家族两次 12:00/谷段窗口即可再减半量级）。实验期「B 比 A 多 10.6× 图片 / +180 万 vision tokens」的**相对**倍数仍成立，但绝对金额可忽略；选择依据是产出质量、QA 人力与可复现性。
 - 关键杠杆：① **谷段执行**——批量排到夜间/周末，空闲价即峰段一半；② **context caching**——家族 provenance 作稳定前缀，缓存命中输入仅 ¥0.02/M（比未命中便宜 50×），且 V4.1 的 KV cache 比上代小 4×，命中率更高。
-- 注意事项：V4.1-Flash **默认开启 thinking（effort=high）**，思维链按输出 token 计费（¥4/¥8）。结构化抽取必须显式 `extra_body={"thinking":{"type":"disabled"}}`（既有 `text_summarize.py` 已如此，新增脚本沿用），否则输出成本可能翻数倍。
+- 注意事项：V4.1-Flash **默认开启 thinking（effort=high）**，思维链按输出 token 计费（¥4/¥8）。第 2 层结构化抽取已显式关闭；**第 1 层按 D7 开启**，因此第 1 层的开销重心是 thinking 输出 token（P1 实测单家族可达 1 万+ tokens），上表「第 1 层视觉」一行为低估，实际以「输出 token」计价、量级仍在数元。
 - 执行前先跑 `--dry-run --estimate`：按 pilot 实测的 input/output token 均值 × 全量 clip 数，给出「空闲段/峰段」两列估算，超预算即停。
 
 ## 七、风险与缓解
@@ -214,7 +241,7 @@ deepseek-flash 单价（空闲 / 峰段）：输入缓存命中 **0.02 / 0.04**�
 - **不改** `preprocess.py` / `text_summarize.py`：`context.json` 已是既有输入契约；`text_summarize.py` 无图片代码，视觉能力放新模块。
 - **已新增（P0 落地）**：`src/data/context_generate.py`（子命令 `scan` / `classify` / `generate` / `validate`；家族扫描、抽帧、第 1 层视觉识别、第 2 层摊销生成、D6 暂缓、契约校验、幂等、dry-run）+ `configs/pipeline/default.yaml` 的 `context_generate:` 节。
 - **已更新**：`preprocess-production-run-plan.md` §六.5（暂缓范围说明）；`docs/README.md` 索引；`.codex/rules/implementation-status.md` 文件清单。批次农场脚本落地时需把 `context.json` 一起硬链接（待办）。
-- 测试：`tests/test_context_generate.py`（35 项：mock 后端 + schema + 幂等 + dry-run 零副作用 + deferred 跳过；真实 ffmpeg 抽帧；后端请求构造（thinking 开关 / temperature 抑制）；重试与 thinking 回退；限流；CLI 子进程）。
+- 测试：`tests/test_context_generate.py`（41 项：mock 后端 + schema + 幂等 + 增量落盘 + 逐项失败隔离 + dry-run 零副作用 + deferred 跳过；真实 ffmpeg 抽帧；后端请求构造（thinking 开关 / temperature 抑制）；空 content 提升与上限；重试与 thinking 回退；限流；CLI 子进程）。
 - `configs/pipeline/default.yaml` 的 `text_summarize.model` 已随 D1 改名 `deepseek-v4-flash` → `deepseek-flash`（旧名仍被路由，改名是为不依赖废弃别名）。
 
 ## 九、决策表（D1–D7）
@@ -227,14 +254,16 @@ deepseek-flash 单价（空闲 / 峰段）：输入缓存命中 **0.02 / 0.04**�
 | D4 | 人工复核深度 | LLM 初稿 + 自动 QA + 分层抽检，全量复核另立任务 | ✅ |
 | D5 | 执行时序 | 确认后先实现脚本+单测+零 API dry-run；降价通知后再跑全量 | ✅ |
 | D6 | 暂缓策略 | 综艺 / 短剧品牌多桥段 / `unknown` 均止步第 1 层；仍留 provenance | ✅ 已确认 |
-| D7 | thinking & 图片 detail | 第 1 层 `thinking=enabled`（effort=high）；第 2 层 `thinking=disabled`；`detail=original` | ✅ 用户决议 |
+| D7 | thinking & 图片 detail | 第 1 层 `thinking=enabled`（effort 由 high 降为 **low**，2026-09-11）；第 2 层 `thinking=disabled`；`detail=original` | ✅ 用户决议 |
+| D8 | 置信度机制 | **已实现**：脚本用 `cast_on_screen`/`candidates` 算 `verified_confidence` + 双通道一致性（换帧再判）+ 冲突降级 + `usage` 落盘；实测 `high` 精确率 3/3，不一致命中全部已知错判（见 §12.7） | ✅ |
+| D8b | 不一致时的处置 | **已定（2026-09-11）**：降为 `medium`，家族进入 **P3 家族级复核**（候选投票 + 二选一 + **人工介入兜底**）；`needs_human` 阻塞第 2 层 | ✅ |
 
 ## 十、交付物清单
 
 - 计划：本文件（转正式后更新状态与决议）。
 - 代码：`src/data/context_generate.py` + 配置 `configs/pipeline/default.yaml` 的 `context_generate:` 节（已落地）。
 - 测试：`tests/test_context_generate.py`。
-- 数据产物：`family_classification.json`、`source_provenance/*.md`、`context.json`、`qa_report.json`（已实现）；`review_queue.json`、`vision_observations.json`、选择性 B 编排（P5/P6 待实现）。
+- 数据产物：`family_classification.json`、`source_provenance/*.md`、`usage_layer1/2.json`、`qa_report.json`（已实现）；`review_queue.json`（P3 待实现）、`vision_observations.json`、片段级选择性 B 编排（P6 待实现）。
 - 文档更新：`preprocess-production-run-plan.md`、`docs/README.md`。
 
 ## 十一、决议记录与待办
@@ -243,5 +272,96 @@ deepseek-flash 单价（空闲 / 峰段）：输入缓存命中 **0.02 / 0.04**�
 - ✅ **实验报告已归档**：`docs/reports/cs2-context-ab-experiment.md`（并在 `docs/README.md` 索引）。
 - ✅ **后端已定（2026-09-10）**：`deepseek-flash`（V4.1-Flash，原生多模态、单图 ≤1024 tok、已降价）。旧 vision-exp 下线但被路由，无需改已有脚本。
 - ✅ **D7 已定（2026-09-10）**：第 1 层开启 reasoning（effort=high）；第 2 层关闭 thinking；图片 `detail=original`。
-- ✅ **P0 已落地（2026-09-10）**：`src/data/context_generate.py` + `context_generate:` 配置 + 35 项单测；`ruff`/`pyright`/`pytest`（324 项）全绿；对真实 `data/raw` 跑通零 API dry-run（61 家族 / 2,356 片段，抽帧下标与暂缓跳过符合预期），未写 `data/raw`。ffmpeg 抽帧、后端请求构造、重试/回退、限流、CLI 均已纳入测试。
-- ⏳ **全量执行（待通知）**：`classify` → 人工抽检第 1 层 → `generate` → 选择性 B（P5）→ QA；建议排空闲段（半价）。
+- ✅ **P0 已落地（2026-09-10）**：`src/data/context_generate.py` + `context_generate:` 配置 + 41 项单测；`ruff`/`pyright`/`pytest`（330 项）全绿；对真实 `data/raw` 跑通零 API dry-run（61 家族 / 2,356 片段，抽帧下标与暂缓跳过符合预期），未写 `data/raw`。ffmpeg 抽帧、后端请求构造、重试/回退、限流、CLI 均已纳入测试。
+- ⏳ **下一步**：实现 P3 家族级复核（候选投票 + 二选一 + `review_queue.json` 人工介入），再跑 P2 全量（61 家族）→ P3 → P4/P5 `generate` → P6 片段级选择性 B → P7 QA；建议排空闲段（半价）。
+
+## 十二、P1 试点结果与人工复核（2026-09-10 ~ 09-11）
+
+> ⚠️ 人工复核（用户逐片段看画面）推翻了本轮的部分自动判定，也推翻了一处**历史实验结论**，详见下。
+
+### 12.1 复核结论
+
+| 家族 | 机器判定 | 人工复核 | 结果 |
+|---|---|---|---|
+| `0001` | 电影《李茶的姑妈》 | 一致 | ✅ |
+| `0010` | 电视剧《小欢喜》 | 一致（台词含方一凡/磊儿） | ✅ |
+| `0020` | 电影《狗十三》 | 一致（台词含物理/天文小组） | ✅ |
+| `0027` | 首轮：电影《活着》→ 改提示词后：电视剧《福贵》→ 再修后：电影《活着》 | **电影《活着》（1994，张艺谋，葛优/巩俐）** | ✅（但过程见 §12.2） |
+| `0030` | 电视剧《白鹿原》→ 再修后：电视剧《山海情》 | **电影《百鸟朝凤》（陶泽如/焦三爷）** | ❌ |
+| `0040` | 电影《中国合伙人》 | 一致 | ✅ |
+| `0045` | 《超级演说家》（variety） | 一致 | ✅ |
+| `0050` | 《家有儿女》 | 一致（宋丹丹） | ✅ |
+| `0054` | 《演技派》（variety） | 一致 | ✅ |
+| `0057` | 陈翔六点半（short_drama） | 一致 | ✅ |
+| `0060` | 《一起同过窗》→ 再修后：`unknown` | **电影《致我们终将逝去的青春》（郑凯/许开阳、江疏影/阮莞）** | ❌（第二次为「诚实弃权」，未污染第 2 层） |
+| `xjzw` | 《新喜剧之王》 | 一致 | ✅ |
+
+- 严格正确率 **10/12（83%）**：`0030`、`0060` 未识别正确；`0060` 的第二次运行给出 `unknown`（deferred），属安全失败。
+- **P1 质量门（≥10/12 正确）在「人工眼睛为准」的口径下并未通过**——首轮自动判定只有 9/12 正确；把 `0027` 修正后为 10/12，但仍有 `0030` 明确错误。
+
+### 12.2 两个必须记录的教训
+
+1. **历史实验报告（A/B 实验）对 `0027` 的结论是错的。** 归档报告 [cs2-context-ab-experiment.md](../reports/cs2-context-ab-experiment.md) 判为「电视剧《福贵》（2005）」并声称「画面无葛优/巩俐、4:3 电视剧制式」。人工复核证明它就是 1994 电影《活着》：`0027_0005` 为葛优、`0027_0021` 为巩俐，画幅 1920×1040。**原因是 4 帧/家族的采样恰好避开了决定性画面**，而报告把「这 4 帧里没看到」当成了「不存在」。
+2. **由此我给第 1 层加的错误提示词，反而把本来正确的答案改错了。** 机器首轮判《活着》是对的；我把「不得默认最知名的改编版本」并把《活着》/《福贵》当反例写进提示词后，`0027` 被改判成《福贵》。**不得把尚未人工确认的结论固化成提示词约束**。现已删除该反例，改为「以画面上实际出现的演员为准」。
+
+### 12.3 已修复
+
+- 提示词去偏：删除《活着》/《福贵》反例与「不得默认最知名改编」；改为要求 `cast_on_screen`（演员名+帧号+可辨认特征）与 `candidates`（备选+排除依据），并明确 `high` 需「≥2 名卡司对上 ≥2 帧 + 能排除主要备选」。
+- `reasoning_effort`：`high` → `low`（用户指出 high 导致思维链过长）。实测 **low 仍可能占满 8192**，因此保留「content 为空 → 自动翻倍重试（上限 65536）」。
+- 去偏后重跑三例：`0027` ✅ 恢复为《活着》；`0030` 变为《山海情》（仍错）；`0060` 变为 `unknown`（弃权）。
+
+### 12.4 置信度机制失效（本次核心结论）
+
+- **自评置信度没有区分力**：12/12 全部自评 `high`，包括全部错判。
+- **答案不稳定即信号**：同一家族在提示词微调下 answer 漂移（`0027` 活着→福贵→活着；`0030` 白鹿原→山海情；`0060` 一起同过窗→unknown）。**这种不稳定性可以自动检测**，是最便宜、最可靠的降级信号。
+- 因此 D4 的「低置信 → 补帧/人工」不能建立在模型自评上，需要见 §12.5 的机制（待 D8 确认后实现）。
+
+### 12.5 D8 提案：三层置信度机制（脚本判定，不采信模型自评）
+
+1. **结构化证据取代标量自评**：脚本用 `cast_on_screen` / `candidates` 计算 `verified_confidence`：
+   - `high`：≥2 名卡司在 ≥2 帧上被人脸对上，且主要备选都写出了排除依据；
+   - `medium`：只满足部分条件（如仅 1 帧可对上，或有备选未排除）；
+   - `low`：`cast_on_screen` 少于 2 条 / 缺失，或 `category=unknown`。
+2. **双通道一致性（self-consistency）**：对同一家族用**另一组帧**（例如另取 4 帧）独立再判一次；两次 `source` 一致 → 保留等级，不一致 → **强制 `low`**。本次三处漂移会被这一条直接捕获。
+3. **冲突降级**：`cast_on_screen` 与 chosen 卡司无交集、`candidates` 有项但 `why_not` 为空、两次判定不一致 → 降级并进 P5 复核/人工队列。
+4. **成本**：第 1 层单家族约 ¥0.04（P1 实测：12 家族 + 多次重跑合计 ¥0.45，空闲段计价）。双通道翻倍仍在 ¥0.1/家族量级，61 家族 <¥10。
+
+### 12.6 成本实测
+
+- P1 全部调用（含多次重跑）**¥0.45**（空闲时段计价）。第 1 层开销重心是 thinking 输出 token，不是图片 token。
+- `usage` 仍未落盘；D8 落地时一并补 `usage` 记录，供全量对账。
+
+### 12.7 D8 落地后的重测（2026-09-11，双通道 + `usage` 落盘）
+
+已实现：脚本判定置信度（`verified_confidence`）、双通道一致性（换一组帧独立再判）、冲突降级、`usage_layer1.json` / `usage_layer2.json`。
+
+12 家族重测（`--force`，24 次调用）：
+
+| 家族 | 判定来源 | 自评 | **判定** | 双通道一致 | 生产决策 |
+|---|---|---|---|---|---|
+| `0001` | 电影《李茶的姑妈》 | medium | low | ❌（另一通道：屌丝男士） | 止步 |
+| `0010` | 电视剧《小欢喜》 | high | **high** | ✅ | 进入第 2 层 |
+| `0020` | 电影《狗十三》 | medium | low | ❌（另一通道：你好，旧时光） | 止步 |
+| `0027` | 电视剧《福贵》 | medium | low | ❌（另一通道：**电影《活着》**） | 止步 |
+| `0030` | 电视剧《平凡的世界》 | high | low | ❌（另一通道：**《百鸟朝凤》**） | 止步 |
+| `0040` | 中国合伙人 | medium | low | ❌（另一通道：被光抓走的人） | 止步 |
+| `0045` | 《超级演说家》（variety） | high | **high** | ✅ | 止步（category=variety） |
+| `0050` | 家有儿女 | high | **high** | ✅ | 进入第 2 层 |
+| `0054` | 《演技派》（variety） | high | **high** | ✅ | 止步（category=variety） |
+| `0057` | 陈翔六点半（short_drama） | medium | low | ✅ | 止步（short_drama） |
+| `0060` | unknown | low | low | ❌（另一通道：**致我们终将逝去的青春**） | 止步 |
+| `xjzw` | 新喜剧之王 | high | **high** | ✅ | 进入第 2 层 |
+
+**结论**：
+
+1. **`high` 的精确率 3/3**：判为 `high` 的三个 `film_or_tv` 家族（`0010`/`0050`/`xjzw`）人工复核全部正确；两个 variety 也正确。**脚本判定置信度区分力成立**（对比：模型自评 12 个里给 6 个 `high`，其中 `0030` 是错的）。
+2. **双通道不一致恰好命中全部 3 个人工确认的错误家族**（`0027`/`0030`/`0060`），且**这三个家族的正确答案都出现在另一通道里**（`活着`/`百鸟朝凤`/`致青春`）。说明「不一致」是可靠的不确定性信号，且答案往往已在候选中——P5 的视觉复核有明确抓手。
+3. **代价是召回大幅下降**：12 家族里只有 3 个 `film_or_tv` 进入第 2 层，其余因通道不一致被降级。`0001`/`0020`/`0040` 的判定来源其实是对的，也一并被降级。
+4. **成本**：24 次调用，输入 79,692 tokens（缓存命中 27,003 / 未命中 52,689）、输出 89,694 tokens，合计 169,386 tokens ≈ **¥0.41**（空闲段，输出占 ¥0.36）。折合 **≈¥0.034/家族**，第 1 层全量 61 家族 ≈ **¥2**。`usage` 已落盘，成本模型得到实测支持。
+
+**D8b 已定（2026-09-11）：`medium` + P3 家族级复核。**
+
+- 双通道不一致 → `verified_confidence=medium` + `review_status=pending`，**不再直接降 `low`/暂缓**；家族进入 §3.3 的候选投票 + 二选一 + **人工介入**。
+- 复核通过前 `generate` 直接跳过该家族（`review_status in (pending, needs_human)`），因此不会用未确认的来源生成 `context.json`。
+- 本轮 12 家族中 8 个会进入 P3（`0001`/`0020`/`0027`/`0030`/`0040`/`0060` 及两个 variety 之外的判定），其中 `0001`/`0020`/`0040` 的来源实际正确、有望靠投票救回。
+- **尚未实现**：P3 本身（候选投票、二选一、`review_queue.json`、`resolved_by_vote`/`needs_human` 回写）——待实现后再跑全量。

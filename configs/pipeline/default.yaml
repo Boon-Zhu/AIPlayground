@@ -46,10 +46,11 @@ context_generate:
   # 第 1 层：家族来源识别（视觉）
   layer1:
     n_frames: 4                         # 每家族抽帧数（含首末，均匀取点）
+    dual_pass: true                     # 双通道：另一组帧独立再判，不一致→降为 low（D8）
     detail: "original"                  # original | low（low 省 token 但伤字幕/台标细节）
     thinking: "enabled"                 # 用户决议：第一层开启 reasoning
-    reasoning_effort: "high"            # low | high | max（thinking=enabled 时生效）
-    max_tokens: 4096                    # 含思维链，需留足
+    reasoning_effort: "low"             # low | high | max；high 会导致思维链过长甚至占满 max_tokens
+    max_tokens: 8192                    # 含思维链，需留足（4096 时曾出现思维链占满、content 为空）
 
   # 第 2 层：逐片段 context 生成（文本，策略 A）
   layer2:
@@ -70,6 +71,7 @@ context_generate:
   timeout: 120.0                        # thinking 模式较慢
   max_retries: 3
   retry_delay: 1.0
+  max_output_tokens_ceiling: 65536      # content 为空(thinking 占满)时的自动提升上限
 
 preprocess:
   # 输入/输出

@@ -74,11 +74,21 @@ def make_family(root: Path, family_id: str, lines: list[str]) -> None:
 
 
 class FakeBackend:
-    """按顺序返回预设 JSON 字符串的假后端。"""
+    """按顺序返回预设响应的假后端（元素为 Exception 时抛出）。"""
 
-    def __init__(self, responses: list[dict[str, Any]]) -> None:
-        self._responses = [json.dumps(item, ensure_ascii=False) for item in responses]
+    def __init__(self, responses: list[Any]) -> None:
+        self._responses: list[Any] = [
+            item
+            if isinstance(item, Exception)
+            else json.dumps(item, ensure_ascii=False)
+            for item in responses
+        ]
         self.calls: list[dict[str, Any]] = []
+        self.usage: dict[str, Any] | None = {
+            "prompt_tokens": 100,
+            "completion_tokens": 50,
+            "total_tokens": 150,
+        }
 
     def complete(
         self,
@@ -88,7 +98,7 @@ class FakeBackend:
         temperature: float | None,
         thinking: bool,
         reasoning_effort: str | None,
-    ) -> str:
+    ) -> cg.CompletionResult:
         self.calls.append(
             {
                 "messages": messages,
@@ -96,7 +106,10 @@ class FakeBackend:
                 "reasoning_effort": reasoning_effort,
             }
         )
-        return self._responses.pop(0)
+        effect = self._responses.pop(0)
+        if isinstance(effect, Exception):
+            raise effect
+        return cg.CompletionResult(content=effect, usage=self.usage)
 
 
 @pytest.fixture
@@ -147,25 +160,27 @@ def test_select_frame_positions_includes_endpoints() -> None:
 
 
 @pytest.mark.parametrize(
-    ("category", "confidence", "multi_story", "deferred", "reason"),
+    ("category", "multi_story", "source_known", "deferred", "reason"),
     [
-        ("film_or_tv", "high", False, False, None),
-        ("film_or_tv", "medium", False, False, None),
-        ("variety", "high", False, True, cg.DEFER_VARIETY),
-        ("short_drama", "high", False, True, cg.DEFER_BRAND_MULTI_STORY),
-        ("film_or_tv", "high", True, True, cg.DEFER_BRAND_MULTI_STORY),
-        ("unknown", "high", False, True, cg.DEFER_SOURCE_UNIDENTIFIED),
-        ("film_or_tv", "low", False, True, cg.DEFER_SOURCE_UNIDENTIFIED),
+        ("film_or_tv", False, True, False, None),
+        ("film_or_tv", False, False, True, cg.DEFER_SOURCE_UNIDENTIFIED),
+        ("variety", False, True, True, cg.DEFER_VARIETY),
+        ("short_drama", False, True, True, cg.DEFER_BRAND_MULTI_STORY),
+        ("film_or_tv", True, True, True, cg.DEFER_BRAND_MULTI_STORY),
+        ("unknown", False, True, True, cg.DEFER_SOURCE_UNIDENTIFIED),
     ],
 )
 def test_resolve_deferral(
     category: str,
-    confidence: str,
     multi_story: bool,
+    source_known: bool,
     deferred: bool,
     reason: str | None,
 ) -> None:
-    assert cg.resolve_deferral(category, confidence, multi_story) == (deferred, reason)
+    assert cg.resolve_deferral(category, multi_story, source_known) == (
+        deferred,
+        reason,
+    )
 
 
 def test_normalize_classification_coerces_invalid_values() -> None:
@@ -295,6 +310,24 @@ def test_run_layer1_writes_classification_and_provenance(
                 "confidence": "high",
                 "multi_story": False,
                 "cast": ["甲", "乙"],
+                "cast_on_screen": [
+                    {"name": "甲", "frame": 1, "cue": "短发"},
+                    {"name": "乙", "frame": 2, "cue": "眼镜"},
+                ],
+                "candidates": [{"source": "备选", "why_not": "主演不符"}],
+                "evidence": {"visual": ["台标"], "text": ["甲"]},
+            },
+            {
+                "category": "film_or_tv",
+                "source": "电影《测试》",
+                "confidence": "high",
+                "multi_story": False,
+                "cast": ["甲", "乙"],
+                "cast_on_screen": [
+                    {"name": "甲", "frame": 1, "cue": "短发"},
+                    {"name": "乙", "frame": 3, "cue": "眼镜"},
+                ],
+                "candidates": [],
                 "evidence": {"visual": ["台标"], "text": ["甲"]},
             },
             {
@@ -303,6 +336,18 @@ def test_run_layer1_writes_classification_and_provenance(
                 "confidence": "high",
                 "multi_story": False,
                 "cast": [],
+                "cast_on_screen": [],
+                "candidates": [],
+                "evidence": {"visual": [], "text": []},
+            },
+            {
+                "category": "variety",
+                "source": "《某综艺》",
+                "confidence": "high",
+                "multi_story": False,
+                "cast": [],
+                "cast_on_screen": [],
+                "candidates": [],
                 "evidence": {"visual": [], "text": []},
             },
         ]
@@ -319,7 +364,10 @@ def test_run_layer1_writes_classification_and_provenance(
     )
 
     assert records["cs2_video_0001"]["deferred"] is False
+    assert records["cs2_video_0001"]["verified_confidence"] == "high"
+    assert records["cs2_video_0001"]["agreement"] is True
     assert records["cs2_video_0045"]["deferred"] is True
+    assert records["cs2_video_0045"]["verified_confidence"] == "low"
     assert (out_root / cg.CLASSIFICATION_FILENAME).is_file()
     assert (out_root / "source_provenance" / "cs2_video_0001.md").is_file()
     # 第 1 层开启 reasoning
@@ -328,6 +376,13 @@ def test_run_layer1_writes_classification_and_provenance(
     # 每家族 4 帧
     frame_dir = out_root / "frames" / "cs2_video_0001"
     assert len(list(frame_dir.glob("*.jpg"))) == 4
+    # 双通道：第二组帧另存 pass2/
+    assert list((frame_dir / "pass2").glob("*.jpg"))
+    # usage 落盘
+    usage = json.loads(
+        (out_root / cg.USAGE_LAYER1_FILENAME).read_text(encoding="utf-8")
+    )
+    assert usage["totals"]["total_tokens"] == 150 * len(backend.calls)
 
 
 def test_run_layer1_dry_run_makes_no_calls(
@@ -350,24 +405,125 @@ def test_run_layer1_dry_run_makes_no_calls(
     assert not out_root.exists()
 
 
+def _classification_response(source: str) -> dict[str, Any]:
+    return {
+        "category": "film_or_tv",
+        "source": source,
+        "confidence": "high",
+        "multi_story": False,
+        "cast": ["甲", "乙"],
+        "cast_on_screen": [
+            {"name": "甲", "frame": 1, "cue": "短发"},
+            {"name": "乙", "frame": 3, "cue": "眼镜"},
+        ],
+        "candidates": [],
+        "evidence": {},
+    }
+
+
+def test_run_layer1_force_keeps_other_families(
+    tmp_path: Path, default_cfg: DictConfig, no_ffmpeg: None
+) -> None:
+    """--force 只重跑选中的家族，不能清空其它家族。"""
+    raw_root = tmp_path / "raw"
+    raw_root.mkdir()
+    make_family(raw_root, "cs2_video_0001", ["一", "二", "三", "四", "五"])
+    make_family(raw_root, "cs2_video_0002", ["一", "二", "三", "四", "五"])
+    out_root = tmp_path / "out"
+    families = cg.scan_families(raw_root)
+
+    cg.run_layer1(
+        families,
+        default_cfg,
+        backend=FakeBackend(
+            [
+                _classification_response("第一版"),
+                _classification_response("第一版"),
+                _classification_response("第二版"),
+                _classification_response("第二版"),
+            ]
+        ),
+        out_root=out_root,
+        dry_run=False,
+        force=False,
+    )
+    cg.run_layer1(
+        [families[0]],
+        default_cfg,
+        backend=FakeBackend(
+            [
+                _classification_response("第一版-重跑"),
+                _classification_response("第一版-重跑"),
+            ]
+        ),
+        out_root=out_root,
+        dry_run=False,
+        force=True,
+    )
+
+    data = json.loads(
+        (out_root / cg.CLASSIFICATION_FILENAME).read_text(encoding="utf-8")
+    )
+    assert data["cs2_video_0001"]["source"] == "第一版-重跑"
+    assert data["cs2_video_0002"]["source"] == "第二版"
+
+
+def test_run_layer1_isolates_family_failure(
+    tmp_path: Path, default_cfg: DictConfig, no_ffmpeg: None
+) -> None:
+    """单个家族失败不中断整批，错误单独落盘。"""
+    raw_root = tmp_path / "raw"
+    raw_root.mkdir()
+    make_family(raw_root, "cs2_video_0001", ["一"])
+    make_family(raw_root, "cs2_video_0002", ["一"])
+    out_root = tmp_path / "out"
+
+    records = cg.run_layer1(
+        cg.scan_families(raw_root),
+        default_cfg,
+        backend=FakeBackend(
+            [
+                RuntimeError("boom"),
+                _classification_response("OK"),
+                _classification_response("OK"),
+            ]
+        ),
+        out_root=out_root,
+        dry_run=False,
+        force=False,
+    )
+
+    assert "cs2_video_0001" not in records
+    assert records["cs2_video_0002"]["source"] == "OK"
+    errors = json.loads(
+        (out_root / cg.CLASSIFICATION_ERRORS_FILENAME).read_text(encoding="utf-8")
+    )
+    assert "boom" in errors["cs2_video_0001"]
+
+
 # ---------------------------------------------------------------------------
 # 第 2 层
 # ---------------------------------------------------------------------------
 
 
 def _film_record(family_id: str, n_clips: int) -> dict[str, Any]:
-    return cg.normalize_classification(
-        family_id,
-        {
-            "category": "film_or_tv",
-            "source": "电影《测试》",
-            "confidence": "high",
-            "multi_story": False,
-            "cast": ["甲"],
-            "evidence": {},
-        },
-        n_clips=n_clips,
-    )
+    """已通过双通道、可直接进入第 2 层的家族记录。"""
+    raw = {
+        "category": "film_or_tv",
+        "source": "电影《测试》",
+        "confidence": "high",
+        "multi_story": False,
+        "cast": ["甲", "乙"],
+        "cast_on_screen": [
+            {"name": "甲", "frame": 1, "cue": "短发"},
+            {"name": "乙", "frame": 3, "cue": "眼镜"},
+        ],
+        "candidates": [],
+        "evidence": {},
+    }
+    first = cg.normalize_classification(family_id, raw, n_clips=n_clips)
+    second = cg.normalize_classification(family_id, raw, n_clips=n_clips)
+    return cg.apply_verification(first, second)
 
 
 def test_run_layer2_writes_valid_context_and_skips_deferred(
@@ -470,6 +626,69 @@ def test_run_layer2_is_idempotent(tmp_path: Path, default_cfg: DictConfig) -> No
     )
     # 第二次运行命中幂等，只消费了 1 次 backend 调用
     assert len(backend.calls) == 1
+
+
+def test_run_layer2_isolates_clip_failure(
+    tmp_path: Path, default_cfg: DictConfig
+) -> None:
+    """单个片段失败不中断家族，后续片段照常产出。"""
+    raw_root = tmp_path / "raw"
+    raw_root.mkdir()
+    make_family(raw_root, "cs2_video_0001", ["第一句", "第二句"])
+    out_root = tmp_path / "out"
+    records = {"cs2_video_0001": _film_record("cs2_video_0001", 2)}
+    good = {
+        "dialogue_context": "甲：第二句",
+        "character_overview": {
+            "name": "甲",
+            "traits": ["x"],
+            "current_emotion": "平静",
+        },
+        "confidence": 0.9,
+    }
+    backend = FakeBackend([RuntimeError("boom"), good])
+
+    qa = cg.run_layer2(
+        cg.scan_families(raw_root),
+        records,
+        default_cfg,
+        backend=backend,
+        out_root=out_root,
+        dry_run=False,
+        force=False,
+    )
+
+    assert qa["cs2_video_0001_0001"]["status"] == "error"
+    assert qa["cs2_video_0001_0002"]["status"] == "ok"
+    assert (raw_root / "cs2_video_0001_0002" / cg.CONTEXT_FILENAME).is_file()
+    # qa_report 在家族处理完后增量落盘
+    assert (out_root / cg.QA_REPORT_FILENAME).is_file()
+
+
+def test_run_layer2_skips_pending_review(
+    tmp_path: Path, default_cfg: DictConfig
+) -> None:
+    """待 P3 复核的家族不得提前生成 context.json。"""
+    raw_root = tmp_path / "raw"
+    raw_root.mkdir()
+    make_family(raw_root, "cs2_video_0001", ["唯一一句"])
+    out_root = tmp_path / "out"
+    record = _film_record("cs2_video_0001", 1)
+    record["review_status"] = "pending"
+    backend = FakeBackend([])
+
+    cg.run_layer2(
+        cg.scan_families(raw_root),
+        {"cs2_video_0001": record},
+        default_cfg,
+        backend=backend,
+        out_root=out_root,
+        dry_run=False,
+        force=False,
+    )
+
+    assert backend.calls == []
+    assert not (raw_root / "cs2_video_0001_0001" / cg.CONTEXT_FILENAME).exists()
 
 
 # ---------------------------------------------------------------------------
@@ -590,6 +809,12 @@ def _chat_response(content: str) -> Any:
     return types.SimpleNamespace(choices=[types.SimpleNamespace(message=message)])
 
 
+def _empty_chat_response(reasoning: str = "长思维链") -> Any:
+    message = types.SimpleNamespace(content=None, reasoning_content=reasoning)
+    choice = types.SimpleNamespace(message=message, finish_reason="length")
+    return types.SimpleNamespace(choices=[choice])
+
+
 def _http_request() -> httpx.Request:
     return httpx.Request("POST", "https://api.deepseek.com/chat/completions")
 
@@ -614,7 +839,8 @@ def test_complete_disables_thinking_and_keeps_temperature(
         reasoning_effort=None,
     )
 
-    assert result == '{"ok": 1}'
+    assert result.content == '{"ok": 1}'
+    assert result.usage is None
     kwargs = client.completions.calls[0]
     assert kwargs["model"] == "deepseek-flash"
     assert kwargs["extra_body"] == {"thinking": {"type": "disabled"}}
@@ -656,6 +882,50 @@ def test_complete_requires_api_key(
             thinking=False,
             reasoning_effort=None,
         )
+
+
+def test_complete_escalates_max_tokens_on_empty_content(
+    monkeypatch: pytest.MonkeyPatch, backend: cg.DeepSeekBackend
+) -> None:
+    """thinking 占满 max_tokens 时自动提升额度重试一次。"""
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+    client = _StubClient([_empty_chat_response(), _chat_response('{"ok": 1}')])
+    monkeypatch.setattr(openai, "OpenAI", lambda **_: client)
+
+    result = backend.complete(
+        [{"role": "user", "content": "x"}],
+        max_tokens=4096,
+        temperature=None,
+        thinking=True,
+        reasoning_effort="high",
+    )
+
+    assert result.content == '{"ok": 1}'
+    assert client.completions.calls[0]["max_tokens"] == 4096
+    assert client.completions.calls[1]["max_tokens"] == 8192
+
+
+def test_complete_raises_when_ceiling_reached(
+    monkeypatch: pytest.MonkeyPatch, backend: cg.DeepSeekBackend
+) -> None:
+    """额度已到上限仍为空时，给出可诊断的报错。"""
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+    client = _StubClient([_empty_chat_response()])
+    monkeypatch.setattr(openai, "OpenAI", lambda **_: client)
+
+    with pytest.raises(RuntimeError, match="空 content"):
+        backend.complete(
+            [{"role": "user", "content": "x"}],
+            max_tokens=32768,
+            temperature=None,
+            thinking=True,
+            reasoning_effort="high",
+        )
+
+
+def test_parse_json_content_reports_preview() -> None:
+    with pytest.raises(ValueError, match="不是合法 JSON"):
+        cg.parse_json_content("我无法确定这部剧的来源。")
 
 
 def test_call_with_retry_recovers_from_rate_limit(
@@ -725,6 +995,191 @@ def test_call_with_retry_reraises_non_thinking_bad_request(
     with pytest.raises(openai.BadRequestError):
         backend._call_with_retry(client, {"model": "deepseek-flash"})
     assert len(client.completions.calls) == 1
+
+
+# ---------------------------------------------------------------------------
+# D8：结构化置信度 / 双通道一致性 / usage
+# ---------------------------------------------------------------------------
+
+
+def test_select_frame_positions_alt_disjoint_and_small_family() -> None:
+    primary = cg.select_frame_positions(35, 4)
+    alt = cg.select_frame_positions_alt(35, 4)
+    assert alt == [4, 13, 21, 30]
+    assert not set(primary) & set(alt)
+    # 家族过小时无法给出独立第二组
+    assert cg.select_frame_positions_alt(4, 4) == []
+    assert cg.select_frame_positions_alt(1, 4) == []
+
+
+@pytest.mark.parametrize(
+    ("left", "right", "expected"),
+    [
+        ("电影《活着》(1994)", "电影活着1994", True),
+        ("电影《活着》", "电视剧《福贵》", False),
+        ("unknown", "电影《活着》", False),
+        ("", "电影《活着》", False),
+    ],
+)
+def test_sources_agree(left: str, right: str, expected: bool) -> None:
+    assert cg.sources_agree(left, right) is expected
+
+
+def test_compute_verified_confidence_levels() -> None:
+    two = [{"name": "葛优", "frame": 1}, {"name": "郭涛", "frame": 3}]
+    one = [{"name": "张嘉益", "frame": 1}]
+    unresolved = [{"source": "备选", "why_not": ""}]
+
+    def level(**kwargs: Any) -> str:
+        return cg.compute_verified_confidence(**kwargs)[0]
+
+    assert (
+        level(category="film_or_tv", cast_on_screen=two, candidates=[], agreement=True)
+        == "high"
+    )
+    assert (
+        level(category="film_or_tv", cast_on_screen=one, candidates=[], agreement=True)
+        == "low"
+    )
+    assert (
+        level(category="film_or_tv", cast_on_screen=two, candidates=[], agreement=False)
+        == "medium"
+    )
+    assert (
+        level(
+            category="film_or_tv",
+            cast_on_screen=two,
+            candidates=unresolved,
+            agreement=True,
+        )
+        == "medium"
+    )
+    assert (
+        level(category="film_or_tv", cast_on_screen=two, candidates=[], agreement=None)
+        == "medium"
+    )
+    assert (
+        level(category="unknown", cast_on_screen=[], candidates=[], agreement=True)
+        == "low"
+    )
+
+
+def test_apply_verification_marks_pending_on_disagreement() -> None:
+    record = cg.normalize_classification(
+        "cs2_video_0001",
+        {
+            "category": "film_or_tv",
+            "source": "电影《活着》",
+            "confidence": "high",
+            "cast_on_screen": [
+                {"name": "葛优", "frame": 1},
+                {"name": "郭涛", "frame": 3},
+            ],
+            "candidates": [],
+        },
+        n_clips=49,
+    )
+    second = cg.normalize_classification(
+        "cs2_video_0001",
+        {"category": "film_or_tv", "source": "电视剧《福贵》", "confidence": "high"},
+        n_clips=49,
+    )
+
+    verified = cg.apply_verification(record, second)
+
+    assert verified["verified_confidence"] == "medium"
+    assert verified["agreement"] is False
+    assert verified["review_status"] == "pending"
+    assert verified["deferred"] is False
+    assert verified["review_candidates"] == ["电影《活着》", "电视剧《福贵》"]
+    assert [item["source"] for item in verified["passes"]] == [
+        "电影《活着》",
+        "电视剧《福贵》",
+    ]
+
+
+def test_apply_verification_agreement_promotes_to_high() -> None:
+    raw = {
+        "category": "film_or_tv",
+        "source": "电影《活着》",
+        "confidence": "high",
+        "cast_on_screen": [{"name": "葛优", "frame": 1}, {"name": "郭涛", "frame": 3}],
+        "candidates": [],
+    }
+    record = cg.normalize_classification("cs2_video_0001", raw, n_clips=49)
+    second = cg.normalize_classification(
+        "cs2_video_0001",
+        {
+            "category": "film_or_tv",
+            "source": "电影《活着》(1994)",
+            "confidence": "high",
+        },
+        n_clips=49,
+    )
+
+    verified = cg.apply_verification(record, second)
+
+    assert verified["verified_confidence"] == "high"
+    assert verified["agreement"] is True
+    assert verified["deferred"] is False
+
+
+def test_run_layer1_dual_pass_disagreement_goes_pending(
+    tmp_path: Path, default_cfg: DictConfig, no_ffmpeg: None
+) -> None:
+    raw_root = tmp_path / "raw"
+    raw_root.mkdir()
+    make_family(raw_root, "cs2_video_0001", ["一", "二", "三", "四", "五"])
+    out_root = tmp_path / "out"
+    backend = FakeBackend(
+        [
+            _classification_response("电影《活着》"),
+            _classification_response("电视剧《福贵》"),
+        ]
+    )
+
+    records = cg.run_layer1(
+        cg.scan_families(raw_root),
+        default_cfg,
+        backend=backend,
+        out_root=out_root,
+        dry_run=False,
+        force=False,
+    )
+
+    record = records["cs2_video_0001"]
+    assert record["agreement"] is False
+    assert record["verified_confidence"] == "medium"
+    assert record["review_status"] == "pending"
+    assert record["deferred"] is False
+    assert len(backend.calls) == 2
+
+
+def test_run_layer1_usage_report_written(
+    tmp_path: Path, default_cfg: DictConfig, no_ffmpeg: None
+) -> None:
+    raw_root = tmp_path / "raw"
+    raw_root.mkdir()
+    make_family(raw_root, "cs2_video_0001", ["一", "二", "三", "四", "五"])
+    out_root = tmp_path / "out"
+
+    cg.run_layer1(
+        cg.scan_families(raw_root),
+        default_cfg,
+        backend=FakeBackend(
+            [_classification_response("A"), _classification_response("A")]
+        ),
+        out_root=out_root,
+        dry_run=False,
+        force=False,
+    )
+
+    usage = json.loads(
+        (out_root / cg.USAGE_LAYER1_FILENAME).read_text(encoding="utf-8")
+    )
+    assert usage["totals"]["total_tokens"] == 300
+    assert len(usage["calls"]) == 2
+    assert usage["calls"][0]["family_id"] == "cs2_video_0001"
 
 
 # ---------------------------------------------------------------------------
