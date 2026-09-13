@@ -104,6 +104,30 @@ prefix_rule(
 
 # --- prompt（对应 Claude 的 ask） ---
 
+# --- allow（cs2_video 来源识别专用联网检索） ---
+#
+# 背景：DeepSeek Responses 会静默忽略内置 web_search 工具（见 .codex/config.toml 注释），
+# 因此检索改由独立脚本承担。这里**只放行这一个脚本**；通用 curl / wget 仍为 forbidden，
+# 沙箱内的其它联网行为也仍然需要审批。
+
+prefix_rule(
+    pattern = [".venv/bin/python", "scripts/web_search.py"],
+    decision = "allow",
+    justification = "cs2_video 来源识别的检索工具（Tavily）。仅放行此脚本，不放行通用网络访问。",
+)
+
+prefix_rule(
+    pattern = ["python", "scripts/web_search.py"],
+    decision = "allow",
+    justification = "同上（解释器为 python 时的等价形式）。",
+)
+
+prefix_rule(
+    pattern = ["python3", "scripts/web_search.py"],
+    decision = "allow",
+    justification = "同上（解释器为 python3 时的等价形式）。",
+)
+
 prefix_rule(
     pattern = ["pip", "install"],
     decision = "prompt",

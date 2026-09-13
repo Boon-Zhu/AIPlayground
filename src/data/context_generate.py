@@ -35,7 +35,6 @@ import re
 import subprocess
 import sys
 import time
-from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -422,11 +421,54 @@ def _normalize_source(text: str) -> str:
 
 
 def sources_agree(source_a: str, source_b: str) -> bool:
-    """两次独立判定是否指向同一来源（归一化后相等或互相包含）。"""
+    """两次独立判定是否指向同一作品（按作品名归一化，或归一化后互相包含）。"""
+    key_a, key_b = _work_key(source_a), _work_key(source_b)
+    if key_a and key_a == key_b:
+        return True
     left, right = _normalize_source(source_a), _normalize_source(source_b)
     if not left or not right:
         return False
     return left == right or left in right or right in left
+
+
+# 作品名之外的修饰词（媒介/版本/季数），判断"是否同一作品"时应忽略
+_WORK_NOISE_TOKENS = (
+    "电影",
+    "电视剧",
+    "剧版",
+    "影版",
+    "综艺",
+    "纪录片",
+    "网络剧",
+    "网剧",
+    "动画",
+    "短片",
+    "系列",
+    "第一部",
+    "第二部",
+    "第一季",
+    "第二季",
+    "第三季",
+    "高清版",
+    "完整版",
+    "中国大陆",
+)
+
+
+def _work_key(text: str) -> str:
+    """把来源名归一化到「作品名」粒度。
+
+    去掉括号内容（年份、播出平台、版本说明）、媒介/季数等修饰词、标点与数字，使
+    「电视剧《甄嬛传》2011（高清版）」与「电视剧《甄嬛传》（2011，东方卫视播出）」
+    归一到同一个 key；而《活着》/《福贵》、《致青春》剧版/影版仍可区分。
+    """
+    value = str(text or "")
+    value = re.sub(r"[（(【\[].*?[)）】\]]", "", value)
+    value = re.sub(r"[\s《》〈〉「」『』“”\"'·、,，.。:：\-—_/]+", "", value)
+    for token in _WORK_NOISE_TOKENS:
+        value = value.replace(token, "")
+    value = re.sub(r"\d+", "", value)
+    return value.lower()
 
 
 def compute_verified_confidence(
@@ -858,6 +900,10 @@ def aggregate_votes(
 ) -> tuple[str | None, list[str]]:
     """汇总复核投票（D8b）。
 
+    同一作品的不同写法（如「电视剧《甄嬛传》2011（高清版）」与
+    「电视剧《甄嬛传》（2011，东方卫视高清版播出）」）按同一票计，
+    避免为表述差异白白转人工。
+
     Returns:
         ``(chosen, reasons)``；``chosen=None`` 表示必须转人工（§3.3）。
     """
@@ -867,20 +913,37 @@ def aggregate_votes(
     if not votes:
         return None, ["没有可用的投票"]
 
-    valid = [vote for vote in votes if vote in candidates]
+    candidate_keys = {_work_key(item) for item in candidates}
+    candidate_keys.discard("")
+    valid = [vote for vote in votes if _work_key(vote) in candidate_keys]
     if len(valid) != len(votes):
         reasons.append(f"{len(votes) - len(valid)} 票不在候选清单中（按无效处理）")
     if not valid:
         return None, reasons + ["没有有效票"]
 
-    counts = Counter(valid)
-    top, top_count = counts.most_common(1)[0]
-    if top_count * 2 <= len(votes):
-        return None, reasons + [f"投票无多数：{dict(counts)}"]
-    if top not in pass_sources:
-        return None, reasons + [f"投票结果「{top}」与两个通道都不同，需人工确认"]
-    reasons.append(f"{top_count}/{len(votes)} 票选中「{top}」，且与既有通道一致")
-    return top, reasons
+    # 按作品名聚类，同一作品的多种写法合并计票
+    clusters: list[list[str]] = []
+    for vote in valid:
+        key = _work_key(vote)
+        for cluster in clusters:
+            if _work_key(cluster[0]) == key:
+                cluster.append(vote)
+                break
+        else:
+            clusters.append([vote])
+
+    top = max(clusters, key=len)
+    if len(top) * 2 <= len(votes):
+        counts = {cluster[0]: len(cluster) for cluster in clusters}
+        return None, reasons + [f"投票无多数：{counts}"]
+
+    chosen = max(top, key=len)  # 取信息最完整的写法
+    pass_keys = {_work_key(item) for item in pass_sources}
+    pass_keys.discard("")
+    if _work_key(chosen) not in pass_keys:
+        return None, reasons + [f"投票结果「{chosen}」与两个通道都不同，需人工确认"]
+    reasons.append(f"{len(top)}/{len(votes)} 票选中「{chosen}」，且与既有通道一致")
+    return chosen, reasons
 
 
 # ---------------------------------------------------------------------------
@@ -1425,7 +1488,8 @@ def run_review(
         if record is None or record.get("deferred"):
             continue
         status = effective_review_status(record)
-        if status == "not_required":
+        # not_required：无需复核；resolved_by_human：人工已定案，不得被再次覆盖
+        if status in ("not_required", "resolved_by_human"):
             continue
         if status in ("resolved_by_vote", "needs_human") and not force:
             logger.info("[skip] 已复核(%s): %s", status, family.family_id)

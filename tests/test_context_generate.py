@@ -1089,10 +1089,30 @@ def test_select_frame_positions_alt_disjoint_and_small_family() -> None:
         ("电影《活着》", "电视剧《福贵》", False),
         ("unknown", "电影《活着》", False),
         ("", "电影《活着》", False),
+        # 同一作品的不同写法（用户实测的甄嬛传 / 动物世界场景）
+        (
+            "电视剧《甄嬛传》2011（高清版）",
+            "电视剧《甄嬛传》（2011，东方卫视高清版播出）",
+            True,
+        ),
+        ("电影《动物世界》（2018）", "动物世界 (2018)", True),
+        # 同源但不同作品：不得合并
+        ("电视剧《致青春》（2016）", "电影《致我们终将逝去的青春》（2013）", False),
+        ("电影《活着》（1994）", "电视剧《福贵》（2005）", False),
     ],
 )
 def test_sources_agree(left: str, right: str, expected: bool) -> None:
     assert cg.sources_agree(left, right) is expected
+
+
+def test_work_key_groups_spellings_but_keeps_works_apart() -> None:
+    assert cg._work_key("电视剧《甄嬛传》2011（高清版）") == cg._work_key(
+        "电视剧《甄嬛传》（2011，东方卫视高清版播出）"
+    )
+    assert cg._work_key("电影《动物世界》（2018）") == cg._work_key("动物世界 (2018)")
+    assert cg._work_key("电影《活着》（1994）") != cg._work_key(
+        "电视剧《福贵》（2005）"
+    )
 
 
 def test_compute_verified_confidence_levels() -> None:
@@ -1357,6 +1377,17 @@ def test_build_review_messages_lists_candidates(tmp_path: Path) -> None:
             ["A"],
             None,
         ),
+        # 同一作品的两种写法 → 合并计票，构成多数（甄嬛传 / 动物世界场景）
+        (
+            [
+                "电视剧《甄嬛传》2011（高清版）",
+                "电视剧《甄嬛传》（2011，东方卫视播出）",
+            ],
+            ["电视剧《甄嬛传》2011（高清版）", "神话 (2010)"],
+            ["电视剧《甄嬛传》2011（高清版）", "神话 (2010)"],
+            # 合并计票后取信息最完整的写法
+            "电视剧《甄嬛传》（2011，东方卫视播出）",
+        ),
     ],
 )
 def test_aggregate_votes(
@@ -1544,6 +1575,40 @@ def test_effective_review_status_falls_back_for_legacy_records() -> None:
         cg.effective_review_status({"review_status": "resolved_by_vote"})
         == "resolved_by_vote"
     )
+
+
+def test_run_review_never_overwrites_human_resolution(
+    tmp_path: Path, default_cfg: DictConfig, no_ffmpeg: None
+) -> None:
+    """人工已定案的家族不得被 P3 覆盖（真实事故：0027 被改回《福贵》）。"""
+    raw_root = tmp_path / "raw"
+    raw_root.mkdir()
+    make_family(raw_root, "cs2_video_0027", [str(i) for i in range(9)])
+    out_root = tmp_path / "out"
+    record = _pending_record(
+        "cs2_video_0027", 9, first="电影《活着》", second="电视剧《福贵》"
+    )
+    record["source"] = "电影《活着》（1994，张艺谋）"
+    record["verified_confidence"] = "high"
+    record["review_status"] = "resolved_by_human"
+    record["deferred"] = False
+    record["defer_reason"] = None
+    backend = FakeBackend([])
+
+    queue = cg.run_review(
+        cg.scan_families(raw_root),
+        {"cs2_video_0027": record},
+        default_cfg,
+        backend=backend,
+        out_root=out_root,
+        dry_run=False,
+        force=False,
+    )
+
+    assert backend.calls == []
+    assert record["review_status"] == "resolved_by_human"
+    assert record["source"] == "电影《活着》（1994，张艺谋）"
+    assert queue == {"resolved": {}, "needs_human": {}}
 
 
 def test_run_review_ignores_legacy_high_records(

@@ -18,5 +18,16 @@ web_search = "cached"
 [tools]
 web_search = true
 
-# 注意：不要在本文件中放置任何密钥或令牌。敏感值请使用环境变量或个人 ~/.codex/config.toml。
+# ⚠️ 已定论（2026-09-12）：**在 DeepSeek provider 下 web_search 无法生效**。
+#   官方 Responses API 兼容性文档（/zh-cn/guides/responses_api#tools）Tools 表原文：
+#     - function                → 支持
+#     - custom                  → 仅支持 {"type":"custom","name":"apply_patch"}
+#     - web_search / file_search / code_interpreter / computer_use / mcp 等内置工具 → **忽略**
+#   且「不支持的参数会被静默忽略、不会报错」。因此 Codex 不会报错，只是拿不到该工具
+#   （实测：`search` 返回 unsupported call，工具发现返回空）。
+#   文档另注：input 中回传的 web_search_call item 会被还原并拼进上下文——那只是兼容旧客户端，
+#   **不代表能发起新搜索**。
+#   → 要联网检索请用外部搜索 API（provider 无关）或 curl 审批路径；本开关保留是为将来切 provider。
+#   配套说明见 docs/plans/cs2-context-generation-plan.md §12.10。
 
+# 注意：不要在本文件中放置任何密钥或令牌。敏感值请使用环境变量或个人 ~/.codex/config.toml。
