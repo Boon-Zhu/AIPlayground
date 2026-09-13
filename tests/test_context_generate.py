@@ -1761,6 +1761,13 @@ def test_verify_backfills_cast(
     assert records["cs2_video_0003"]["cast_stale"] is False
 
 
+def test_render_cast_gives_both_names() -> None:
+    """卡司顺序不统一，渲染时应同时给出括号内外两个名字。"""
+    assert cg.render_cast(["葛优（徐福贵）", "黄才伦"]) == "葛优·徐福贵、黄才伦"
+    assert cg.render_cast(["8号陪审员（何冰）"]) == "8号陪审员·何冰"
+    assert cg.render_cast([]) == "（未知）"
+
+
 def test_strip_brackets_keeps_title_core() -> None:
     assert (
         cg._strip_brackets("电影《唐山大地震》（2010，冯小刚）") == "电影《唐山大地震》"

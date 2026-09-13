@@ -163,14 +163,19 @@ SYSTEM_PROMPT_VERIFY = """你是影视来源复核员。下面是某个视频家
 {
   "verdict": "confirm | revise | inconclusive",
   "source": "你认定的来源（revise 时填新来源；其余填当前判定）",
-  "cast": ["该作品的演员名（角色名）", "..."],
+  "cast": ["该作品的「角色名（演员名）」", "..."],
   "reason": "判断依据，必须引用检索证据里可核验的信息（如某演员饰某角色）",
   "evidence_used": ["你用到的检索证据要点"]
 }
 
 判定要求：
-- `cast`：从检索到的卡司表里提取该作品的演员/角色（**只填这部作品的**，不要混入候选里其他作品的演员）；
-  证据里没有卡司信息就留空数组；
+- `cast`：从检索到的卡司表里提取该作品的**角色与演员**，统一写成「角色名（演员名）」，
+  例如 `何冰（8号陪审员）→ 8号陪审员（何冰）`。括号外是角色名/人物称谓，括号内是演员名——
+  下游要直接用角色名标注说话人，**卡司里没有的角色就点不出名字**，所以：
+  · **尽量列全**（主要角色 + 重要配角，不要只列前几位，目标 8–15 条，证据允许的话更多）；
+  · 每条都写清角色名，不要只写演员名；
+  · **只填这部作品的**，不要混入候选里其他作品的演员；
+  · 证据里确实没有卡司信息就留空数组，不要编造；
 - confirm：外部证据与当前判定一致（例如画面上的演员确实出现在该作品卡司表里）；
 - revise：外部证据指向候选清单中的**另一个**作品，或指向一个明确的新作品；
 - inconclusive：检索证据不足、与画面矛盾、或无法核验，**不要勉强下结论**；
@@ -182,7 +187,7 @@ SYSTEM_PROMPT_LAYER2 = """你是影视剧角色分析助手。给定一部影视
 
 输出格式（严格 JSON，不要 markdown 代码块）：
 {
-  "dialogue_context": "前后各 2 句对白，每行严格为『角色名：台词』",
+  "dialogue_context": "前后各 2 句对白；每行写成一个『说话人 + 冒号 + 该句台词』",
   "character_overview": {
     "name": "角色名",
     "traits": ["性格标签"],
@@ -193,8 +198,12 @@ SYSTEM_PROMPT_LAYER2 = """你是影视剧角色分析助手。给定一部影视
 }
 
 要求：
-- dialogue_context 每行**必须**是「角色名：台词」。**禁止**用序号（如 [1]）或片段编号
-  （如 cs2_video_0027_0001）冒充说话人；不知道名字时用简短身份描述（如「赌场赌客」）。
+- dialogue_context 每行的冒号前面必须是**真实的说话人**：从台词里的称呼、人物关系或
+  档案卡司推断。**禁止**把本说明里的格式词（如"说话人""角色名"）原样写进结果，
+  也禁止用序号（[1]）或片段编号（cs2_video_0027_0001）冒充说话人；
+  确实叫不出名字时，用一个具体的身份描述（如「赌场赌客」「柔然士兵」）。
+- 档案卡司每一条可能写成「演员（角色）」或「角色（演员）」，两个名字都给你了，
+  标说话人时用其中的**角色名/人物称谓**。
 - character_overview.name 取值优先级：
   ① 档案卡司里的角色名；② 台词中被称呼或自报的角色名（如「福贵少爷」「门图」）；
   ③ 无法定名时用简短身份描述（如「老单于的部下」）。**不要编造专名**，确实无从判断才写 "unknown"。
@@ -902,7 +911,7 @@ def build_layer2_messages(
     span: int,
 ) -> list[dict[str, Any]]:
     """构建第 2 层消息：家族来源档案 + 对话窗口（当前台词以 >>> 标记）。"""
-    cast = "、".join(record.get("cast") or []) or "（未知）"
+    cast = render_cast(record.get("cast") or [])
     header = (
         f"来源：{record.get('source')}\n类别：{record.get('category')}\n卡司：{cast}\n"
     )
@@ -916,7 +925,8 @@ def build_layer2_messages(
         lines.append(f"{marker}[{offset}] {text or '（无台词）'}")
     lines.append(
         "\n请判断当前台词（>>> 行）的说话人，并输出 JSON。"
-        "dialogue_context 每行必须是『角色名：台词』，禁止用 [i] 或片段编号当说话人。"
+        "dialogue_context 每行的冒号前写实际说话人；不要照抄说明里的格式词，"
+        "也不要用 [i] 或片段编号当说话人。"
     )
     user_text = header + "\n" + "\n".join(lines)
     return [
@@ -928,6 +938,26 @@ def build_layer2_messages(
 def _strip_brackets(text: str) -> str:
     """去掉括号内容（年份/平台/版本说明），只留作品名主干。"""
     return re.sub(r"[（(【\[].*?[)）】\]]", "", str(text or "")).strip()
+
+
+def render_cast(cast: list[str]) -> str:
+    """把卡司渲染成「两个名字都给」的形式，供第 2 层标说话人。
+
+    卡司里既有「演员（角色）」也有「角色（演员）」，顺序不统一；这里把括号内外都用
+    ``·`` 连起来（如 ``葛优·徐福贵``），模型就能自己挑出角色名，不必猜顺序。
+    """
+    rendered: list[str] = []
+    for item in cast:
+        text = str(item).strip()
+        if not text:
+            continue
+        match = re.match(r"^(.*?)[（(](.*?)[)）]$", text)
+        if match:
+            left, right = match.group(1).strip(), match.group(2).strip()
+            rendered.append(f"{left}·{right}" if left and right else (left or right))
+        else:
+            rendered.append(text)
+    return "、".join(rendered) or "（未知）"
 
 
 def build_search_queries(record: dict[str, Any], *, max_queries: int = 4) -> list[str]:
