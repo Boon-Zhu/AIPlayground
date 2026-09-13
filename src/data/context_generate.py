@@ -1768,11 +1768,14 @@ def verify_sources_with_retrieval(
     dry_run: bool,
     force: bool,
     family_ids: set[str] | None = None,
+    include_human_verified: bool = False,
     limit: int | None = None,
 ) -> dict[str, Any]:
     """检索验证（D9/A′）：对**未经人工核对**的家族用外部检索证据抽检。
 
     - 目标集合：未 deferred 且 `review_status != resolved_by_human` 的家族；
+      ``include_human_verified=True`` 时也处理人工定案家族，但**只回填 cast，绝不改来源**
+      （人工结论优先；若检索结论与之冲突，只记进报告）；
     - 每家族先跑若干次检索（候选卡司表 / 画面演员反查），再让模型据证据判定；
     - `verdict=revise` 时**不直接改判**，而是置为 `needs_human`，避免以检索结论静默覆盖。
 
@@ -1801,7 +1804,8 @@ def verify_sources_with_retrieval(
             continue
         if record.get("deferred"):
             continue
-        if effective_review_status(record) == "resolved_by_human":
+        human_verified = effective_review_status(record) == "resolved_by_human"
+        if human_verified and not include_human_verified:
             continue
         if record.get("retrieval_verification") and not force:
             continue
@@ -1874,8 +1878,11 @@ def verify_sources_with_retrieval(
         report[family_id] = entry
         record["retrieval_verification"] = entry
         if verdict == "revise":
-            # 检索结论与流水线冲突：只标记，不静默改判
-            record["review_status"] = "needs_human"
+            # 检索结论与流水线冲突：只标记，不静默改判；人工已定案的家族不推翻
+            if effective_review_status(record) != "resolved_by_human":
+                record["review_status"] = "needs_human"
+            else:
+                entry["human_override"] = True
         logger.info(
             "[verify] %s → %s（一致=%s，判定=%s）",
             family_id,
@@ -2077,6 +2084,11 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="第 2 层每个家族最多处理多少个片段（pilot 用；默认全部）",
     )
+    common.add_argument(
+        "--include-human-verified",
+        action="store_true",
+        help="verify：也处理人工定案家族（只回填 cast，不改来源）",
+    )
     common.add_argument("--force", action="store_true", help="覆盖已有产物")
     common.add_argument(
         "--dry-run", action="store_true", help="只输出计划，不调用 API、不写文件"
@@ -2185,6 +2197,7 @@ def main() -> None:
             dry_run=args.dry_run,
             force=args.force,
             family_ids=wanted,
+            include_human_verified=args.include_human_verified,
             limit=args.limit,
         )
     elif args.command == "generate":
