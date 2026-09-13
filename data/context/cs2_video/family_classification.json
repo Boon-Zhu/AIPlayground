@@ -1,0 +1,4696 @@
+{
+  "cs2_video_0001": {
+    "family_id": "cs2_video_0001",
+    "category": "film_or_tv",
+    "source": "电影《李茶的姑妈》（2018，开心麻花）",
+    "confidence": "high",
+    "verified_confidence": "high",
+    "agreement": false,
+    "multi_story": false,
+    "review_status": "resolved_by_human",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "李茶",
+      "黄沧海",
+      "姑妈/莫妮卡",
+      "新娘"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "疑似卢靖姗",
+        "frame": 2,
+        "cue": "金发卷发、白色双排扣西装、大笑露齿，混血五官，疑似饰演姑妈"
+      },
+      {
+        "name": "疑似卢靖姗",
+        "frame": 3,
+        "cue": "同一金发卷发、白色双排扣西装造型，正脸微笑，戴珍珠项链，疑为姑妈"
+      },
+      {
+        "name": "未确认",
+        "frame": 1,
+        "cue": "沙滩新娘，撑白伞、戴花环、穿白婚纱，圆脸长发，无法确定演员"
+      },
+      {
+        "name": "未确认",
+        "frame": 4,
+        "cue": "年轻女性近景哭诉，深色长发、珍珠耳饰，无法确定演员"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "同名舞台剧/话剧《李茶的姑妈》",
+        "why_not": "台词与角色名一致，但画面为海滩婚礼、室内电影布光与电影级运镜，更符合电影版；未出现片头/台标，仍不能100%排除舞台剧录像"
+      },
+      {
+        "source": "其他开心麻花电影（如《西虹市首富》）",
+        "why_not": "‘李茶’‘黄沧海’‘副科长’等专名仅见于《李茶的姑妈》，可排除"
+      }
+    ],
+    "confidence_reasons": [
+      "人工逐片段复核确认"
+    ],
+    "passes": [
+      {
+        "source": "电影《李茶的姑妈》（2018，开心麻花）",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "屌丝男士（搜狐视频，2012-2015）",
+        "category": "short_drama"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧1：沙滩婚礼场景，新娘撑白伞、戴花环、穿白婚纱，情绪抗拒",
+        "帧2/3：金发卷发、白色双排扣西装的女性在室内/走廊，大笑或微笑",
+        "帧4：年轻女性中近景哭诉，电影感打光与浅景深"
+      ],
+      "text": [
+        "我不想嫁给李茶",
+        "这个神经病",
+        "黄先生我都听说了，我的干儿子沧海被你提升为副科长。",
+        "我根本就不想嫁给你"
+      ]
+    },
+    "n_clips": 35,
+    "review_evidence": {
+      "human_verified": true,
+      "note": ""
+    }
+  },
+  "cs2_video_0002": {
+    "family_id": "cs2_video_0002",
+    "category": "film_or_tv",
+    "source": "西虹市首富 (2018)",
+    "confidence": "high",
+    "verified_confidence": "high",
+    "agreement": true,
+    "multi_story": false,
+    "review_status": "not_required",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "常远",
+      "李立群",
+      "张一鸣"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "常远",
+        "frame": 1,
+        "cue": "长发向后梳，穿灰色格子西装、白衬衫、红黄条纹领带，脸型瘦长，饰演柳建南"
+      },
+      {
+        "name": "李立群",
+        "frame": 2,
+        "cue": "白发，留山羊胡，穿深色带花纹中式对襟唐装，内衬紫色，饰演二爷"
+      },
+      {
+        "name": "张一鸣",
+        "frame": 4,
+        "cue": "戴金边眼镜，穿紫红色波点西装、绿色领结、紫色衬衫，头发造型夸张，饰演庄强"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "夏洛特烦恼 (2015)",
+        "why_not": "同属开心麻花喜剧，但常远在片中造型为梦特娇（短发、花衬衫），李立群未出演，张一鸣未饰演庄强，且无对应台词与场景。"
+      },
+      {
+        "source": "羞羞的铁拳 (2017)",
+        "why_not": "常远、李立群、张一鸣未以相同角色组合出现，且台词与角色关系不符。"
+      }
+    ],
+    "confidence_reasons": [
+      "3 名卡司在画面上被对上",
+      "3 帧互证，且备选均已排除"
+    ],
+    "passes": [
+      {
+        "source": "西虹市首富 (2018)",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "西虹市首富 (2018)",
+        "category": "film_or_tv"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧1：常远饰演的柳建南，标志性长发、灰色格子西装与红黄条纹领带，与《西虹市首富》中投资顾问形象一致。",
+        "帧2：李立群饰演的二爷，中式对襟唐装、山羊胡与白发，站在中式装修房间内，符合电影中二爷宣布遗嘱的形象。",
+        "帧4：张一鸣饰演的庄强，金边眼镜、波点西装、领结及夸张发型，是《西虹市首富》中庄强的经典造型。",
+        "场景包括豪华餐厅、中式厅堂等，均为《西虹市首富》典型场景。"
+      ],
+      "text": [
+        "帧1台词：“也不知道是贵球队的哪位领导，在茫茫人海中一眼就叨中了我这只老妖精”对应柳建南的自嘲。",
+        "帧2台词：“知不知道你爷爷其实有一个弟弟。”对应二爷向王多鱼揭示身份的关键台词。",
+        "帧4台词：“他变了，他竟然开始嫉妒我的才华。”对应庄强抱怨王多鱼时的口吻。",
+        "帧3台词：“我看你跟王老板关系那么好，他没赏你个啥挣钱的职位？”中“王老板”指王多鱼，进一步锁定电影来源。"
+      ]
+    },
+    "n_clips": 38,
+    "retrieval_verification": {
+      "status": "ok",
+      "verdict": "confirm",
+      "agree": true,
+      "pipeline_source": "西虹市首富 (2018)",
+      "judged_source": "西虹市首富 (2018)",
+      "reason": "外部证据显示，当前判定《西虹市首富 (2018)》的卡司表明确包含画面可辨认的演员：常远、李立群、张一鸣均出现在该片演员表中（例如电视猫演员表列出常远、张一鸣、李立群为主演；维基百科列出李立群饰演王宗耀；豆瓣列张一鸣饰演庄强），且没有证据表明这些演员出现在候选的另外两部作品中构成冲突，因此当前判定成立。",
+      "queries": [
+        "西虹市首富 演员表 角色",
+        "夏洛特烦恼 演员表 角色",
+        "羞羞的铁拳 演员表 角色",
+        "常远 演员 饰演 作品"
+      ]
+    }
+  },
+  "cs2_video_0003": {
+    "family_id": "cs2_video_0003",
+    "category": "film_or_tv",
+    "source": "电影《唐山大地震》（2010，冯小刚）",
+    "confidence": "high",
+    "verified_confidence": "high",
+    "agreement": false,
+    "multi_story": false,
+    "review_status": "resolved_by_human",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "张静初（成年方登）",
+      "李晨（成年方达）",
+      "陈瑾（董桂兰）"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "张静初",
+        "frame": 3,
+        "cue": "白衬衫、扎两条辫子，脸型与眼神符合张静初在《孔雀》中饰演的姐姐"
+      },
+      {
+        "name": "冯瓅",
+        "frame": 4,
+        "cue": "圆脸、大眼睛、短发，抬头神态符合冯瓅在《孔雀》中饰演的哥哥"
+      },
+      {
+        "name": "张静初",
+        "frame": 1,
+        "cue": "戴红星帽、穿军装、扎辫子，与帧3同一演员"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "电影《芳华》",
+        "why_not": "《芳华》虽有军装文工团场景，但主要演员为苗苗、钟楚曦、黄轩，帧中未出现；且帧3经典白衬衫扎辫子造型与张静初在《孔雀》中的形象一致，而非《芳华》角色"
+      },
+      {
+        "source": "电影《山楂树之恋》",
+        "why_not": "年代相近但无张静初、冯瓅参演，且《山楂树之恋》中无帧1这类红星帽军装特写"
+      },
+      {
+        "source": "电影《归来》",
+        "why_not": "《归来》有张慧雯军装造型，但张慧雯脸型与帧1、帧3不符，且无冯瓅对应角色"
+      }
+    ],
+    "confidence_reasons": [
+      "人工逐片段复核确认"
+    ],
+    "passes": [
+      {
+        "source": "电影《孔雀》（2005）",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "电影《归来》（2014）",
+        "category": "film_or_tv"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧1：年轻女性戴红星帽、穿绿军装、红领章，扎两条辫子，背景有暗红色标语，为文革时期女兵/知青造型",
+        "帧2：老年女性穿灰格子衣服，面容憔悴，流泪诉说，符合《孔雀》中母亲的形象",
+        "帧3：年轻女性穿白衬衫、扎两条辫子，侧脸与张静初在《孔雀》中的经典造型高度吻合",
+        "帧4：年轻男性圆脸、大眼睛、短发，仰头说话，与冯瓅在《孔雀》中饰演的哥哥外貌一致"
+      ],
+      "text": [
+        "帧1台词“当然，也不能说是百分之百”对应《孔雀》中姐姐报名参军时的对话",
+        "帧2台词“你看都这个样了，那什么时候才能见好啊！”（英文字幕“new buildings be finished?”）对应《孔雀》中母亲对住房的抱怨",
+        "帧3台词“我真不想看电影了。”出现在《孔雀》姐弟看电影情节中",
+        "帧4台词“这事结婚前咱俩不是说好了？”对应《孔雀》中哥哥与嫂子婚后争执的台词"
+      ]
+    },
+    "n_clips": 6,
+    "review_evidence": {
+      "human_verified": true,
+      "note": "人工逐帧确认：0003_0004 张静初、0003_0006 李晨、0003_0003 陈瑾"
+    }
+  },
+  "cs2_video_0004": {
+    "family_id": "cs2_video_0004",
+    "category": "short_drama",
+    "source": "陈翔六点半",
+    "confidence": "medium",
+    "verified_confidence": "low",
+    "agreement": null,
+    "multi_story": false,
+    "review_status": "not_required",
+    "deferred": true,
+    "defer_reason": "brand_multi_story",
+    "cast": [
+      "应宝林"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "应宝林",
+        "frame": 1,
+        "cue": "谢顶、浓眉、穿深色外套的老年男性，笑容和蔼"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "李雪健主演的影视剧",
+        "why_not": "帧1演员面部特征与李雪健有相似之处，但结合帧2、帧3的短剧化场景与字幕风格，更倾向陈翔六点半；不过无法完全排除李雪健参演的其他作品。"
+      },
+      {
+        "source": "其他网络短剧品牌",
+        "why_not": "无标志性logo，无法排除模仿陈翔六点半风格的其他短剧。"
+      }
+    ],
+    "confidence_reasons": [
+      "画面上只对上 1 名卡司（需 ≥2）"
+    ],
+    "passes": [
+      {
+        "source": "陈翔六点半",
+        "category": "short_drama"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧1：老年男性谢顶，穿深色外套，背景为简易室内，字幕为白色黑边。",
+        "帧2：中年男性寸头，穿黑色皮夹克内搭花衬衫，背景有车。",
+        "帧3：中年男性卷发，穿格子西装打绿色领带，坐在豪华皮椅上打电话，背景有老虎雕像和抽象油画。"
+      ],
+      "text": [
+        "帧1台词：不耽误不耽误，这是应该的，您捐钱给我们建新校舍。",
+        "帧2台词：这车窗是你砸的吧？",
+        "帧3台词：那就抱歉了，我也不知道你女儿在哪。"
+      ]
+    },
+    "n_clips": 3
+  },
+  "cs2_video_0005": {
+    "family_id": "cs2_video_0005",
+    "category": "film_or_tv",
+    "source": "十二公民 (2014)",
+    "confidence": "high",
+    "verified_confidence": "medium",
+    "agreement": false,
+    "multi_story": false,
+    "review_status": "resolved_by_vote",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "李响",
+      "李有田",
+      "唐小龙",
+      "赵立冬"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "李健",
+        "frame": 2,
+        "cue": "浓眉，眼睛不大，长方脸，饰演李响"
+      },
+      {
+        "name": "韩童生",
+        "frame": 3,
+        "cue": "花白短发，瘦长脸，颧骨高，眼睛小，饰演李有田"
+      },
+      {
+        "name": "林家川",
+        "frame": 4,
+        "cue": "板寸，小眼睛，圆脸，花衬衫金链子，饰演唐小龙"
+      },
+      {
+        "name": "鲍大志",
+        "frame": 1,
+        "cue": "圆脸，小眼睛，黄衬衫，饰演赵立冬"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "《扫黑风暴》（2021）",
+        "why_not": "画面中出现的李健、韩童生、林家川、鲍大志均未在该剧出演相应角色"
+      },
+      {
+        "source": "《破冰行动》（2019）",
+        "why_not": "该剧主要演员与画面人脸不匹配，且无李健、韩童生等演员"
+      },
+      {
+        "source": "《人民的名义》（2017）",
+        "why_not": "主要演员阵容与画面不符，李健未参演"
+      }
+    ],
+    "confidence_reasons": [
+      "人工确认：十二公民无误（2026-09-13）"
+    ],
+    "passes": [
+      {
+        "source": "电视剧《狂飙》（2023）",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "十二公民 (2014)",
+        "category": "film_or_tv"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "画面为中英双语字幕，字体风格符合国产剧海外版特征",
+        "帧3背景有货架及印有IBM字样的纸箱，场景为仓库",
+        "帧2演员李健，帧3演员韩童生，帧4演员林家川，帧1演员鲍大志，均在《狂飙》中有对应角色",
+        "帧4花衬衫、金链子、板寸造型与《狂飙》中唐小龙出狱后造型一致"
+      ],
+      "text": [
+        "帧2台词：这一般人家的孩子是真干不出来。",
+        "帧3台词：活了74岁了。",
+        "帧4台词：我不关心怎么了。",
+        "帧1台词：这不有病吗这。"
+      ]
+    },
+    "n_clips": 17,
+    "review_evidence": {
+      "votes": [
+        "十二公民 (2014)",
+        "十二公民 (2014)"
+      ],
+      "reasons": [
+        "2/2 票选中「十二公民 (2014)」，且与既有通道一致"
+      ]
+    },
+    "retrieval_verification": {
+      "status": "ok",
+      "verdict": "inconclusive",
+      "agree": false,
+      "pipeline_source": "十二公民 (2014)",
+      "judged_source": "十二公民 (2014)",
+      "reason": "画面可辨认演员包括李健、韩童生、林家川、鲍大志，但检索证据只能确认韩童生出现在《十二公民》演员表中（饰出租车司机），李健的代表作列有《狂飙》，证据不足以确认四人同时出现在同一作品中。",
+      "queries": [
+        "电视剧《狂飙》 演员表 角色",
+        "十二公民 演员表 角色",
+        "《扫黑风暴》 演员表 角色",
+        "李健 演员 饰演 作品"
+      ]
+    },
+    "confirmed_by_human": true
+  },
+  "cs2_video_0006": {
+    "family_id": "cs2_video_0006",
+    "category": "film_or_tv",
+    "source": "电影《一出好戏》（2018）",
+    "confidence": "high",
+    "verified_confidence": "medium",
+    "agreement": false,
+    "multi_story": false,
+    "review_status": "resolved_by_vote",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "王宝强",
+      "张艺兴"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "王宝强",
+        "frame": 1,
+        "cue": "戴蓝色卡通鸟帽子，穿橙色羽绒服，手持麦克风微笑"
+      },
+      {
+        "name": "王宝强",
+        "frame": 2,
+        "cue": "头发凌乱，穿深色外套内搭格子衬衫，在海边表情痛苦"
+      },
+      {
+        "name": "王宝强",
+        "frame": 3,
+        "cue": "穿红绿拼色外套，表情愤怒，背景有戴眼镜男子"
+      },
+      {
+        "name": "张艺兴",
+        "frame": 4,
+        "cue": "卷发，戴黄色圆框眼镜，穿蓝白条纹病号服，侧脸"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "电影《人再囧途之泰囧》（2012）",
+        "why_not": "帧3扑克牌场景与《泰囧》中王宝强、徐峥的互动相似，但《泰囧》中王宝强角色名为王宝，且无‘小王’自我介绍；帧1的卡通鸟帽与橙色羽绒服组合、帧2的海边痛苦独白、帧4的条纹病号服张艺兴造型均与《泰囧》情节不符。"
+      },
+      {
+        "source": "电影《Hello! 树先生》（2011）",
+        "why_not": "帧2的凌乱头发与海边痛苦表情接近树先生，但帧1的搞笑自我介绍、帧3的扑克牌荒岛货币、帧4的张艺兴造型均无法归属该片。"
+      }
+    ],
+    "confidence_reasons": [
+      "两次独立判定给出的来源不一致，需家族级复核"
+    ],
+    "passes": [
+      {
+        "source": "电影《一出好戏》（2018）",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "陈翔六点半",
+        "category": "short_drama"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧1：王宝强戴蓝色卡通鸟帽、穿橙色羽绒服、手持麦克风",
+        "帧2：王宝强在海边礁石前，头发凌乱，表情痛苦",
+        "帧3：王宝强面对扑克牌发怒，背景有戴眼镜男子",
+        "帧4：张艺兴卷发、戴黄框眼镜、穿蓝白条纹病号服"
+      ],
+      "text": [
+        "嗨，大家就叫我小王吧",
+        "我在你这儿不就一直就是个笑话吗",
+        "这什么乱七八糟，你弄一个扑克牌在这糊弄鬼呢你？",
+        "你为什么这么对我"
+      ]
+    },
+    "n_clips": 22,
+    "review_evidence": {
+      "votes": [
+        "电影《一出好戏》（2018）",
+        "电影《一出好戏》（2018）"
+      ],
+      "reasons": [
+        "2/2 票选中「电影《一出好戏》（2018）」，且与既有通道一致"
+      ]
+    }
+  },
+  "cs2_video_0007": {
+    "family_id": "cs2_video_0007",
+    "category": "film_or_tv",
+    "source": "中国式关系 (2016)",
+    "confidence": "high",
+    "verified_confidence": "medium",
+    "agreement": false,
+    "multi_story": false,
+    "review_status": "resolved_by_vote",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "马伊琍",
+      "赵立新",
+      "胡可"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "马伊琍",
+        "frame": 1,
+        "cue": "齐刘海短发，圆脸，戴米白色围巾，饰演江一楠"
+      },
+      {
+        "name": "赵立新",
+        "frame": 3,
+        "cue": "戴圆框眼镜，中分短发，穿花纹毛衣，饰演沈运"
+      },
+      {
+        "name": "胡可",
+        "frame": 2,
+        "cue": "短发，穿米色开衫，戴项链，饰演刘俐俐"
+      },
+      {
+        "name": "马伊琍",
+        "frame": 4,
+        "cue": "披肩发，戴红色围巾，脸型与帧1一致，饰演江一楠"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "我的前半生 (2017)",
+        "why_not": "该剧马伊琍为偏分短发而非齐刘海，且赵立新、胡可均未参演，帧3戴眼镜男性与靳东/雷佳音形象不符。"
+      },
+      {
+        "source": "辣妈正传 (2013)",
+        "why_not": "演员阵容与画面中赵立新、胡可等不符，台词风格与本剧职场冲突情节不一致。"
+      }
+    ],
+    "confidence_reasons": [
+      "两次独立判定给出的来源不一致，需家族级复核"
+    ],
+    "passes": [
+      {
+        "source": "中国式关系 (2016)",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "电视剧《美好生活》(2018)",
+        "category": "film_or_tv"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧1：马伊琍标志性齐刘海短发与米白围巾，符合《中国式关系》江一楠初期造型。",
+        "帧2：胡可短发搭配米色开衫，背景有红色几何图案，符合刘俐俐在办公室的场景。",
+        "帧3：赵立新戴圆框眼镜、穿花纹毛衣，神态与沈运角色一致。",
+        "帧4：马伊琍披肩发戴红围巾，面部特征与帧1同一演员，体现剧情后期造型变化。"
+      ],
+      "text": [
+        "台词“别在这占着茅坑不拉屎”对应刘俐俐对马国梁的刻薄台词。",
+        "台词“就算拼，也不拼给你这种既无耻又混蛋的老板”对应江一楠与老板的冲突。",
+        "台词“这么重要的时候，我怎么能不来啊？”与江一楠在关键情节中坚持出席的设定吻合。"
+      ]
+    },
+    "n_clips": 12,
+    "review_evidence": {
+      "votes": [
+        "中国式关系 (2016)",
+        "中国式关系 (2016)"
+      ],
+      "reasons": [
+        "2/2 票选中「中国式关系 (2016)」，且与既有通道一致"
+      ]
+    }
+  },
+  "cs2_video_0008": {
+    "family_id": "cs2_video_0008",
+    "category": "film_or_tv",
+    "source": "电影《烈日灼心》（2015）",
+    "confidence": "high",
+    "verified_confidence": "high",
+    "agreement": false,
+    "multi_story": false,
+    "review_status": "resolved_by_human",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "伊谷春",
+      "台湾设计师",
+      "杨自道"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "段奕宏",
+        "frame": 1,
+        "cue": "穿浅色衬衫，短发，眼窝深，表情严肃，饰演警察伊谷春"
+      },
+      {
+        "name": "吕颂贤",
+        "frame": 2,
+        "cue": "卷发，穿格子西装，脸型瘦削，饰演台湾设计师"
+      },
+      {
+        "name": "郭涛",
+        "frame": 3,
+        "cue": "圆脸，在车内，笑容，饰演出租车司机杨自道"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "追凶者也 (2016)",
+        "why_not": "该片主演为刘烨、张译，无段奕宏、吕颂贤、郭涛，且无‘小金鱼’台词与对应演员组合"
+      },
+      {
+        "source": "漫长的季节 (2023)",
+        "why_not": "该剧虽有秦昊卷发格子西装造型，但无段奕宏、吕颂贤，且故事发生在东北内陆，无海边戴斗笠妇女场景"
+      }
+    ],
+    "confidence_reasons": [
+      "人工逐片段复核确认"
+    ],
+    "passes": [
+      {
+        "source": "烈日灼心 (2015)",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "电视剧《我是余欢水》(2020)",
+        "category": "film_or_tv"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧1：段奕宏饰演的伊谷春穿浅色衬衫，背景昏暗，与《烈日灼心》中警察造型一致",
+        "帧2：吕颂贤饰演的台湾设计师卷发、格子西装，与《烈日灼心》中同性恋设计师形象吻合",
+        "帧3：郭涛饰演的杨自道在出租车内，面部被光照亮，笑容，符合其出租车司机身份",
+        "帧4：海边戴斗笠的老年妇女，背景为厦门海边，与《烈日灼心》取景地一致"
+      ],
+      "text": [
+        "台词‘你的小金鱼有那么重要吗’对应《烈日灼心》中伊谷春对辛小丰养金鱼的质问",
+        "台词‘今天我想当面跟你说’符合台湾设计师对辛小丰的对话",
+        "台词‘照顾我生意啊’符合杨自道开出租车招揽乘客的语境",
+        "台词‘该问的也都问了，我们家已经通知监狱了’指向片中案件调查情节"
+      ]
+    },
+    "n_clips": 12,
+    "review_evidence": {
+      "human_verified": true,
+      "note": ""
+    }
+  },
+  "cs2_video_0009": {
+    "family_id": "cs2_video_0009",
+    "category": "film_or_tv",
+    "source": "电视剧《东宫》（2019）",
+    "confidence": "high",
+    "verified_confidence": "high",
+    "agreement": false,
+    "multi_story": false,
+    "review_status": "resolved_by_human",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "唐嫣",
+      "吴建豪",
+      "毛晓彤"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "唐嫣",
+        "frame": 1,
+        "cue": "额头蓝色花钿，脸型圆润，身着金色华服，手持折子"
+      },
+      {
+        "name": "毛晓彤",
+        "frame": 2,
+        "cue": "抱琵琶，瓜子脸，头戴珠钗，神情忧郁"
+      },
+      {
+        "name": "吴建豪",
+        "frame": 3,
+        "cue": "穿银色鳞甲，单眼皮，脸颊有伤，手指前方"
+      },
+      {
+        "name": "唐嫣",
+        "frame": 4,
+        "cue": "长发披肩，橙色衣服，脸型清瘦，耳戴流苏耳环"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "独孤天下",
+        "why_not": "画面中男子为吴建豪而非张丹峰，且女子花钿造型与胡冰卿/安以轩不符"
+      },
+      {
+        "source": "芈月传",
+        "why_not": "孙俪无此蓝色花钿造型，且吴建豪未参演该剧"
+      }
+    ],
+    "confidence_reasons": [
+      "人工逐片段复核确认"
+    ],
+    "passes": [
+      {
+        "source": "锦绣未央 (2016)",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "独孤皇后 (2019)",
+        "category": "film_or_tv"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧1女子额有蓝色花钿，穿金色华服，符合《锦绣未央》中李未央后期造型",
+        "帧2女子抱琵琶，头戴珠钗，服饰风格与《锦绣未央》一致",
+        "帧3男子穿银色鳞甲，脸上有伤，单眼皮，为吴建豪典型特征",
+        "帧4女子长发橙色衣，脸型与唐嫣相符"
+      ],
+      "text": [
+        "姐姐这靴子真是好看",
+        "我意已决，你不用再劝我",
+        "你们等着，给我等着",
+        "我只会唱这一首"
+      ]
+    },
+    "n_clips": 42,
+    "review_evidence": {
+      "human_verified": true,
+      "note": ""
+    }
+  },
+  "cs2_video_0010": {
+    "family_id": "cs2_video_0010",
+    "category": "film_or_tv",
+    "source": "电视剧《小欢喜》（2019）",
+    "confidence": "high",
+    "verified_confidence": "high",
+    "agreement": true,
+    "multi_story": false,
+    "review_status": "resolved_by_human",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "方圆（黄磊）",
+      "童文洁（海清）",
+      "乔卫东（沙溢）",
+      "林磊儿（刘奇）"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "黄磊",
+        "frame": 1,
+        "cue": "白色短袖T恤，坐姿前倾，背景有鱼图案装饰墙，面容为黄磊"
+      },
+      {
+        "name": "海清",
+        "frame": 4,
+        "cue": "短发、白色T恤，靠坐沙发，面部特征为海清"
+      },
+      {
+        "name": "沙溢",
+        "frame": 3,
+        "cue": "戴细框眼镜、唇上留须、黑色外套，面部为沙溢"
+      },
+      {
+        "name": "刘奇",
+        "frame": 2,
+        "cue": "穿白色翻领校服，短发，少年感，为林磊儿扮演者刘奇"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "小别离（2016）",
+        "why_not": "该剧也有黄磊、海清，但台词出现林磊儿、方一凡，是《小欢喜》人物关系；画面中沙溢、刘奇等演员也对应《小欢喜》"
+      },
+      {
+        "source": "其他家庭剧剪辑",
+        "why_not": "多个片段中角色名与演员对应《小欢喜》核心家庭设定，且帧1与帧4同场景互证"
+      }
+    ],
+    "confidence_reasons": [
+      "人工逐片段复核确认"
+    ],
+    "passes": [
+      {
+        "source": "电视剧《小欢喜》（2019）",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "小欢喜 (2019)",
+        "category": "film_or_tv"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧1为黄磊饰演的方圆，家居戏场景；帧4为海清饰演的童文洁，与方圆对话；帧3为沙溢饰演的乔卫东，戴眼镜/胡须造型；帧2为穿校服的林磊儿"
+      ],
+      "text": [
+        "台词提到“林磊儿，我表弟，学霸一枚”",
+        "台词提到“你妈说来磊儿来了影响方一凡学习”",
+        "台词有“我能害我自己的闺女吗”对应乔卫东/乔英子家庭线"
+      ]
+    },
+    "n_clips": 38,
+    "review_evidence": {
+      "human_verified": true,
+      "note": ""
+    }
+  },
+  "cs2_video_0011": {
+    "family_id": "cs2_video_0011",
+    "category": "film_or_tv",
+    "source": "电视剧《甄嬛传》（2011）",
+    "confidence": "high",
+    "verified_confidence": "high",
+    "agreement": false,
+    "multi_story": false,
+    "review_status": "resolved_by_human",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "陈建斌（饰雍正）",
+      "斓曦（饰沈眉庄）",
+      "谭松韵（饰淳贵人）",
+      "陶昕然（饰安陵容）"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "陈建斌",
+        "frame": 1,
+        "cue": "中年男性，戴黄色织锦帽、黄底团花袍，留胡须，饰雍正帝"
+      },
+      {
+        "name": "斓曦",
+        "frame": 2,
+        "cue": "绿色旗装，珍珠项链，旗头，面带微笑，饰沈眉庄"
+      },
+      {
+        "name": "谭松韵",
+        "frame": 3,
+        "cue": "齐刘海，粉色旗头花饰，粉色旗装，饰淳贵人"
+      },
+      {
+        "name": "陶昕然",
+        "frame": 4,
+        "cue": "深色旗装，高发髻，珍珠耳坠，神情急切，饰安陵容"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "《步步惊心》",
+        "why_not": "虽同为清宫剧，但画面左上/左侧出现“高清版甄嬛传”角标，且人物造型与该剧演员对应，故排除"
+      },
+      {
+        "source": "《宫锁心玉》",
+        "why_not": "清宫题材相近，但无相应角标与演员面容支撑，故排除"
+      }
+    ],
+    "confidence_reasons": [
+      "人工逐片段复核确认"
+    ],
+    "passes": [
+      {
+        "source": "电视剧《甄嬛传》2011（高清版）",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "电视剧《甄嬛传》（2011，东方卫视高清版播出）",
+        "category": "film_or_tv"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "画面为清宫旗装、旗头、钿子、珍珠饰品等典型《甄嬛传》造型",
+        "帧3左侧有东方卫视红色星形台标及“高清版甄嬛传(14)”角标",
+        "帧4左侧有同款台标及“高清版甄嬛传(12)”角标",
+        "人物面容与《甄嬛传》中雍正、沈眉庄、淳贵人、安陵容演员相符"
+      ],
+      "text": [
+        "娘娘盛情，嫔妾自当从命",
+        "孩子长得快，一会就长大了。",
+        "不小心说与了旁人听，而说者无心，听者有意。",
+        "不全是因为她身孕的缘故，她是难得的稳重。"
+      ]
+    },
+    "n_clips": 35,
+    "review_evidence": {
+      "human_verified": true,
+      "note": ""
+    }
+  },
+  "cs2_video_0012": {
+    "family_id": "cs2_video_0012",
+    "category": "film_or_tv",
+    "source": "美人心计 (2010)",
+    "confidence": "high",
+    "verified_confidence": "high",
+    "agreement": true,
+    "multi_story": false,
+    "review_status": "not_required",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "窦漪房",
+      "馆陶公主"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "林心如",
+        "frame": 1,
+        "cue": "圆脸酒窝，淡紫色古装，紫色花朵头饰，饰演窦漪房"
+      },
+      {
+        "name": "林心如",
+        "frame": 3,
+        "cue": "橘色太后装，金色头饰，深圳卫视台标，饰演老年窦漪房"
+      },
+      {
+        "name": "戚薇",
+        "frame": 4,
+        "cue": "面部轮廓分明，眉峰高，饰演馆陶公主"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "大汉天子",
+        "why_not": "角色名与台词不符，无馆陶自称且无启儿昵称"
+      },
+      {
+        "source": "美人心计其他剪辑版",
+        "why_not": "画面台标与演员造型均指向同一剧集，无排除必要"
+      }
+    ],
+    "confidence_reasons": [
+      "3 名卡司在画面上被对上",
+      "3 帧互证，且备选均已排除"
+    ],
+    "passes": [
+      {
+        "source": "美人心计 (2010)",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "美人心计 (2010)",
+        "category": "film_or_tv"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧1女子圆脸酒窝，与林心如相符，服装为《美人心计》中窦漪房造型",
+        "帧3有深圳卫视台标，画面为《美人心计》播出画面，太后造型",
+        "帧4女子五官与戚薇相符，古装造型为馆陶公主"
+      ],
+      "text": [
+        "台词出现“馆陶真棒 启儿你看”，馆陶和启儿是《美人心计》中人物",
+        "台词“转眼间，我已经变成太后娘娘了”对应窦漪房的老年独白",
+        "台词“如果皇上宠幸你的话，你求个情不就行了吗？”符合馆陶公主对王娡的对话"
+      ]
+    },
+    "n_clips": 47
+  },
+  "cs2_video_0013": {
+    "family_id": "cs2_video_0013",
+    "category": "film_or_tv",
+    "source": "电视剧《致青春》（2016年剧版，安徽卫视海豚第一剧场播出）",
+    "confidence": "high",
+    "verified_confidence": "medium",
+    "agreement": false,
+    "multi_story": false,
+    "review_status": "resolved_by_vote",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "陈孝正（杨玏）",
+      "郑微（陈瑶）"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "杨玏",
+        "frame": 1,
+        "cue": "短发、蓝底碎花衬衫，侧脸说话，五官与杨玏相符"
+      },
+      {
+        "name": "杨玏",
+        "frame": 3,
+        "cue": "同一演员，白色T恤、银色项链，发型与神态一致"
+      },
+      {
+        "name": "陈瑶",
+        "frame": 2,
+        "cue": "长发、白底细条纹上衣，圆脸大眼睛，笑容特征与陈瑶相符"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "电影《致我们终将逝去的青春》（2013）",
+        "why_not": "画面演员并非赵又廷、杨子姗等电影版阵容，且画面带有安徽卫视台标和电视剧《致青春》集数字样，可排除电影版"
+      }
+    ],
+    "confidence_reasons": [
+      "两次独立判定给出的来源不一致，需家族级复核"
+    ],
+    "passes": [
+      {
+        "source": "电视剧《致青春》（2016，安徽卫视播出）",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "电视剧《致青春》（2016年剧版，安徽卫视海豚第一剧场播出）",
+        "category": "film_or_tv"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "左上角有安徽卫视台标",
+        "右下角有《致青春》剧名及“第8集”“第33集”字样",
+        "右上角标有“高清”",
+        "画面为青春校园/都市题材，室内宿舍和餐厅场景"
+      ],
+      "text": [
+        "我走的时候落了一本书，你看到没啊？",
+        "真的呀。",
+        "就是因为你这个棋谱，完，一夜回到解放前了。",
+        "你这偷懒的方法太低级了。"
+      ]
+    },
+    "n_clips": 35,
+    "review_evidence": {
+      "votes": [
+        "电视剧《致青春》（2016年剧版，安徽卫视海豚第一剧场播出）",
+        "电视剧《致青春》（2016年剧版，安徽卫视海豚第一剧场播出）"
+      ],
+      "reasons": [
+        "2/2 票选中「电视剧《致青春》（2016年剧版，安徽卫视海豚第一剧场播出）」，且与既有通道一致"
+      ]
+    }
+  },
+  "cs2_video_0014": {
+    "family_id": "cs2_video_0014",
+    "category": "film_or_tv",
+    "source": "电影《动物世界》（2018）",
+    "confidence": "high",
+    "verified_confidence": "high",
+    "agreement": false,
+    "multi_story": false,
+    "review_status": "resolved_by_human",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [],
+    "cast_on_screen": [],
+    "candidates": [
+      {
+        "source": "动物世界 (2018)",
+        "why_not": "画面中的年轻男演员并非李易峰，且帧1的电玩城场景在《动物世界》中未出现，无法确认是同一部作品"
+      },
+      {
+        "source": "涉过愤怒的海 (2023)",
+        "why_not": "帧2-4中脸上带伤、脖子有纹身的年轻男演员疑似张宥浩，但该片并无赌场与‘盲比’相关的剧情，无法匹配台词"
+      }
+    ],
+    "confidence_reasons": [
+      "人工逐片段复核确认"
+    ],
+    "passes": [
+      {
+        "source": "unknown",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "电影《动物世界》（2018）",
+        "category": "film_or_tv"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧1：戴圆框眼镜、穿深灰西装并佩戴方巾的男子，背景为电玩城",
+        "帧2-4：年轻男子脸上有多处划伤，脖子左侧有纹身，穿格子衬衫与军绿色外套，背景为复古赌场或宴会厅",
+        "所有画面均带有中英双语字幕，呈电影质感"
+      ],
+      "text": [
+        "台词涉及‘牌型’、‘盲比’、‘赢的机会’等扑克/赌博术语",
+        "台词：‘这么想我呀，看见我激动的犯病啦？’附带英文翻译 ‘Are you daydreaming again?’"
+      ]
+    },
+    "n_clips": 33,
+    "review_evidence": {
+      "human_verified": true,
+      "note": ""
+    }
+  },
+  "cs2_video_0015": {
+    "family_id": "cs2_video_0015",
+    "category": "film_or_tv",
+    "source": "电影《唐人街探案》（2015）",
+    "confidence": "high",
+    "verified_confidence": "medium",
+    "agreement": false,
+    "multi_story": false,
+    "review_status": "resolved_by_vote",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "王宝强",
+      "肖央",
+      "张子枫"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "肖央",
+        "frame": 1,
+        "cue": "穿花衬衫外搭黑马甲，坐在办公桌前，脸型与发型为肖央"
+      },
+      {
+        "name": "王宝强",
+        "frame": 3,
+        "cue": "卷发、皮肤黝黑，军绿色外套配项链，是王宝强饰演唐仁的典型造型"
+      },
+      {
+        "name": "张子枫",
+        "frame": 4,
+        "cue": "病床上黑长直发、粉色病号服，面部特征为张子枫饰演的思诺"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "电影《误杀》（2019）",
+        "why_not": "《误杀》虽由肖央主演，但画面中张子枫病床结尾、王宝强唐仁造型与《误杀》演员阵容和场景不符"
+      },
+      {
+        "source": "电影《唐人街探案2》（2018）",
+        "why_not": "病床黑发女孩与台词是第一部思诺结尾标志性画面，第二部没有这一段落"
+      }
+    ],
+    "confidence_reasons": [
+      "两次独立判定给出的来源不一致，需家族级复核"
+    ],
+    "passes": [
+      {
+        "source": "电影《唐人街探案》（2015）",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "电影《唐人街探案2》(2018)",
+        "category": "film_or_tv"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧1肖央饰演坤泰在警局办公桌前",
+        "帧3王宝强饰演唐仁的卷发、军绿色外套、项链造型",
+        "帧4张子枫饰演思诺在病床上的结尾笑"
+      ],
+      "text": [
+        "台词“据我推测应该是送她的同伙杀人越货。”",
+        "台词“恶人是不是该这么笑，哈哈哈”与思诺结尾台词对应"
+      ]
+    },
+    "n_clips": 41,
+    "review_evidence": {
+      "votes": [
+        "电影《唐人街探案》（2015）",
+        "电影《唐人街探案》（2015）"
+      ],
+      "reasons": [
+        "2/2 票选中「电影《唐人街探案》（2015）」，且与既有通道一致"
+      ]
+    }
+  },
+  "cs2_video_0016": {
+    "family_id": "cs2_video_0016",
+    "category": "film_or_tv",
+    "source": "电影《夏洛特烦恼》(2015)",
+    "confidence": "high",
+    "verified_confidence": "medium",
+    "agreement": false,
+    "multi_story": false,
+    "review_status": "resolved_by_vote",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "艾伦",
+      "马丽",
+      "乔杉"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "乔杉",
+        "frame": 1,
+        "cue": "平头圆脸，小眼睛，穿粉白几何图案衬衫，在紫色帷幔和白色树枝装饰前说话"
+      },
+      {
+        "name": "艾伦",
+        "frame": 2,
+        "cue": "偏分发型，穿红白耐克连帽卫衣，坐姿女性化，表情夸张，背景有操场学生"
+      },
+      {
+        "name": "乔杉",
+        "frame": 3,
+        "cue": "三七分发型，圆脸，穿黑色外套内搭黑衬衫，坐在碎花沙发上说话"
+      },
+      {
+        "name": "马丽",
+        "frame": 4,
+        "cue": "短发，蓝绿色上衣配围巾，神情悲伤，在暗光下说话"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "《温暖的抱抱》（2020）",
+        "why_not": "该片虽有乔杉、马丽、艾伦出演，但帧1台词与造型不符，且‘气死老娘了’等台词是《羞羞的铁拳》中互换身体后的标志性桥段"
+      },
+      {
+        "source": "《夏洛特烦恼》（2015）",
+        "why_not": "该片为沈腾、马丽主演，但帧1和帧3是乔杉，且艾伦在片中饰演大春，没有红白卫衣操场说‘气死老娘了’的桥段"
+      }
+    ],
+    "confidence_reasons": [
+      "两次独立判定给出的来源不一致，需家族级复核"
+    ],
+    "passes": [
+      {
+        "source": "《羞羞的铁拳》（2017）",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "电影《夏洛特烦恼》(2015)",
+        "category": "film_or_tv"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧1和帧3为乔杉，其圆脸、小眼睛、平头/三七分是其特征；帧1穿粉色几何图案衬衫，帧3坐碎花沙发，符合《羞羞的铁拳》中马东的造型",
+        "帧2为艾伦，穿红白耐克卫衣，女性化坐姿和表情，对应《羞羞的铁拳》中马小灵魂进入艾迪生身体后的表演",
+        "帧4为马丽，短发、围巾，表情悲伤，是《羞羞的铁拳》中马小的常见造型"
+      ],
+      "text": [
+        "台词‘讨厌就不愿意和你们这些男孩玩，气死老娘了’是《羞羞的铁拳》中艾伦饰演的艾迪生（马小灵魂）的经典台词",
+        "台词‘你为了让我戒烟，把家里所有的打火机都藏在暖气片后面’是马东与马小的对话，出现在《羞羞的铁拳》",
+        "台词‘再后来呢，你就成了大明星了，我也就不敢再喜欢你了’对应《羞羞的铁拳》中马小对艾迪生的感情线"
+      ]
+    },
+    "n_clips": 47,
+    "review_evidence": {
+      "votes": [
+        "电影《夏洛特烦恼》(2015)",
+        "电影《夏洛特烦恼》(2015)"
+      ],
+      "reasons": [
+        "2/2 票选中「电影《夏洛特烦恼》(2015)」，且与既有通道一致"
+      ]
+    }
+  },
+  "cs2_video_0017": {
+    "family_id": "cs2_video_0017",
+    "category": "film_or_tv",
+    "source": "电影《无问西东》（2018）",
+    "confidence": "high",
+    "verified_confidence": "high",
+    "agreement": false,
+    "multi_story": false,
+    "review_status": "resolved_by_human",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "钟心",
+      "黄凯"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "徐晓璐",
+        "frame": 1,
+        "cue": "圆脸、大眼睛、左脸颊有痣，穿蓝色高领毛衣"
+      },
+      {
+        "name": "徐晓璐",
+        "frame": 3,
+        "cue": "扎双麻花辫、粉色衬衫，面部特征与帧1一致"
+      },
+      {
+        "name": "李健",
+        "frame": 2,
+        "cue": "方脸、高颧骨、深邃眼睛，穿蓝色夹克"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "功勋之无名英雄于敏",
+        "why_not": "该单元主角为雷佳音饰演的于敏，倪妮饰演其妻，画面中演员脸型不符；且无四胞胎情节。"
+      },
+      {
+        "source": "国家命运",
+        "why_not": "该剧为2012年作品，主演谢钢、刘劲等，画面中的年轻演员与主演不符。"
+      }
+    ],
+    "confidence_reasons": [
+      "人工逐片段复核确认"
+    ],
+    "passes": [
+      {
+        "source": "激情的岁月 (2019)",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "战火中的青春（我们的西南联大）2023",
+        "category": "film_or_tv"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧1：女性短发/扎发，穿蓝色高领毛衣，圆脸，左脸颊有痣。",
+        "帧2：男性短发，穿蓝色夹克，方脸，高颧骨。",
+        "帧3：女性扎双麻花辫，穿粉色衬衫，面部特征与帧1一致。",
+        "帧4：戴眼镜中年男性穿西装，坐在车内。",
+        "画面比例宽银幕，色调偏年代感。"
+      ],
+      "text": [
+        "台词：B超超出来说是四胞胎，县城的医院说只能来北京生，我们那儿生不了，没这技术。（暗示钟心怀四胞胎，需去北京生产）",
+        "台词：校长，我自己的事情了了，我现在可以去九所工作了。（九所即核武器研究所，黄凯要去九所工作）",
+        "台词：我没有，她们胡说，我给谁写呀？（钟心被冤枉写情书）",
+        "台词：说什么呢你，再苦也要去，没有你李叔叔，我和你妈早死了边疆。（老辈人教育子女感恩并去边疆）"
+      ]
+    },
+    "n_clips": 19,
+    "review_evidence": {
+      "human_verified": true,
+      "note": ""
+    }
+  },
+  "cs2_video_0018": {
+    "family_id": "cs2_video_0018",
+    "category": "film_or_tv",
+    "source": "电影《流浪地球》（2019）",
+    "confidence": "high",
+    "verified_confidence": "high",
+    "agreement": true,
+    "multi_story": false,
+    "review_status": "not_required",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "雷佳音（饰一哥）",
+      "吴孟达（饰韩子昂）",
+      "李光洁（饰王磊）",
+      "屈楚萧（饰刘启）"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "吴孟达",
+        "frame": 2,
+        "cue": "满头白发、灰白胡须、半框眼镜，穿红黑相间外骨骼防护服，面部特征与吴孟达一致"
+      },
+      {
+        "name": "李光洁",
+        "frame": 3,
+        "cue": "黑框眼镜、短发，穿重型外骨骼宇航服，肩部有摄像头设备，脸型与李光洁一致"
+      },
+      {
+        "name": "雷佳音",
+        "frame": 1,
+        "cue": "花衬衫、粗金链子、油头，在地下城/监狱场景中喊叫，五官与雷佳音一致"
+      },
+      {
+        "name": "屈楚萧",
+        "frame": 4,
+        "cue": "短发、胡茬、侧脸，舱内场景中带笑，面部特征与屈楚萧一致"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "电影《流浪地球2》（2023）",
+        "why_not": "韩子昂（吴孟达）未以本人在正片中出镜，且李光洁、屈楚萧在该部中的造型与此处画面不符；画面中吴孟达本人出镜，指向第一部。"
+      },
+      {
+        "source": "电影《上海堡垒》（2019）",
+        "why_not": "该片没有‘火石’这一核心设定，也无吴孟达、李光洁等卡司，台词与人物关系不符。"
+      },
+      {
+        "source": "电影《独行月球》（2022）",
+        "why_not": "该片不含‘火石’与‘13个月专业训练安装火石’设定，画面中吴孟达、李光洁等演员未出现。"
+      }
+    ],
+    "confidence_reasons": [
+      "4 名卡司在画面上被对上",
+      "4 帧互证，且备选均已排除"
+    ],
+    "passes": [
+      {
+        "source": "电影《流浪地球》（2019）",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "电影《流浪地球》（2019）",
+        "category": "film_or_tv"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧1：雷佳音饰演的一哥在地下城/监狱场景中穿花衬衫、戴粗金链子，情绪激动喊叫，画面带中英双语字幕。",
+        "帧2：吴孟达饰演的韩子昂穿红色外骨骼防护服，戴半框眼镜，灰白胡须，身处科幻地下城/空间站环境。",
+        "帧3：李光洁饰演的王磊穿重型外骨骼宇航服，肩部固定摄像头设备，戴黑框眼镜，处于科幻工业舱内。",
+        "帧4：屈楚萧饰演的刘启侧脸近景，短发胡茬，位于科幻舱内，画面显示人物对话情境。",
+        "多帧呈现统一的高概念科幻世界观：地下城、重型防护服/外骨骼、火石核心道具、双语字幕。"
+      ],
+      "text": [
+        "给我弄死他",
+        "闭嘴，不是来抓你的。",
+        "熟练的安装火石最起码要经过13个月的专业训练",
+        "可是现在你已经长大成人了"
+      ]
+    },
+    "n_clips": 12,
+    "retrieval_verification": {
+      "status": "ok",
+      "verdict": "confirm",
+      "agree": true,
+      "pipeline_source": "电影《流浪地球》（2019）",
+      "judged_source": "电影《流浪地球》（2019）",
+      "reason": "检索证据显示，《流浪地球》演员包括吴孟达、屈楚萧、李光洁、雷佳音等；其中萌娘百科角色表明确列出吴孟达饰韩子昂、屈楚萧饰刘启、李光洁饰王磊，且百度百科词条说明《流浪地球》由屈楚萧、李光洁、吴孟达、赵今麦等领衔主演，与画面中的演员相符。候选中的《流浪地球2》演员以吴京、刘德华、李雪健、沙溢等为主，《上海堡垒》由鹿晗、舒淇主演，均与画面无关。",
+      "queries": [
+        "电影《流浪地球》 演员表 角色",
+        "电影《流浪地球2》 演员表 角色",
+        "电影《上海堡垒》 演员表 角色",
+        "吴孟达 演员 饰演 作品"
+      ]
+    }
+  },
+  "cs2_video_0019": {
+    "family_id": "cs2_video_0019",
+    "category": "film_or_tv",
+    "source": "电影《色，戒》（2007，李安导演）",
+    "confidence": "high",
+    "verified_confidence": "high",
+    "agreement": true,
+    "multi_story": false,
+    "review_status": "not_required",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "梁朝伟（易先生）",
+      "汤唯（王佳芝）"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "梁朝伟",
+        "frame": 2,
+        "cue": "侧脸特写，浓眉，眼含泪光，穿深色立领上衣，神情忧郁"
+      },
+      {
+        "name": "汤唯",
+        "frame": 3,
+        "cue": "齐肩黑发，脸型圆润，穿深色高领毛衣，说台词时表情带不屑"
+      },
+      {
+        "name": "汤唯",
+        "frame": 4,
+        "cue": "穿米色风衣，系红棕色围巾，站在门框内，神情平静"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "《阮玲玉》（1991）",
+        "why_not": "画面中的男演员是梁朝伟而非梁家辉，且《阮玲玉》中无‘放下你的鞭子’话剧台词场景"
+      },
+      {
+        "source": "《半生缘》（1997）",
+        "why_not": "演员为黎明、吴倩莲，与画面中的梁朝伟、汤唯不符，且无相关台词证据"
+      }
+    ],
+    "confidence_reasons": [
+      "3 名卡司在画面上被对上",
+      "3 帧互证，且备选均已排除"
+    ],
+    "passes": [
+      {
+        "source": "电影《色，戒》（2007，李安导演）",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "色，戒 (2007)",
+        "category": "film_or_tv"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧2：梁朝伟侧脸特写，与《色，戒》中易先生在日式酒馆听歌落泪的造型一致",
+        "帧3：汤唯说‘哼，放下你的鞭子’，对应《色，戒》中王佳芝演话剧《放下你的鞭子》的舞台场景",
+        "帧4：汤唯穿风衣围巾，符合《色，戒》中王佳芝在上海的造型"
+      ],
+      "text": [
+        "台词‘哼，放下你的鞭子’是话剧《放下你的鞭子》中的台词，在《色，戒》中由王佳芝（汤唯）说出",
+        "台词‘最近我也很怕听这种音乐，一听鼻子就酸’对应《色，戒》中易先生（梁朝伟）在日式酒馆听歌时的感慨",
+        "台词‘是我们自愿的，他把他的心交给他的梦，我把我的心交给他’符合《色，戒》中王佳芝对邝裕民的表白语境"
+      ]
+    },
+    "n_clips": 16,
+    "retrieval_verification": {
+      "status": "ok",
+      "verdict": "confirm",
+      "agree": true,
+      "pipeline_source": "电影《色，戒》（2007，李安导演）",
+      "judged_source": "电影《色，戒》（2007，李安导演）",
+      "reason": "外部证据（维基百科、百度百科、豆瓣演职员表）一致显示梁朝伟饰易默成（易先生）、汤唯饰王佳芝／麦太太，与画面上可辨认的梁朝伟（帧2）、汤唯（帧3、帧4）完全吻合；且导演为李安、2007年上映，与当前判定作品信息一致。候选清单中的《阮玲玉》由张曼玉主演、无梁朝伟/汤唯，其余候选亦无对应卡司证据，故维持当前判定。",
+      "queries": [
+        "电影《色，戒》 演员表 角色",
+        "色，戒 演员表 角色",
+        "《阮玲玉》 演员表 角色",
+        "梁朝伟 演员 饰演 作品"
+      ]
+    }
+  },
+  "cs2_video_0020": {
+    "family_id": "cs2_video_0020",
+    "category": "film_or_tv",
+    "source": "电影《狗十三》（2018，曹保平）",
+    "confidence": "high",
+    "verified_confidence": "high",
+    "agreement": false,
+    "multi_story": false,
+    "review_status": "resolved_by_human",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "李玩（张雪迎饰）"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "张雪迎",
+        "frame": 1,
+        "cue": "短发、红黑格子衬衫、内双眼型与面部轮廓，符合张雪迎在《狗十三》中李玩的造型"
+      },
+      {
+        "name": "张雪迎",
+        "frame": 4,
+        "cue": "马尾、蓝白相间校服外套、车内近景，面部特征与帧1一致，应为同一演员"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "《嘉年华》(2017)",
+        "why_not": "主演文淇/周美君，画面女孩脸型、五官与文淇或周美君不符，且未见海边/旅馆等标志场景"
+      },
+      {
+        "source": "《黑处有什么》(2015)",
+        "why_not": "主演苏晓彤面部更圆、年代造型不同，画面中的红格子衬衫与车内校服场景无法对应其剧情"
+      },
+      {
+        "source": "《过春天》(2018)",
+        "why_not": "主演黄尧脸型与年龄感不同，剧情核心为跨境学童/水货，与“天文组”“你们根本没有找过”等台词不匹配"
+      }
+    ],
+    "confidence_reasons": [
+      "人工逐片段复核确认"
+    ],
+    "passes": [
+      {
+        "source": "电影《狗十三》（2018年上映，曹保平导演）",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "你好，旧时光 (2017)",
+        "category": "film_or_tv"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "画面为中英双语字幕的剧情片质感",
+        "帧1-3中女孩穿红黑格子衬衫，在室内与人对白，台词反复围绕选择与追问",
+        "帧4中女孩扎马尾、穿蓝白校服坐在车内，面部特征与前三帧一致",
+        "无综艺花字、台标或短剧字幕包装"
+      ],
+      "text": [
+        "台词提到“天文组好像没有我们班同学”，对应校园兴趣小组语境",
+        "台词“你们根本没有找过，对不对？”是电影《狗十三》中李玩对家人未认真找狗的质问",
+        "台词“红色的也好看呀，但是要是买了红的，我肯定也会后悔，对吧？”符合片中李玩与家人互动语境"
+      ]
+    },
+    "n_clips": 13,
+    "review_evidence": {
+      "human_verified": true,
+      "note": ""
+    }
+  },
+  "cs2_video_0021": {
+    "family_id": "cs2_video_0021",
+    "category": "film_or_tv",
+    "source": "红海行动 (2018)",
+    "confidence": "high",
+    "verified_confidence": "high",
+    "agreement": true,
+    "multi_story": false,
+    "review_status": "not_required",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "杨锐",
+      "顾顺",
+      "罗星"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "张译",
+        "frame": 1,
+        "cue": "蓝色数码迷彩军帽，中校军衔，面部有胡茬，眉眼与张译一致"
+      },
+      {
+        "name": "黄景瑜",
+        "frame": 2,
+        "cue": "黄色飞行员墨镜，黑色战术背心，短发，面部轮廓与黄景瑜一致"
+      },
+      {
+        "name": "黄景瑜",
+        "frame": 3,
+        "cue": "短寸头，军绿色外套，侧脸轮廓与黄景瑜一致"
+      },
+      {
+        "name": "黄景瑜",
+        "frame": 4,
+        "cue": "戴战术头盔，面部泥污，正脸确认黄景瑜"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "蛟龙行动 (2025)",
+        "why_not": "该片主演为黄轩、于适等，无张译、黄景瑜出演对应角色，且台词与场景不符"
+      },
+      {
+        "source": "红海行动电视剧版",
+        "why_not": "不存在电视剧版，画面为电影宽银幕质感，演员为电影版阵容"
+      }
+    ],
+    "confidence_reasons": [
+      "4 名卡司在画面上被对上",
+      "4 帧互证，且备选均已排除"
+    ],
+    "passes": [
+      {
+        "source": "红海行动 (2018)",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "电影《红海行动》（2018）",
+        "category": "film_or_tv"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧1：张译穿海军蓝色数码迷彩，戴军帽，肩章两杠三星，属蛟龙突击队队长造型",
+        "帧2：黄景瑜戴黄色飞行员墨镜，穿黑色战术背心，背景为海面，符合《红海行动》狙击手顾顺形象",
+        "帧3：黄景瑜短发，穿军绿色外套，沙漠背景，与《红海行动》中顾顺造型一致",
+        "帧4：黄景瑜戴战术头盔，面部有泥污，穿迷彩作战服，为《红海行动》中顾顺的战场造型"
+      ],
+      "text": [
+        "杨瑞（应为杨锐），我们还剩十分钟就要撤离",
+        "你能跟着罗星，说明你有两下",
+        "人救了，可是家没了",
+        "如果要救那么多人走的话，就不可能原路返回了。"
+      ]
+    },
+    "n_clips": 11
+  },
+  "cs2_video_0022": {
+    "family_id": "cs2_video_0022",
+    "category": "film_or_tv",
+    "source": "电影《解忧杂货店》（2017）",
+    "confidence": "high",
+    "verified_confidence": "high",
+    "agreement": false,
+    "multi_story": false,
+    "review_status": "resolved_by_human",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "荣梓杉",
+      "张颂文",
+      "刘琳",
+      "王景春"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "荣梓杉",
+        "frame": 1,
+        "cue": "少年，黑色短发，穿绿色连帽卫衣，低头沉思，脸型清瘦，符合荣梓杉在《隐秘的角落》中朱朝阳的造型"
+      },
+      {
+        "name": "王景春",
+        "frame": 2,
+        "cue": "中年男子，蓄须，穿灰色衬衫，脸型圆润，双眼皮，眼袋明显，符合王景春在《隐秘的角落》中老陈的造型"
+      },
+      {
+        "name": "张颂文",
+        "frame": 3,
+        "cue": "中年男子，无胡须，穿格子衬衫，坐在椅子上，脸型圆润，嘴唇厚，符合张颂文在《隐秘的角落》中朱永平的造型"
+      },
+      {
+        "name": "刘琳",
+        "frame": 4,
+        "cue": "短发女性，戴深色帽子，眼睛大，双眼皮，表情激动，符合刘琳在《隐秘的角落》中周春红的造型"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "地久天长",
+        "why_not": "王景春虽在其中有类似蓄须造型，但该片无张颂文、刘琳，且帧3‘一直给你留着间卧室’与《隐秘的角落》朱永平台词高度吻合"
+      },
+      {
+        "source": "沉默的真相",
+        "why_not": "演员阵容不含王景春、张颂文、刘琳，且画面中少年与家庭戏剧情不符"
+      }
+    ],
+    "confidence_reasons": [
+      "人工逐片段复核确认"
+    ],
+    "passes": [
+      {
+        "source": "隐秘的角落 (2020)",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "unknown",
+        "category": "unknown"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧1：少年穿绿色连帽卫衣，造型与《隐秘的角落》朱朝阳一致",
+        "帧2：王景春蓄须灰衬衫，符合老陈形象",
+        "帧3：张颂文格子衬衫坐家中，背景有水果海报和日历，符合朱永平家中场景",
+        "帧4：刘琳短发戴深色帽子，表情激动，符合周春红造型"
+      ],
+      "text": [
+        "帧2台词‘我们是不懂，可我知道你说的比唱的好听’为老陈对年轻人所说",
+        "帧3台词‘不是跟你说过吗？一直给你留着间卧室’是朱永平对朱朝阳的典型台词",
+        "帧4台词‘你说你想怎么样？我们俩都陪你，行吗？你说’是周春红对朱朝阳说的经典对白",
+        "帧1台词‘我没什么可以坚持的，也没什么要放弃的’符合朱朝阳的内心独白风格"
+      ]
+    },
+    "n_clips": 22,
+    "review_evidence": {
+      "human_verified": true,
+      "note": ""
+    }
+  },
+  "cs2_video_0023": {
+    "family_id": "cs2_video_0023",
+    "category": "film_or_tv",
+    "source": "电影《超时空同居》（2018）",
+    "confidence": "high",
+    "verified_confidence": "high",
+    "agreement": false,
+    "multi_story": false,
+    "review_status": "resolved_by_human",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "李小冉",
+      "李乃文",
+      "周奇"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "李小冉",
+        "frame": 1,
+        "cue": "短发，戴金色耳坠，穿绿色运动外套白领，表情关切"
+      },
+      {
+        "name": "李小冉",
+        "frame": 4,
+        "cue": "穿米色高领毛衣，哭泣，脸型瘦长，双眼皮"
+      },
+      {
+        "name": "周奇",
+        "frame": 2,
+        "cue": "年轻男子，脸型较长，穿黄色格子衬衫，发型偏厚"
+      },
+      {
+        "name": "李乃文",
+        "frame": 3,
+        "cue": "中年男子，脸型长，穿黄色T恤内搭红领，手拿盘子吃花生米"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "小欢喜",
+        "why_not": "画面中无李小冉、李乃文、周奇等演员，场景和台词风格不符"
+      },
+      {
+        "source": "如果奔跑是我的人生",
+        "why_not": "主演陈小艺、许娣等面孔与帧中人物不符"
+      }
+    ],
+    "confidence_reasons": [
+      "人工逐片段复核确认"
+    ],
+    "passes": [
+      {
+        "source": "我们的日子 (2023)",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "电影《父子雄兵》（2017）",
+        "category": "film_or_tv"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧1和帧4均为李小冉，短发，绿色运动外套/米色高领毛衣，符合《我们的日子》中刘淑霞的造型",
+        "帧2为周奇，黄色格子衬衫，符合《我们的日子》中王明中的青年造型",
+        "帧3为李乃文，黄色T恤内搭红领，符合《我们的日子》中王宪平的居家造型"
+      ],
+      "text": [
+        "台词“就你这脸型得多笑，不然就更长了”与刘淑霞调侃儿子王明中脸长的剧情吻合",
+        "台词“你后来都近视了你知道吗。我不喜欢看你戴眼镜”对应刘淑霞对王明中近视的抱怨",
+        "台词“我先来的，我比你早20年就住这了”与王明中与妹妹争抢的语境相符"
+      ]
+    },
+    "n_clips": 64,
+    "review_evidence": {
+      "human_verified": true,
+      "note": ""
+    }
+  },
+  "cs2_video_0024": {
+    "family_id": "cs2_video_0024",
+    "category": "film_or_tv",
+    "source": "电影《银河补习班》(2019)",
+    "confidence": "high",
+    "verified_confidence": "medium",
+    "agreement": false,
+    "multi_story": false,
+    "review_status": "resolved_by_vote",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "邓超",
+      "白宇",
+      "任素汐"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "邓超",
+        "frame": 1,
+        "cue": "短发、白T恤，面部特征与邓超一致，在窗边手扶地球仪"
+      },
+      {
+        "name": "邓超",
+        "frame": 2,
+        "cue": "同一演员，穿米色衬衫，在贴满学生照片的墙前质问"
+      },
+      {
+        "name": "任素汐",
+        "frame": 3,
+        "cue": "卷发、紫高领毛衣、棕色马甲，面部特征疑似任素汐，情绪激动"
+      },
+      {
+        "name": "白宇",
+        "frame": 4,
+        "cue": "穿白色宇航服，戴头盔，面容为白宇，在沙漠航天场景中"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "其他航天题材影视",
+        "why_not": "画面中的地球仪、学校照片墙、宇航服及台词均与《银河补习班》剧情完全吻合，无其他版本可能"
+      }
+    ],
+    "confidence_reasons": [
+      "两次独立判定给出的来源不一致，需家族级复核"
+    ],
+    "passes": [
+      {
+        "source": "电影《银河补习班》(2019)",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "地久天长 (2019)",
+        "category": "film_or_tv"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧1：家中窗边，地球仪，男子制作生日礼物",
+        "帧2：贴满学生照片的墙面，男子质问升学率",
+        "帧3：昏暗室内，女子情绪激动质问",
+        "帧4：沙漠中穿宇航服的男子，背景有火箭或返回舱"
+      ],
+      "text": [
+        "亲自为儿子做的生日礼物",
+        "而你们只在乎升学率，那些落后的孩子呢？",
+        "爸，对不起。"
+      ]
+    },
+    "n_clips": 116,
+    "review_evidence": {
+      "votes": [
+        "电影《银河补习班》(2019)",
+        "电影《银河补习班》(2019)"
+      ],
+      "reasons": [
+        "2/2 票选中「电影《银河补习班》(2019)」，且与既有通道一致"
+      ]
+    }
+  },
+  "cs2_video_0025": {
+    "family_id": "cs2_video_0025",
+    "category": "film_or_tv",
+    "source": "电影《唐人街探案2》（2018）",
+    "confidence": "high",
+    "verified_confidence": "high",
+    "agreement": true,
+    "multi_story": false,
+    "review_status": "not_required",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "秦风（刘昊然）",
+      "唐仁（王宝强）",
+      "陆国富（王迅）"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "刘昊然（饰 秦风）",
+        "frame": 1,
+        "cue": "白衬衫、黑领带、白色耳机挂脖，齐刘海年轻男性；画面覆盖片尾发行人员字幕"
+      },
+      {
+        "name": "刘昊然（饰 秦风）",
+        "frame": 2,
+        "cue": "同款白衬衫黑领带与耳机，背景有中式书法；台词“你会说中文”"
+      },
+      {
+        "name": "王宝强（饰 唐仁）",
+        "frame": 3,
+        "cue": "卷发、胡茬、绿色外套，表情激动；台词“我警告你不要抢我台词哦”"
+      },
+      {
+        "name": "王迅（饰 陆国富）",
+        "frame": 4,
+        "cue": "卷发、金牙、项链、绿色衬衫，笑脸；台词“先听好消息啦”"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "电影《唐人街探案》（2015）",
+        "why_not": "该部主要剧情在曼谷，尚未以“犯罪大师”APP作为核心设定介绍；画面中刘昊然造型与王迅角色都与《唐探2》更吻合"
+      },
+      {
+        "source": "电影《唐人街探案3》（2021）",
+        "why_not": "《唐探3》主要场景在东京，本家族画面中的纽约相关造型、台词与犯罪大师介绍更接近《唐探2》"
+      },
+      {
+        "source": "网剧《唐人街探案》（2020）",
+        "why_not": "网剧版主演阵容不同，刘昊然、王宝强、王迅同框且出现“犯罪大师”介绍的组合指向电影《唐探2》"
+      }
+    ],
+    "confidence_reasons": [
+      "4 名卡司在画面上被对上",
+      "4 帧互证，且备选均已排除"
+    ],
+    "passes": [
+      {
+        "source": "电影《唐人街探案2》（2018）",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "唐人街探案2 (2018)",
+        "category": "film_or_tv"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧1-2为刘昊然饰秦风，白衬衫、黑领带、白色耳机挂脖；帧1叠加“DISTRIBUTION MANAGERS 总发行”等片尾字幕",
+        "帧3为王宝强饰唐仁的卷发、胡茬、绿色外套造型",
+        "帧4为王迅饰陆国富的卷发、金牙、项链造型"
+      ],
+      "text": [
+        "台词“很多人在上面上传真实案件供大家探讨，许多国家地区的破案率，因为这软件大大提升”对应《唐探2》“犯罪大师”APP设定",
+        "台词“你会说中文”“我警告你不要抢我台词哦”“先听好消息啦”为唐仁/秦风的喜剧对白"
+      ]
+    },
+    "n_clips": 55
+  },
+  "cs2_video_0026": {
+    "family_id": "cs2_video_0026",
+    "category": "film_or_tv",
+    "source": "电影《我不是药神》（2018）",
+    "confidence": "medium",
+    "verified_confidence": "medium",
+    "agreement": false,
+    "multi_story": false,
+    "review_status": "resolved_by_vote",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "程勇",
+      "徐峥"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "徐峥",
+        "frame": 3,
+        "cue": "面部特写，浓眉、双眼皮、鼻宽、胡茬，与徐峥在《我不是药神》中程勇的落魄造型高度一致"
+      },
+      {
+        "name": "徐峥",
+        "frame": 1,
+        "cue": "长发凌乱，穿军绿色夹克，侧脸轮廓与徐峥相符"
+      },
+      {
+        "name": "徐峥",
+        "frame": 4,
+        "cue": "穿橙色马甲，坐在车内，面部特征与徐峥一致"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "其他医疗题材电影或翻拍版本",
+        "why_not": "台词（程小澍、救白血病人、拼死带药）与《我不是药神》完全对应，且画面为电影质感，无其他版本可匹配此卡司与场景"
+      }
+    ],
+    "confidence_reasons": [
+      "两次独立判定给出的来源不一致，需家族级复核"
+    ],
+    "passes": [
+      {
+        "source": "电影《我不是药神》（2018）",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "我不是药神（Dying to Survive, 2018）",
+        "category": "film_or_tv"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧1：办公室场景，穿军绿夹克的长发男子（徐峥饰程勇）情绪激动地争吵",
+        "帧2：昏暗室内，同一男子痛哭流涕，面部特征与徐峥一致",
+        "帧3：面部特写，男子说出台词，特征与徐峥在《我不是药神》中的造型吻合",
+        "帧4：男子穿橙色马甲坐在车内，对警察说话，符合电影结尾程勇被押送时的场景"
+      ],
+      "text": [
+        "台词：“我告诉你，我是程小鹏亲爹，你别想把他带到国外去”（对应程勇对前妻的台词，名字为音近错误）",
+        "台词：“我上有老下有小，我被抓进去他们怎么办？”",
+        "台词：“再说了，还不是我拼死把药带回来的”",
+        "台词：“我这两年救的白血病人没有1000有500吧，这也算积德行善了吧？”",
+        "台词：“跟小澍说，他爸爸不是坏人。”"
+      ]
+    },
+    "n_clips": 25,
+    "review_evidence": {
+      "votes": [
+        "电影《我不是药神》（2018）",
+        "电影《我不是药神》（2018）"
+      ],
+      "reasons": [
+        "2/2 票选中「电影《我不是药神》（2018）」，且与既有通道一致"
+      ]
+    },
+    "retrieval_verification": {
+      "status": "ok",
+      "verdict": "confirm",
+      "agree": true,
+      "pipeline_source": "电影《我不是药神》（2018）",
+      "judged_source": "电影《我不是药神》（2018）",
+      "reason": "画面可辨认演员为徐峥（帧1、3、4），外部检索到的百度百科与维基百科演员表均明确记载徐峥在《我不是药神》中饰演主角程勇，演员与作品完全对应；检索证据未指向候选清单中的其他作品。",
+      "queries": [
+        "电影《我不是药神》 演员表 角色",
+        "我不是药神 演员表 角色",
+        "其他医疗题材电影或翻拍版本 演员表 角色",
+        "徐峥 演员 饰演 作品"
+      ]
+    }
+  },
+  "cs2_video_0027": {
+    "family_id": "cs2_video_0027",
+    "category": "film_or_tv",
+    "source": "电影《活着》（1994，张艺谋；葛优饰福贵、巩俐饰家珍）",
+    "confidence": "high",
+    "verified_confidence": "high",
+    "agreement": true,
+    "multi_story": false,
+    "review_status": "resolved_by_human",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "葛优（徐福贵）",
+      "巩俐（陈家珍）"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "陈创",
+        "frame": 2,
+        "cue": "戴解放帽、穿旧棉袄，脸型瘦长、小眼睛，与陈创在《福贵》中造型吻合"
+      },
+      {
+        "name": "未知",
+        "frame": 1,
+        "cue": "中年圆脸男子，穿中式对襟衫，台词提及“福贵少爷”"
+      },
+      {
+        "name": "未知",
+        "frame": 3,
+        "cue": "穿蓝色中山装、戴帽、胸前像章，文革时期造型"
+      },
+      {
+        "name": "未知",
+        "frame": 4,
+        "cue": "圆脸小男孩，穿棕色灯芯绒外套，叫“姥爷”"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "电影《活着》（1994年）",
+        "why_not": "主演葛优形象与画面中人物不符，且电影中福贵未当老师，无对应教室场景"
+      },
+      {
+        "source": "话剧《活着》或其他改编",
+        "why_not": "画面风格为电视剧质感，非舞台录像"
+      }
+    ],
+    "confidence_reasons": [
+      "人工逐片段复核确认"
+    ],
+    "passes": [
+      {
+        "source": "电视剧《福贵》（2005年）",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "电视剧《福贵》（2005）",
+        "category": "film_or_tv"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧1：中式对襟衫男子，室内暖光，似赌场或宴席场景",
+        "帧2：黑板上写有粉笔字，男子戴解放帽穿旧棉袄，教室场景",
+        "帧3：蓝中山装、毛主席像章、主席画像，文革时期农村场景",
+        "帧4：儿童穿灯芯绒外套，老式家具，家庭场景"
+      ],
+      "text": [
+        "台词“要不福贵少爷你给露两声”直接点出主角福贵",
+        "台词“谁知道你们知道不知道啊”",
+        "台词“你待会儿也过去坐坐啊，别像前几回那样儿不理人家”",
+        "台词“姥爷，小弟什么时候长大呀？”"
+      ]
+    },
+    "n_clips": 49,
+    "review_evidence": {
+      "human_verified": true,
+      "note": "机器两次通道一致误判为电视剧《福贵》，人工复核纠正"
+    }
+  },
+  "cs2_video_0028": {
+    "family_id": "cs2_video_0028",
+    "category": "film_or_tv",
+    "source": "电影《湄公河行动》（2016）",
+    "confidence": "high",
+    "verified_confidence": "medium",
+    "agreement": false,
+    "multi_story": false,
+    "review_status": "resolved_by_vote",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "陈宝国",
+      "张涵予",
+      "彭于晏",
+      "柏华力·莫高彼斯彻"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "陈宝国",
+        "frame": 1,
+        "cue": "中老年男性，浓眉，穿警服（警号000001），办公室背景有国旗"
+      },
+      {
+        "name": "张涵予",
+        "frame": 2,
+        "cue": "短发，穿卡其色夹克，正脸，额头有皱纹"
+      },
+      {
+        "name": "彭于晏",
+        "frame": 4,
+        "cue": "短发有胡须，暗光下侧脸，戴项链"
+      },
+      {
+        "name": "柏华力·莫高彼斯彻",
+        "frame": 3,
+        "cue": "长发卷发、胡子、花衬衫，红色灯光下"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "电视剧《破冰行动》",
+        "why_not": "该剧没有陈宝国出演公安部长，且警号非000001，主角阵容不符"
+      },
+      {
+        "source": "电影《红海行动》",
+        "why_not": "该片为海军题材，无公安部部长角色，无上述台词与场景"
+      }
+    ],
+    "confidence_reasons": [
+      "两次独立判定给出的来源不一致，需家族级复核"
+    ],
+    "passes": [
+      {
+        "source": "电影《湄公河行动》（2016）",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "狂兽 (2017)",
+        "category": "film_or_tv"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧1：陈宝国穿警服，警号000001，背后有国旗，办公室场景",
+        "帧2：张涵予与彭于晏（背影）在废弃建筑中对话",
+        "帧4：彭于晏有胡须造型，暗光环境"
+      ],
+      "text": [
+        "你找了谁来负责调查组？",
+        "你是提供情报的，具体实施的是我。",
+        "我当然是嗅到钱老大你的钱味了。",
+        "要趁他还在拘留病房抓他出来。"
+      ]
+    },
+    "n_clips": 23,
+    "review_evidence": {
+      "votes": [
+        "电影《湄公河行动》（2016）",
+        "电影《湄公河行动》（2016）"
+      ],
+      "reasons": [
+        "2/2 票选中「电影《湄公河行动》（2016）」，且与既有通道一致"
+      ]
+    }
+  },
+  "cs2_video_0029": {
+    "family_id": "cs2_video_0029",
+    "category": "film_or_tv",
+    "source": "电影《烈火英雄》（2019）",
+    "confidence": "high",
+    "verified_confidence": "high",
+    "agreement": true,
+    "multi_story": false,
+    "review_status": "not_required",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "侯勇",
+      "杜江"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "侯勇",
+        "frame": 1,
+        "cue": "穿绿色军装，肩章有星徽，中年男性，短发，面部轮廓"
+      },
+      {
+        "name": "杜江",
+        "frame": 2,
+        "cue": "戴红色消防头盔，身穿消防战斗服，面部轮廓与眉眼"
+      },
+      {
+        "name": "杜江",
+        "frame": 3,
+        "cue": "戴红色消防头盔，侧脸，汗水与烟熏痕迹"
+      },
+      {
+        "name": "杜江",
+        "frame": 4,
+        "cue": "戴红色消防头盔，正面微笑，面部特征明显"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "电视剧《特勤精英》",
+        "why_not": "该剧无‘特勤一中队’在罐区攻坚的标志性台词，且画面中演员与《烈火英雄》阵容不符"
+      },
+      {
+        "source": "其他消防题材影视剧",
+        "why_not": "画面中出现的绿色军装退役对话与消防战斗服造型、‘特勤一中队’‘罐区’台词均指向《烈火英雄》"
+      }
+    ],
+    "confidence_reasons": [
+      "4 名卡司在画面上被对上",
+      "4 帧互证，且备选均已排除"
+    ],
+    "passes": [
+      {
+        "source": "电影《烈火英雄》（2019）",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "电影《烈火英雄》（2019）",
+        "category": "film_or_tv"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧1：穿绿色军装的年长男性，肩章有星徽，台词涉及退役",
+        "帧2-4：同一名消防员戴红色消防头盔、穿消防战斗服，在火场环境，头盔有照明灯和徽章"
+      ],
+      "text": [
+        "说你目前最好的选择是退役",
+        "特勤一中队，咱们就在这，打他个攻坚战",
+        "这是罐区，你找死呢",
+        "我就想活着出去见我老婆孩子"
+      ]
+    },
+    "n_clips": 26
+  },
+  "cs2_video_0030": {
+    "family_id": "cs2_video_0030",
+    "category": "film_or_tv",
+    "source": "电影《百鸟朝凤》（2016，吴天明；陶泽如饰焦三爷）",
+    "confidence": "high",
+    "verified_confidence": "high",
+    "agreement": false,
+    "multi_story": false,
+    "review_status": "resolved_by_human",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "陶泽如（焦三爷）"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "刘威",
+        "frame": 1,
+        "cue": "戴草帽，紫色衬衫，面部皱纹与笑容特征"
+      },
+      {
+        "name": "王雷",
+        "frame": 4,
+        "cue": "灰色polo衫，笑容，背景古城墙与现代建筑"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "白鹿原 (2017版电视剧)",
+        "why_not": "刘威在《白鹿原》中饰演鹿泰恒，但王雷未出演该剧；且帧4年轻男子与王雷高度相似，而《白鹿原》无对应角色，无法通过画面卡司互证。"
+      },
+      {
+        "source": "老农民 (2014版电视剧)",
+        "why_not": "主演为陈宝国、冯远征，无刘威与王雷，画面卡司不匹配。"
+      }
+    ],
+    "confidence_reasons": [
+      "人工逐片段复核确认"
+    ],
+    "passes": [
+      {
+        "source": "平凡的世界 (2015版电视剧)",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "电影《百鸟朝凤》（2016年上映，吴天明导演）",
+        "category": "film_or_tv"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧1：黄土高原背景，刘威饰孙玉厚戴草帽，穿紫色衬衫，符合《平凡的世界》中陕北农民造型。",
+        "帧4：王雷饰孙少安穿灰色polo衫，背景为西安古城墙与现代楼房，符合剧中角色进城或创业阶段场景。"
+      ],
+      "text": [
+        "起烟了，人肯定在家呢。",
+        "这活要是成了，了不得啊"
+      ]
+    },
+    "n_clips": 42,
+    "review_evidence": {
+      "human_verified": true,
+      "note": "P3 投票已定为百鸟朝凤，与人工复核一致"
+    }
+  },
+  "cs2_video_0031": {
+    "family_id": "cs2_video_0031",
+    "category": "film_or_tv",
+    "source": "《花木兰》（2009）",
+    "confidence": "high",
+    "verified_confidence": "high",
+    "agreement": false,
+    "multi_story": false,
+    "review_status": "resolved_by_human",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "义渠王（高云翔）",
+      "芈月（孙俪）"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "高云翔",
+        "frame": 1,
+        "cue": "长发、黑色毛皮领、兽牙项链，面容粗犷，义渠王标志性造型"
+      },
+      {
+        "name": "孙俪",
+        "frame": 4,
+        "cue": "盘发、灰绿色交领古装，大眼睛圆脸，芈月造型"
+      },
+      {
+        "name": "孙俪",
+        "frame": 2,
+        "cue": "戴头盔女将，面容与孙俪相似，戎装造型"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "大秦帝国之纵横 (2013)",
+        "why_not": "主演富大龙、宁静的面部特征与画面中的高云翔、孙俪不符；义渠王兽牙皮草造型为《芈月传》高云翔专属标志。"
+      },
+      {
+        "source": "大秦帝国之崛起 (2017)",
+        "why_not": "宁静版宣太后脸型更方、眉骨更高，与帧4孙俪的圆脸大眼不符；帧1高云翔的义渠王造型未在该剧出现。"
+      },
+      {
+        "source": "大秦赋 (2020)",
+        "why_not": "主要演员张鲁一、朱珠的造型与帧1、帧4的面部特征不一致，且该剧无高云翔版义渠王。"
+      }
+    ],
+    "confidence_reasons": [
+      "人工逐片段复核确认"
+    ],
+    "passes": [
+      {
+        "source": "芈月传 (2015)",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "电视剧《神话》（2010）",
+        "category": "film_or_tv"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧1：长发男子穿黑色毛皮领、戴兽牙项链，草原首领造型，与《芈月传》义渠王高云翔一致。",
+        "帧4：女子盘发、灰绿色交领古装，面容与孙俪在《芈月传》中芈月造型一致。",
+        "帧2：女将戴头盔、战场背景，与《芈月传》芈月戎装造型相符。",
+        "帧3：长发男子与白发老者，室内昏暗，为战国宫廷/军帐场景。"
+      ],
+      "text": [
+        "“他们都是我嘴里的羊，我喜欢怎么吃就怎么吃？”——义渠王台词风格。",
+        "“只要取下魏国国土，我就会实现我的抱负”——涉及魏国，战国背景。",
+        "“能用自己的生命去换取这个国家的安宁”——芈月/宣太后式台词。"
+      ]
+    },
+    "n_clips": 35,
+    "review_evidence": {
+      "human_verified": true,
+      "note": ""
+    }
+  },
+  "cs2_video_0032": {
+    "family_id": "cs2_video_0032",
+    "category": "film_or_tv",
+    "source": "解救吾先生 (2015)",
+    "confidence": "high",
+    "verified_confidence": "high",
+    "agreement": true,
+    "multi_story": false,
+    "review_status": "not_required",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "王千源",
+      "刘烨",
+      "吴若甫",
+      "刘德华"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "王千源",
+        "frame": 1,
+        "cue": "卷发、小眼睛、颧骨高，穿灰蓝色毛衣，字幕明确标注为「张华 犯罪嫌疑人」"
+      },
+      {
+        "name": "王千源",
+        "frame": 2,
+        "cue": "同款卷发、灰蓝色毛衣，坐在审讯桌后，神情嚣张"
+      },
+      {
+        "name": "刘烨",
+        "frame": 3,
+        "cue": "短发、单眼皮、脸上有伤痕，穿深色马甲，台词提及“我妈也是你的大粉丝”"
+      },
+      {
+        "name": "吴若甫",
+        "frame": 4,
+        "cue": "浓眉、方脸，穿驼色军大衣，质问“这是绑架”"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "烈日灼心 (2015)",
+        "why_not": "无「张华」这一犯罪嫌疑人角色，主要卡司与画面中人物不符，台词风格与审讯场景不同"
+      },
+      {
+        "source": "追凶者也 (2016)",
+        "why_not": "王千源虽出演，但角色并非张华，且故事背景、人物关系与本片审讯/绑架主线不符"
+      }
+    ],
+    "confidence_reasons": [
+      "4 名卡司在画面上被对上",
+      "4 帧互证，且备选均已排除"
+    ],
+    "passes": [
+      {
+        "source": "解救吾先生 (2015)",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "电影《解救吾先生》（2015）",
+        "category": "film_or_tv"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "画面字幕直接写出「张华 犯罪嫌疑人 / ZHANG HUA, SUSPECT」",
+        "王千源标志性的卷发、小眼睛、灰蓝色毛衣与审讯室场景",
+        "刘烨面部带伤、穿深色马甲，处于警匪对峙语境",
+        "吴若甫穿驼色大衣，画面呈现绑架题材常见的胁迫与质问氛围"
+      ],
+      "text": [
+        "如果有什么不一样的呢，你给我这版为准。",
+        "开了大约...,你别套我了。",
+        "我妈也是你的一个大粉丝，他也特别喜欢你的戏。",
+        "你值得吗，这是绑架"
+      ]
+    },
+    "n_clips": 23
+  },
+  "cs2_video_0033": {
+    "family_id": "cs2_video_0033",
+    "category": "film_or_tv",
+    "source": "重庆森林 (1994)",
+    "confidence": "high",
+    "verified_confidence": "high",
+    "agreement": true,
+    "multi_story": false,
+    "review_status": "not_required",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "金城武",
+      "梁朝伟"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "金城武",
+        "frame": 1,
+        "cue": "年轻男子，浓眉，条纹衬衫系红领带，在昏暗暖光下"
+      },
+      {
+        "name": "梁朝伟",
+        "frame": 4,
+        "cue": "短发，格子衬衫，五官清晰，面带无奈笑容"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "堕落天使",
+        "why_not": "虽同为王家卫执导且金城武参演，但无‘凤梨罐头’‘厨师沙拉’等标志性台词，角色设定不符"
+      }
+    ],
+    "confidence_reasons": [
+      "2 名卡司在画面上被对上",
+      "2 帧互证，且备选均已排除"
+    ],
+    "passes": [
+      {
+        "source": "重庆森林 (1994)",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "重庆森林 (1994)",
+        "category": "film_or_tv"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧1：金城武典型面容与《重庆森林》中警察223造型一致",
+        "帧4：梁朝伟穿着格子衬衫，是《重庆森林》中警察663的常见装扮",
+        "帧3：快餐店店员制服与场景，对应片中快餐店设定"
+      ],
+      "text": [
+        "‘请问你喜欢吃凤梨吗？’是金城武饰演的何志武的经典台词",
+        "‘厨师沙拉’‘炸鱼薯条’是《重庆森林》第二个故事中警察663与快餐店的关键对白",
+        "‘大男人一天到晚去跑步’是快餐店老板对警察663的调侃"
+      ]
+    },
+    "n_clips": 13,
+    "retrieval_verification": {
+      "status": "ok",
+      "verdict": "confirm",
+      "agree": true,
+      "pipeline_source": "重庆森林 (1994)",
+      "judged_source": "重庆森林 (1994)",
+      "reason": "外部证据明确显示金城武和梁朝伟都出演了《重庆森林》：维基百科卡司表列出梁朝伟饰警察633、金城武饰警察223何志武；豆瓣演职员也列出金城武饰何志武、梁朝伟饰警察663。画面可辨认的演员与当前判定一致。",
+      "queries": [
+        "重庆森林 演员表 角色",
+        "堕落天使 演员表 角色",
+        "金城武 演员 饰演 作品",
+        "梁朝伟 演员 饰演 作品"
+      ]
+    }
+  },
+  "cs2_video_0034": {
+    "family_id": "cs2_video_0034",
+    "category": "film_or_tv",
+    "source": "南极之恋 (2018)",
+    "confidence": "high",
+    "verified_confidence": "high",
+    "agreement": true,
+    "multi_story": false,
+    "review_status": "not_required",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "吴富春（赵又廷）",
+      "荆如意（杨子姗）"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "赵又廷",
+        "frame": 1,
+        "cue": "黑发、浓眉、毛皮大衣领口，面部特写，雪地背景，与《南极之恋》中吴富春造型一致"
+      },
+      {
+        "name": "赵又廷",
+        "frame": 2,
+        "cue": "同一演员室内近景，黑发，毛皮大衣，表情困惑"
+      },
+      {
+        "name": "杨子姗",
+        "frame": 3,
+        "cue": "黑发低马尾，穿几何图案毛衣，木墙与英文海报背景，面部清晰可辨"
+      },
+      {
+        "name": "杨子姗",
+        "frame": 4,
+        "cue": "黑发披肩，毛皮大衣领，雪地背景，面部特写，与《南极之恋》中荆如意造型一致"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "其他南极题材影视",
+        "why_not": "画面中同时出现赵又廷与杨子姗，且台词、雪地小屋、毛皮服装、接骨情节均与《南极之恋》一致，未发现其他同阵容南极题材作品"
+      }
+    ],
+    "confidence_reasons": [
+      "4 名卡司在画面上被对上",
+      "4 帧互证，且备选均已排除"
+    ],
+    "passes": [
+      {
+        "source": "南极之恋 (2018)",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "南极之恋 (2018)",
+        "category": "film_or_tv"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "雪地、冰山、毛皮大衣等极地环境",
+        "木屋内部、木墙、英文海报“Port of Liberty”",
+        "赵又廷面部特写（帧1、帧2）",
+        "杨子姗面部特写（帧3、帧4）"
+      ],
+      "text": [
+        "手机没信号",
+        "接骨，这我哪行，开玩笑呗",
+        "冰山只会在大海上所以北边是海",
+        "我喜欢这里，但是我身边没有你的位置"
+      ]
+    },
+    "n_clips": 24
+  },
+  "cs2_video_0035": {
+    "family_id": "cs2_video_0035",
+    "category": "film_or_tv",
+    "source": "妖猫传 (2017)",
+    "confidence": "medium",
+    "verified_confidence": "high",
+    "agreement": true,
+    "multi_story": false,
+    "review_status": "not_required",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "空海",
+      "白居易",
+      "丹龙",
+      "陈云樵"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "染谷将太",
+        "frame": 1,
+        "cue": "光头、白色僧袍、深色肩带，日本僧侣造型，室内烛光场景"
+      },
+      {
+        "name": "黄轩",
+        "frame": 2,
+        "cue": "束发、有胡须、灰蓝袍，背景为唐代宫殿建筑，面部特征与黄轩相符"
+      },
+      {
+        "name": "秦昊",
+        "frame": 4,
+        "cue": "束发、红袍、年轻无须，面部轮廓与秦昊相似，疑似陈云樵"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "妖猫传电视剧版",
+        "why_not": "无电视剧版，且画面为电影质感，台词专有名词唯一对应电影"
+      },
+      {
+        "source": "其他唐代背景影视",
+        "why_not": "台词中惠果大师、狮子国、陈玄礼、陈云樵、马嵬驿兵变等均为《妖猫传》核心设定"
+      }
+    ],
+    "confidence_reasons": [
+      "3 名卡司在画面上被对上",
+      "3 帧互证，且备选均已排除"
+    ],
+    "passes": [
+      {
+        "source": "妖猫传 (2017)",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "妖猫传 (2017)",
+        "category": "film_or_tv"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧1：光头僧人穿白色交领僧袍，肩有深色背带，室内烛光昏暗",
+        "帧2：束发男子穿灰蓝袍，背景为唐代楼阁与远山",
+        "帧3：长发披散、有胡须的男子背着一捆竹竿，表情神秘",
+        "帧4：束发男子穿红袍，背景为唐代街市建筑"
+      ],
+      "text": [
+        "陛下这个样子有多久了",
+        "当家的惠果大师当年从狮子国取回了秘法，座下有上千僧人",
+        "幻术里也有真相",
+        "陈玄礼是陈云樵的爹，马嵬驿兵变的主谋"
+      ]
+    },
+    "n_clips": 35
+  },
+  "cs2_video_0036": {
+    "family_id": "cs2_video_0036",
+    "category": "film_or_tv",
+    "source": "电影《影》（2018，张艺谋）",
+    "confidence": "high",
+    "verified_confidence": "medium",
+    "agreement": false,
+    "multi_story": false,
+    "review_status": "resolved_by_vote",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "邓超（子虞/境州）",
+      "郑恺（沛良）",
+      "胡军（杨苍）"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "邓超",
+        "frame": 1,
+        "cue": "右侧束发古装男子，脸型瘦削、蓄须，与邓超相符，饰演子虞/境州"
+      },
+      {
+        "name": "邓超",
+        "frame": 2,
+        "cue": "束发、髭须、深色古装，面部特征与邓超相符，眼神阴沉"
+      },
+      {
+        "name": "胡军",
+        "frame": 3,
+        "cue": "面庞方正、浓眉蓄须，手持长柄大刀，古装武将造型，与胡军相符"
+      },
+      {
+        "name": "郑恺",
+        "frame": 4,
+        "cue": "头戴十二旒冕，着暗纹礼服，蓄须，脸型与郑恺相符，饰演沛王"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "电视剧《三国》（2010）",
+        "why_not": "该剧无邓超、郑恺、胡军此组画面搭配，且台词中出现虚构角色名“子虞”，非三国人物；水墨黑白影像风格也不符"
+      },
+      {
+        "source": "电影《长城》（2016）",
+        "why_not": "演员阵容与画面人物不符，台词与“子虞”“沛王”等角色名不对应"
+      }
+    ],
+    "confidence_reasons": [
+      "两次独立判定给出的来源不一致，需家族级复核"
+    ],
+    "passes": [
+      {
+        "source": "电影《影》（2018，张艺谋）",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "绣春刀2：修罗战场 (2017)",
+        "category": "film_or_tv"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "黑白灰水墨色调、阴雨与雾气弥漫的古装场景",
+        "人物造型为束发、冕旒、宽袍古装，兵器为长柄大刀",
+        "画面构图与张艺谋《影》的水墨美学高度一致"
+      ],
+      "text": [
+        "台词提到“子虞，要建功立业青史留名”，直接指向《影》中角色子虞",
+        "台词“王子与庶民同罪”“竟能让为父往后退两步”对应片中沛王/杨苍相关剧情"
+      ]
+    },
+    "n_clips": 32,
+    "review_evidence": {
+      "votes": [
+        "电影《影》（2018，张艺谋）",
+        "电影《影》（2018，张艺谋）"
+      ],
+      "reasons": [
+        "2/2 票选中「电影《影》（2018，张艺谋）」，且与既有通道一致"
+      ]
+    },
+    "retrieval_verification": {
+      "status": "ok",
+      "verdict": "confirm",
+      "agree": true,
+      "pipeline_source": "电影《影》（2018，张艺谋）",
+      "judged_source": "电影《影》（2018，张艺谋）",
+      "reason": "外部检索证据直接指向当前判定作品《影》：维基百科与豆瓣均显示邓超在《影》中饰演子虞及其替身境州，郑恺饰演沛良，胡军饰演杨苍，与画面可辨认的邓超（帧1、帧2）、胡军（帧3）、郑恺（帧4）完全吻合；候选清单中其他作品（绣春刀2、三国、长城、绣春刀）的公开卡司表均未包含上述组合同框。",
+      "queries": [
+        "电影《影》 演员表 角色",
+        "绣春刀2：修罗战场 演员表 角色",
+        "电视剧《三国》 演员表 角色",
+        "邓超 演员 饰演 作品"
+      ]
+    }
+  },
+  "cs2_video_0037": {
+    "family_id": "cs2_video_0037",
+    "category": "film_or_tv",
+    "source": "电影《悟空传》（2017）",
+    "confidence": "high",
+    "verified_confidence": "medium",
+    "agreement": false,
+    "multi_story": false,
+    "review_status": "resolved_by_vote",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "孙悟空（彭于晏）",
+      "阿紫（倪妮）"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "彭于晏",
+        "frame": 3,
+        "cue": "孙悟空造型，蓬松长发，戴金箍，手持金箍棒，红色围巾，脸型方正"
+      },
+      {
+        "name": "倪妮",
+        "frame": 1,
+        "cue": "阿紫，白色毛绒披肩，古装盘发，脸型较方"
+      },
+      {
+        "name": "倪妮",
+        "frame": 4,
+        "cue": "阿紫短发造型，头戴金色发冠，黑色华服，表情痛苦"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "电影《西游伏妖篇》（2017）",
+        "why_not": "孙悟空由林更新饰演，造型为光头，与帧3不符；无‘我看晚霞时不干任何事’台词。"
+      },
+      {
+        "source": "电影《大话西游3》（2016）",
+        "why_not": "至尊宝由韩庚饰演，造型与帧3有差异；紫霞/青霞由唐嫣饰演，与帧1、帧4演员不符；无相关台词。"
+      },
+      {
+        "source": "电影《西游记女儿国》（2018）",
+        "why_not": "孙悟空由郭富城饰演，有猴毛妆，与帧3不符；无相关台词。"
+      }
+    ],
+    "confidence_reasons": [
+      "两次独立判定给出的来源不一致，需家族级复核"
+    ],
+    "passes": [
+      {
+        "source": "电影《悟空传》（2017）",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "九州·海上牧云记 (2017)",
+        "category": "film_or_tv"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧1：倪妮饰演的阿紫穿白色毛绒披肩，古装盘发，背景为木制室内，光影柔和，符合《悟空传》中阿紫的形象。",
+        "帧3：彭于晏饰演的孙悟空，蓬松长发，戴金箍，手持金箍棒，红色围巾，蓝色衣服，面部特征与彭于晏一致。",
+        "帧4：倪妮饰演的阿紫短发造型，头戴金色发冠，穿黑色华服，面部特征与倪妮一致。"
+      ],
+      "text": [
+        "帧1台词：‘我看晚霞时不干任何事’是《悟空传》中阿紫的经典台词。",
+        "帧3台词：‘你当真以为我打不过你’符合孙悟空在《悟空传》中的性格和语气。",
+        "帧4台词：‘你为什么总是要跟我作对’与阿紫和孙悟空的互动关系相符。"
+      ]
+    },
+    "n_clips": 25,
+    "review_evidence": {
+      "votes": [
+        "电影《悟空传》（2017）",
+        "电影《悟空传》（2017）"
+      ],
+      "reasons": [
+        "2/2 票选中「电影《悟空传》（2017）」，且与既有通道一致"
+      ]
+    }
+  },
+  "cs2_video_0038": {
+    "family_id": "cs2_video_0038",
+    "category": "film_or_tv",
+    "source": "电视剧《我只喜欢你》（2019）",
+    "confidence": "high",
+    "verified_confidence": "high",
+    "agreement": false,
+    "multi_story": false,
+    "review_status": "resolved_by_human",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [],
+    "cast_on_screen": [],
+    "candidates": [
+      {
+        "source": "《S.C.I.谜案集》",
+        "why_not": "男演员戴金属框眼镜、穿深蓝西装白T的造型与季肖冰饰演的展耀相似，但台词涉及‘姐姐在九泉之下’且女演员无法确认为王美人，剧情对不上。"
+      },
+      {
+        "source": "《机智的恋爱生活》",
+        "why_not": "季肖冰在该剧中同样有眼镜西装造型，但女主角金雯昕的容貌与帧4明显不同，且该剧为甜宠基调，不会出现‘你姐在九泉之下会祝福我们的’这类台词。"
+      },
+      {
+        "source": "《半是蜜糖半是伤》",
+        "why_not": "罗云熙在剧中的眼镜造型与帧1、帧3有相似之处，但女主白鹿与帧4女演员不符，剧情也不涉及姐姐去世后的情感线。"
+      }
+    ],
+    "confidence_reasons": [
+      "人工逐片段复核确认"
+    ],
+    "passes": [
+      {
+        "source": "unknown",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "unknown",
+        "category": "unknown"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "现代都市背景，男演员戴细金属框眼镜、穿深蓝西装内搭白T；另一男演员穿卡其色外套；女演员长发白裙佩戴耳钉",
+        "办公室门上有福字贴，整体为都市职场/生活场景"
+      ],
+      "text": [
+        "放心吧，你姐在九泉之下会祝福我们的",
+        "很多地方是去不得的",
+        "他来找你们求助，你们就这么不负责任啊",
+        "你带我来公司干嘛"
+      ]
+    },
+    "n_clips": 48,
+    "review_evidence": {
+      "human_verified": true,
+      "note": ""
+    }
+  },
+  "cs2_video_0039": {
+    "family_id": "cs2_video_0039",
+    "category": "film_or_tv",
+    "source": "电影《飞驰人生》（2019）",
+    "confidence": "high",
+    "verified_confidence": "medium",
+    "agreement": false,
+    "multi_story": false,
+    "review_status": "resolved_by_vote",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "张驰（沈腾）",
+      "孙宇强（尹正）",
+      "驾校教练（田雨）"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "沈腾",
+        "frame": 2,
+        "cue": "面部特写，标志性五官和发型，饰演张驰，台词提及'飞驰组合'"
+      },
+      {
+        "name": "尹正",
+        "frame": 4,
+        "cue": "圆脸、刘海，在KTV霓虹背景中说'大哥，我不会跳舞'，饰演孙宇强"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "其他赛车题材电影（如《头文字D》）",
+        "why_not": "无沈腾、尹正出演，且台词'飞驰组合'、'吊销驾照'与该片无关"
+      }
+    ],
+    "confidence_reasons": [
+      "两次独立判定给出的来源不一致，需家族级复核"
+    ],
+    "passes": [
+      {
+        "source": "电影《飞驰人生》（2019）",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "陈翔六点半",
+        "category": "short_drama"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧2中沈腾的面部特写，可辨识其五官",
+        "帧4中尹正的面部特写，圆脸、刘海，背景为KTV霓虹灯",
+        "帧1中老年男子留灰白胡须，穿西装，疑似赛车比赛组委会成员",
+        "帧3中男子在车内，问'那因为什么吊销驾照啊'，对应驾校场景"
+      ],
+      "text": [
+        "台词'我呢希望你以后可以跟爸爸一样，一直飞驰下去，咱们俩这叫飞驰组合'直接指向《飞驰人生》中的'飞驰组合'",
+        "台词'那因为什么吊销驾照啊'对应《飞驰人生》中张驰被吊销驾照后考驾照的情节",
+        "台词'大哥，我不会跳舞'对应《飞驰人生》中KTV拉赞助桥段"
+      ]
+    },
+    "n_clips": 8,
+    "review_evidence": {
+      "votes": [
+        "电影《飞驰人生》（2019）"
+      ],
+      "reasons": [
+        "1/1 票选中「电影《飞驰人生》（2019）」，且与既有通道一致"
+      ]
+    }
+  },
+  "cs2_video_0040": {
+    "family_id": "cs2_video_0040",
+    "category": "film_or_tv",
+    "source": "电影《中国合伙人》（2013，陈可辛）",
+    "confidence": "high",
+    "verified_confidence": "high",
+    "agreement": false,
+    "multi_story": false,
+    "review_status": "resolved_by_human",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "成冬青（黄晓明）",
+      "孟晓骏（台词提及）"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "黄晓明",
+        "frame": 2,
+        "cue": "中年短发、浅色金属框眼镜、米色夹克，低头念稿，脸型与黄晓明一致，台词自称『检讨人，成冬青』"
+      },
+      {
+        "name": "黄晓明",
+        "frame": 1,
+        "cue": "年轻化造型、短发中分、黄白格子衬衫配白衬衫外披，脸型与帧2同一演员（黄晓明饰成冬青）"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "电视剧《合伙人》(2018)",
+        "why_not": "该剧同样讲三人创业、包含『成冬青/孟晓骏』式人物关系，但主演为朱亚文、郑元畅、李佳航，与画面中辨认出的黄晓明不符，可排除"
+      },
+      {
+        "source": "其他‘新东方创业’题材纪录片/网络短剧",
+        "why_not": "画面为电影级调色与构图（EXIT 指示牌、写字楼走廊、教室黑板），且台词点名成冬青、晓骏，与 2013 电影《中国合伙人》人物体系一致"
+      }
+    ],
+    "confidence_reasons": [
+      "人工逐片段复核确认"
+    ],
+    "passes": [
+      {
+        "source": "中国合伙人 (2013，陈可辛导演)",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "被光抓走的人 (2019)",
+        "category": "film_or_tv"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧1：现代写字楼走廊、白墙、红色 EXIT 标志，黄晓明着格子衬衫外披白衬衫，讲‘比起他们洗盘子’的海外打工语境",
+        "帧2：室内暖光、木质门框，同一演员戴眼镜手执检讨书",
+        "帧3：整块黑板背景，演员穿细条纹衬衫，教室/讲台环境",
+        "帧4：黑色西装白衬衫、金属细框眼镜的男性特写，与三人合伙创业后段造型吻合"
+      ],
+      "text": [
+        "检讨人，成冬青（直接点名主角）",
+        "晓骏，吃完饭，咱们去攻陷美国（点名另一主角孟晓骏）",
+        "虽然辛苦一些，但比起他们洗盘子，这里是天堂（赴美打工/创业语境）",
+        "我从来就没有什么梦想（成冬青式自述台词）"
+      ]
+    },
+    "n_clips": 54,
+    "review_evidence": {
+      "human_verified": true,
+      "note": ""
+    }
+  },
+  "cs2_video_0041": {
+    "family_id": "cs2_video_0041",
+    "category": "variety",
+    "source": "德云社相声专场（2017爱岳之城广州站）",
+    "confidence": "medium",
+    "verified_confidence": "medium",
+    "agreement": false,
+    "multi_story": false,
+    "review_status": "not_required",
+    "deferred": true,
+    "defer_reason": "variety",
+    "cast": [
+      "岳云鹏"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "岳云鹏",
+        "frame": 1,
+        "cue": "圆脸短发，身穿黑色大褂，站在麦克风前，背景为黄色龙纹幕布，面部特征与岳云鹏一致"
+      },
+      {
+        "name": "岳云鹏",
+        "frame": 2,
+        "cue": "同帧1，黑色大褂，黄色龙纹幕布，低头擦泪，面部特征一致"
+      },
+      {
+        "name": "岳云鹏",
+        "frame": 4,
+        "cue": "同帧1，黑色大褂，手持白纸，表情生动，面部特征一致"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "其他相声团体专场",
+        "why_not": "画面背景、服装、台词均指向德云社，且帧3右上角明确标注'2017爱岳之城广州站'为德云社岳云鹏专场，其他团体可能性极低"
+      }
+    ],
+    "confidence_reasons": [
+      "两次独立判定给出的来源不一致，需家族级复核"
+    ],
+    "passes": [
+      {
+        "source": "德云社相声专场（2017爱岳之城广州站）",
+        "category": "variety"
+      },
+      {
+        "source": "2017爱岳之城广州站（岳云鹏相声专场）",
+        "category": "variety"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧1-4均为相声表演场景，演员穿大褂，背景有龙纹幕布或红色图案，有麦克风",
+        "帧3右上角标注'2017爱岳之城广州站'",
+        "帧2、4右上角有'CR：制木著字幕组'，右下角有bilibili水印'淡紫色-YYA'",
+        "帧1-2、4为同一演员（岳云鹏），帧3为另一年轻演员（可能是郭麒麟，但无法确认）"
+      ],
+      "text": [
+        "台词提及'德云社'、'军阀褚玉璞'、'金凤清'、'刘汉臣'等，为传统相声《刘汉臣》相关内容",
+        "帧1字幕'前情提要：军阀褚玉璞听闻自己被绿，前来质问金凤清（间谍南城云子）'"
+      ]
+    },
+    "n_clips": 32
+  },
+  "cs2_video_0042": {
+    "family_id": "cs2_video_0042",
+    "category": "variety",
+    "source": "unknown",
+    "confidence": "low",
+    "verified_confidence": "medium",
+    "agreement": false,
+    "multi_story": false,
+    "review_status": "not_required",
+    "deferred": true,
+    "defer_reason": "variety",
+    "cast": [
+      "宋晓峰"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "宋晓峰",
+        "frame": 1,
+        "cue": "戴保安帽，灰色保安制服，脸型较长，有胡茬，耳麦"
+      },
+      {
+        "name": "宋晓峰",
+        "frame": 4,
+        "cue": "同款保安制服，戴帽，表情夸张，耳麦"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "《欢乐喜剧人》第三季（2017）",
+        "why_not": "画面无节目台标，无法确认具体期数；但演员宋晓峰为辽宁民间艺术团成员，常在该节目表演小品"
+      },
+      {
+        "source": "《笑傲江湖》",
+        "why_not": "该节目以素人喜剧选秀为主，宋晓峰等已成名演员通常不参与，可能性低"
+      },
+      {
+        "source": "辽宁卫视春晚小品",
+        "why_not": "演员阵容与风格相符，但缺乏年份和具体节目信息，无法确认"
+      }
+    ],
+    "confidence_reasons": [
+      "两次独立判定给出的来源不一致，需家族级复核"
+    ],
+    "passes": [
+      {
+        "source": "unknown",
+        "category": "variety"
+      },
+      {
+        "source": "欢乐喜剧人（综艺节目中的小品片段，具体期数与作品名未能确认）",
+        "category": "variety"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧1和帧4中同一演员身穿保安制服（灰色，肩章、编号），戴耳麦，舞台背景有‘办公室工作职责’等字样，为典型综艺小品舞台布景",
+        "帧2中演员穿黑T恤戴耳麦，帧3中演员穿花衬衫戴耳麦，均为舞台表演装扮，非日常生活场景",
+        "所有帧无电视剧片头片尾，无剧集标识，画面为多机位切换的现场表演"
+      ],
+      "text": [
+        "台词出现‘保安队招新人’、‘谢谢队长’、‘我的三元得力干将，这次都进化了’，构成小品叙事",
+        "台词风格为东北喜剧常见幽默对白"
+      ]
+    },
+    "n_clips": 20
+  },
+  "cs2_video_0043": {
+    "family_id": "cs2_video_0043",
+    "category": "variety",
+    "source": "《演技派》第一季（2019，优酷综艺，vivo冠名）",
+    "confidence": "high",
+    "verified_confidence": "medium",
+    "agreement": false,
+    "multi_story": false,
+    "review_status": "not_required",
+    "deferred": true,
+    "defer_reason": "variety",
+    "cast": [
+      "于正",
+      "周陆啦",
+      "张南"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "于正",
+        "frame": 1,
+        "cue": "戴圆框眼镜，短发，深色外套内搭白T，手指动作"
+      },
+      {
+        "name": "周陆啦",
+        "frame": 2,
+        "cue": "白色T恤，短发，背景有演技派logo，字幕标注演员周陆啦"
+      },
+      {
+        "name": "张南",
+        "frame": 3,
+        "cue": "长发，白色古装/衬衫，字幕标注张南及个人资料"
+      },
+      {
+        "name": "于正",
+        "frame": 4,
+        "cue": "古装造型，无眼镜，背景有演技派logo"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "《演员请就位》",
+        "why_not": "该节目无vivo冠名及‘演技派’logo，导师阵容不同"
+      },
+      {
+        "source": "《我就是演员》",
+        "why_not": "无‘演技派’标识，冠名商不同"
+      }
+    ],
+    "confidence_reasons": [
+      "两次独立判定给出的来源不一致，需家族级复核"
+    ],
+    "passes": [
+      {
+        "source": "《演技派》第一季（2019，优酷综艺，vivo冠名）",
+        "category": "variety"
+      },
+      {
+        "source": "演技派（2019年优酷综艺，vivo S5赞助）",
+        "category": "variety"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧2背景有vivo冠名和‘演技派’ logo",
+        "帧4背景有‘演技派’ logo",
+        "帧1人物为于正",
+        "帧2字幕标注‘演员 周陆啦’",
+        "帧3字幕标注‘张南’及‘欢娱影视’等"
+      ],
+      "text": [
+        "各位老师是可以从一个上帝视角来看我",
+        "我是张南，今年22岁",
+        "此次为剧组招募12位演员的标准是什么？",
+        "只要够优秀，优秀到极点，那我肯定要抢的"
+      ]
+    },
+    "n_clips": 64
+  },
+  "cs2_video_0044": {
+    "family_id": "cs2_video_0044",
+    "category": "variety",
+    "source": "演员的品格 第一季 (2018)",
+    "confidence": "high",
+    "verified_confidence": "medium",
+    "agreement": false,
+    "multi_story": false,
+    "review_status": "not_required",
+    "deferred": true,
+    "defer_reason": "variety",
+    "cast": [
+      "朱致灵",
+      "陈建斌"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "朱致灵",
+        "frame": 1,
+        "cue": "画面右侧有‘朱致灵’名牌，穿白色T恤，领夹麦，自我介绍身高185"
+      },
+      {
+        "name": "陈建斌",
+        "frame": 3,
+        "cue": "穿卡其色外套、白衬衫，坐在评委席，面前有绿色加分牌，脸型与陈建斌相符"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "演员请就位",
+        "why_not": "朱致灵未参加该节目；李成儒点评风格虽相似，但无绿色加分牌道具"
+      },
+      {
+        "source": "演技派",
+        "why_not": "朱致灵未参加该节目；导师阵容为吴镇宇、张颂文、张静初，与画面中的陈建斌不符"
+      }
+    ],
+    "confidence_reasons": [
+      "两次独立判定给出的来源不一致，需家族级复核"
+    ],
+    "passes": [
+      {
+        "source": "演员的品格 第一季 (2018)",
+        "category": "variety"
+      },
+      {
+        "source": "演员请就位 第一季（2019）",
+        "category": "variety"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧1：朱致灵自我介绍，背景为格子窗",
+        "帧3、4：陈建斌穿卡其色外套，面前有绿色加分牌，背景为雕花木板"
+      ],
+      "text": [
+        "大家好老师好，我是朱致灵，身高是一米八五，体重是七十",
+        "说真的，我连徐导都不知道是谁",
+        "但是你作为和那个女生演对手戏的男演员，你却没发现她穿什么鞋",
+        "为什么不演这个呢"
+      ]
+    },
+    "n_clips": 10
+  },
+  "cs2_video_0045": {
+    "family_id": "cs2_video_0045",
+    "category": "variety",
+    "source": "安徽卫视《超级演说家》",
+    "confidence": "high",
+    "verified_confidence": "high",
+    "agreement": true,
+    "multi_story": false,
+    "review_status": "not_required",
+    "deferred": true,
+    "defer_reason": "variety",
+    "cast": [
+      "李咏",
+      "林志颖"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "李咏",
+        "frame": 2,
+        "cue": "卷发、长脸、花衬衫，手举动作，导师席"
+      },
+      {
+        "name": "林志颖",
+        "frame": 4,
+        "cue": "橙色西装、圆脸、头发上梳，导师席"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "北京卫视《我是演说家》",
+        "why_not": "台标为安徽卫视，节目Logo为《超级演说家》，并非《我是演说家》"
+      }
+    ],
+    "confidence_reasons": [
+      "2 名卡司在画面上被对上",
+      "2 帧互证，且备选均已排除"
+    ],
+    "passes": [
+      {
+        "source": "安徽卫视《超级演说家》",
+        "category": "variety"
+      },
+      {
+        "source": "安徽卫视《超级演说家》",
+        "category": "variety"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "安徽卫视台标（帧1-4左上角）",
+        "节目Logo“超级演说家”（帧3右侧）",
+        "字幕“《超级演说家》林志颖战队总决选 马上开始”（帧1）",
+        "字幕“军赛第三场，您喜欢林志颖战队的哪位选手？”（帧4）",
+        "赞助商“MAGOTAN 迈腾”及“今晚22:52”等节目包装（帧2、4）"
+      ],
+      "text": [
+        "我觉得这是我今天得到的最大的收获（帧1）",
+        "只要不吐我，爱吐谁吐谁（帧2）",
+        "我今天输的一点都没有遗憾，我来这个舞台我已经达到我的目的了（帧3）",
+        "这才是对的（帧4）"
+      ]
+    },
+    "n_clips": 105
+  },
+  "cs2_video_0046": {
+    "family_id": "cs2_video_0046",
+    "category": "variety",
+    "source": "安徽卫视《超级演说家》",
+    "confidence": "medium",
+    "verified_confidence": "low",
+    "agreement": true,
+    "multi_story": true,
+    "review_status": "not_required",
+    "deferred": true,
+    "defer_reason": "variety",
+    "cast": [
+      "林志颖"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "林志颖",
+        "frame": 1,
+        "cue": "画面左侧名牌标注“导师 林志颖”，男子面容与林志颖相符"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "北京卫视《我是演说家》",
+        "why_not": "台标为安徽卫视，且底部滚动字幕出现“超级演说家”，而非《我是演说家》"
+      }
+    ],
+    "confidence_reasons": [
+      "画面上只对上 1 名卡司（需 ≥2）"
+    ],
+    "passes": [
+      {
+        "source": "安徽卫视《超级演说家》",
+        "category": "variety"
+      },
+      {
+        "source": "安徽卫视《超级演说家》第二季（2014）",
+        "category": "variety"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "左上角安徽卫视台标",
+        "帧1名牌“导师 林志颖”",
+        "右下角“爱思恩 mentos”赞助商标志"
+      ],
+      "text": [
+        "底部滚动字幕出现“超级演说家》做客”字样",
+        "台词：我希望这一次能够选一些比较温暖的比较能量的",
+        "台词：你待会儿打电话叫我回家"
+      ]
+    },
+    "n_clips": 65
+  },
+  "cs2_video_0047": {
+    "family_id": "cs2_video_0047",
+    "category": "film_or_tv",
+    "source": "电影《保持沉默》（2019）",
+    "confidence": "high",
+    "verified_confidence": "high",
+    "agreement": false,
+    "multi_story": false,
+    "review_status": "resolved_by_human",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "马国明",
+      "丁子朗",
+      "容天佑"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "马国明",
+        "frame": 1,
+        "cue": "圆脸、酒窝、棕色皮夹克内搭白衬衫，微笑说你好"
+      },
+      {
+        "name": "丁子朗",
+        "frame": 2,
+        "cue": "短发、浓眉、黑色外套内搭蓝色连帽衫，手持花束"
+      },
+      {
+        "name": "马国明",
+        "frame": 3,
+        "cue": "方脸、戴法官假发、穿律师袍，法庭上说话"
+      },
+      {
+        "name": "容天佑",
+        "frame": 4,
+        "cue": "黑色毛线帽、清秀脸型、浓眉，表情惊讶说“你出卖我”"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "是咁的，法官阁下 (2018)",
+        "why_not": "帧1演员（疑似马国明）未参演该剧；该剧主演为黄智贤、关礼杰等，与帧1画面演员不符"
+      },
+      {
+        "source": "律政强人 (2016)",
+        "why_not": "主演方中信、廖启智等，与画面中演员的脸型、年龄感不符；且无帧1、帧2、帧4的对应场景"
+      },
+      {
+        "source": "精英律师 (2019)",
+        "why_not": "内地剧法庭不戴香港法官假发，与帧3的香港法庭装束矛盾；帧1演员（疑似田雨）与帧3演员不符"
+      }
+    ],
+    "confidence_reasons": [
+      "人工逐片段复核确认"
+    ],
+    "passes": [
+      {
+        "source": "法言人 (2023)",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "电影《保持沉默》（2019）",
+        "category": "film_or_tv"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧1：室内书架背景，男人穿棕色皮夹克内搭白衬衫，中英双语字幕“你好你好 / Hello! Hello!”",
+        "帧2：走廊场景，年轻男子穿黑色外套内搭蓝色连帽衫，手持花束，对戴皇冠穿婚纱的女子说话，女子脸部被打码，中英字幕“当年你遗弃我 / You abandoned me”",
+        "帧3：法庭场景，男人戴香港法官假发、穿律师袍，中英字幕“不可能有第三个人出现 对吗 / it is impossible that there could have been another person present, right?”",
+        "帧4：室内偏暗场景，年轻男子戴黑色毛线帽，穿黑色带红点图案上衣，中英字幕“你出卖我 / You sold me out!”"
+      ],
+      "text": [
+        "你好你好",
+        "当年你遗弃我，就像是遗弃一条小狗",
+        "不可能有第三个人出现 对吗",
+        "你出卖我"
+      ]
+    },
+    "n_clips": 89,
+    "review_evidence": {
+      "human_verified": true,
+      "note": ""
+    }
+  },
+  "cs2_video_0048": {
+    "family_id": "cs2_video_0048",
+    "category": "film_or_tv",
+    "source": "家有儿女（2005）",
+    "confidence": "high",
+    "verified_confidence": "high",
+    "agreement": true,
+    "multi_story": false,
+    "review_status": "not_required",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "刘星",
+      "夏东海",
+      "姥姥"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "张一山",
+        "frame": 1,
+        "cue": "短发圆脸少年，穿米色毛衣与蓝色格子领，表情无奈，饰演刘星"
+      },
+      {
+        "name": "高亚麟",
+        "frame": 2,
+        "cue": "戴金属框眼镜，穿蓝色印花毛衣，手持纸张，饰演夏东海"
+      },
+      {
+        "name": "孙桂田",
+        "frame": 3,
+        "cue": "老年女性，短发，穿军绿色棉袄与红白条纹围巾，饰演姥姥"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "我爱我家",
+        "why_not": "画面中没有《我爱我家》的演员（文兴宇、宋丹丹、梁天等），且张一山未参演该剧，年代和演员不符"
+      },
+      {
+        "source": "家有儿女初长成",
+        "why_not": "该剧为2018年播出，张一山已成年，与画面中的少年张一山不符"
+      }
+    ],
+    "confidence_reasons": [
+      "3 名卡司在画面上被对上",
+      "3 帧互证，且备选均已排除"
+    ],
+    "passes": [
+      {
+        "source": "家有儿女（2005）",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "家有儿女（2005）",
+        "category": "film_or_tv"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧1：张一山（刘星）短发圆脸，穿米色毛衣与蓝色格子领，背景有竹子盆栽和福字贴饰",
+        "帧2：高亚麟（夏东海）戴眼镜，穿蓝色印花毛衣，手持纸张，背景为家庭客厅",
+        "帧3：孙桂田（姥姥）老年女性短发，穿军绿色棉袄与红白条纹围巾，背景似户外",
+        "帧4：白发老年男性穿黑色红团花唐装，说团圆年台词，但未能确认演员身份"
+      ],
+      "text": [
+        "我是让你人往右",
+        "这是菜单吗，这分明是满汉全席啊",
+        "老了，这耳朵啊不好使了",
+        "这才像过个团圆年呢 对不对"
+      ]
+    },
+    "n_clips": 32,
+    "retrieval_verification": {
+      "status": "ok",
+      "verdict": "confirm",
+      "agree": true,
+      "pipeline_source": "家有儿女（2005）",
+      "judged_source": "家有儿女（2005）",
+      "reason": "检索证据明确显示张一山在《家有儿女》中饰演刘星，高亚麟饰演夏东海，且《家有儿女》演员表包含张一山、高亚麟；画面中出现的张一山、高亚麟与当前判定《家有儿女》吻合，孙桂田虽未在检索摘要中直接出现，但核心演员匹配充分支持当前判定。",
+      "queries": [
+        "家有儿女 演员表 角色",
+        "我爱我家 演员表 角色",
+        "家有儿女初长成 演员表 角色",
+        "张一山 演员 饰演 作品"
+      ]
+    }
+  },
+  "cs2_video_0049": {
+    "family_id": "cs2_video_0049",
+    "category": "film_or_tv",
+    "source": "《家有儿女》第一部（2005）",
+    "confidence": "high",
+    "verified_confidence": "high",
+    "agreement": true,
+    "multi_story": false,
+    "review_status": "not_required",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "刘梅（宋丹丹）",
+      "姥姥（孙桂田）",
+      "小雪（杨紫）"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "孙桂田",
+        "frame": 1,
+        "cue": "老年女性，短发，穿花外套红衬衫，笑容慈祥，饰演姥姥"
+      },
+      {
+        "name": "宋丹丹",
+        "frame": 2,
+        "cue": "短发，穿彩虹条纹上衣系花围裙，饰演刘梅"
+      },
+      {
+        "name": "孙桂田",
+        "frame": 3,
+        "cue": "同帧1，穿花外套系围裙，饰演姥姥"
+      },
+      {
+        "name": "杨紫",
+        "frame": 4,
+        "cue": "少女，扎马尾，穿粉色毛衣白色马甲，有酒窝，饰演小雪"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "《我爱我家》（1993）",
+        "why_not": "主演宋丹丹饰演和平，但造型和家居风格不符，且其他演员（如文兴宇）未出现"
+      },
+      {
+        "source": "《家有儿女初长成》（2018）",
+        "why_not": "演员阵容不同，非原班人马"
+      }
+    ],
+    "confidence_reasons": [
+      "4 名卡司在画面上被对上",
+      "4 帧互证，且备选均已排除"
+    ],
+    "passes": [
+      {
+        "source": "《家有儿女》第一部（2005）",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "《家有儿女》第一部（2005）之《除夕风波》",
+        "category": "film_or_tv"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧1、3中孙桂田饰演的姥姥，短发、花外套、红衬衫，标志性造型",
+        "帧2中宋丹丹饰演的刘梅，短发、彩虹条纹上衣、花围裙，厨房场景",
+        "帧4中杨紫饰演的小雪，扎马尾、粉色毛衣、白色马甲，带有酒窝",
+        "家居布置：餐厅有蓝色餐垫、白色茶具、冰箱；厨房有橱柜、调料瓶；客厅有沙发靠垫，符合《家有儿女》场景"
+      ],
+      "text": [
+        "台词“你看看这俩孩子，多懂事”",
+        "台词“我不愿意让他去吧就耍脾气，甭理他”",
+        "台词“这孩子呀，一年比一年懂事”",
+        "台词“这能怪谁啊，要怪也只能怪你自己”"
+      ]
+    },
+    "n_clips": 22
+  },
+  "cs2_video_0050": {
+    "family_id": "cs2_video_0050",
+    "category": "film_or_tv",
+    "source": "电视剧《家有儿女》",
+    "confidence": "high",
+    "verified_confidence": "high",
+    "agreement": true,
+    "multi_story": false,
+    "review_status": "resolved_by_human",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "宋丹丹",
+      "张一山"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "宋丹丹",
+        "frame": 1,
+        "cue": "短发、黑色花纹领口开衫、细项链，脸型圆润有酒窝，饰演刘梅"
+      },
+      {
+        "name": "宋丹丹",
+        "frame": 2,
+        "cue": "同款黑色开衫与项链，短发造型一致，表情生动"
+      },
+      {
+        "name": "宋丹丹",
+        "frame": 3,
+        "cue": "同款黑色开衫与项链，坐在餐桌旁，发型与脸部特征一致"
+      },
+      {
+        "name": "张一山",
+        "frame": 4,
+        "cue": "年轻男性，白色T恤，手持吉他琴颈，脸型瘦长、浓眉，饰演刘星"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "我爱我家",
+        "why_not": "宋丹丹在该剧中饰演和平，为长发造型，且无张一山饰演的刘星角色，与画面短发造型和年轻男性不符"
+      },
+      {
+        "source": "家有儿女初长成",
+        "why_not": "该剧虽由张一山主演，但宋丹丹未参演，且角色关系与画面中的母子关系不同"
+      },
+      {
+        "source": "闲人马大姐",
+        "why_not": "主演为蔡明，面部特征和造型与画面中的宋丹丹明显不符"
+      }
+    ],
+    "confidence_reasons": [
+      "人工逐片段复核确认"
+    ],
+    "passes": [
+      {
+        "source": "家有儿女 (2005)",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "家有儿女 (2005)",
+        "category": "film_or_tv"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧1-3：短发中年女性，黑色花纹领口开衫，细项链，家居客厅/餐厅背景，右上角有bilibili水印",
+        "帧4：年轻男性，白色T恤，手持吉他琴颈，厨房背景，人物与张一山在《家有儿女》中刘星的造型一致"
+      ],
+      "text": [
+        "帧1台词：你都这岁数了不长白毛还长绿毛啊，长绿毛那是女妖",
+        "帧2台词：我得到了一个好消息",
+        "帧3台词：人家照相都不要钱了，用摩斯当然得给钱了",
+        "帧4台词：我跟你说得着吗"
+      ]
+    },
+    "n_clips": 13,
+    "review_evidence": {
+      "human_verified": true,
+      "note": ""
+    }
+  },
+  "cs2_video_0051": {
+    "family_id": "cs2_video_0051",
+    "category": "variety",
+    "source": "浙江卫视《我就是演员》系列（含《我就是演员之巅峰对决》，2018-2019）",
+    "confidence": "high",
+    "verified_confidence": "medium",
+    "agreement": false,
+    "multi_story": false,
+    "review_status": "not_required",
+    "deferred": true,
+    "defer_reason": "variety",
+    "cast": [
+      "陈凯歌",
+      "徐峥",
+      "任素汐",
+      "左小青"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "陈凯歌",
+        "frame": 1,
+        "cue": "画面中老年男性，短发、灰蓝西装，字幕直接标注“著名华语电影导演：陈凯歌”"
+      },
+      {
+        "name": "徐峥",
+        "frame": 3,
+        "cue": "光头、戴黑色圆框眼镜、黑色西装，说“好演员的春天到了”，为徐峥本人"
+      },
+      {
+        "name": "任素汐",
+        "frame": 2,
+        "cue": "画面右侧女性，短发盘起，穿红色坎肩，字幕显示“左小青对战任素汐《1942》”，右侧哭诉者为任素汐"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "《演员请就位》",
+        "why_not": "画面左上角有浙江卫视台标，右上角和背景有《我就是演员》专属Logo，且出现“巅峰对决 我就是演员”字样，排除《演员请就位》。"
+      },
+      {
+        "source": "《我就是演员》第一季（2018）",
+        "why_not": "帧4出现OPPO Reno2及“巅峰对决 我就是演员”字样，属于《我就是演员之巅峰对决》（2019），但家族中也有第一季导师徐峥、陈凯歌及《1942》对战片段，因此判断为《我就是演员》系列跨季内容。"
+      }
+    ],
+    "confidence_reasons": [
+      "两次独立判定给出的来源不一致，需家族级复核"
+    ],
+    "passes": [
+      {
+        "source": "浙江卫视《我就是演员》系列（含《我就是演员之巅峰对决》，2018-2019）",
+        "category": "variety"
+      },
+      {
+        "source": "浙江卫视《我就是演员》第一季（2018）",
+        "category": "variety"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧1左上角浙江卫视台标，字幕“著名华语电影导演：陈凯歌”及奖项头衔",
+        "帧2左上角浙江卫视台标，右上角OPPO赞助标及“我就是演员”Logo，右侧竖排字幕“左小青对战任素汐《1942》”",
+        "帧3右上角“我就是演员”Logo，下方横幅“我就是演员》专区，参与节目互动，为你心目中的A角演员助力”，说话者为徐峥",
+        "帧4背景墙有“巅峰对决 我就是演员”字样及OPPO Reno2道具，为节目采访区"
+      ],
+      "text": [
+        "“给他们一点具体而微的帮助，那我就不虚此行”（陈凯歌点评）",
+        "“可是老天爷现在逼着我要吃人了”（《1942》表演片段台词）",
+        "“好演员的春天到了”（徐峥点评）",
+        "“而且我也非常相信这个故事，相信这个人物”（演员采访）"
+      ]
+    },
+    "n_clips": 71
+  },
+  "cs2_video_0052": {
+    "family_id": "cs2_video_0052",
+    "category": "variety",
+    "source": "浙江卫视《我就是演员之巅峰对决》2019",
+    "confidence": "high",
+    "verified_confidence": "high",
+    "agreement": true,
+    "multi_story": false,
+    "review_status": "not_required",
+    "deferred": true,
+    "defer_reason": "variety",
+    "cast": [
+      "李宇春",
+      "梁静",
+      "李诚儒"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "梁静",
+        "frame": 1,
+        "cue": "短发中年女性，穿白底红边运动T恤；背景为《我就是演员之巅峰对决》舞台"
+      },
+      {
+        "name": "李宇春",
+        "frame": 2,
+        "cue": "短发、戴红色围巾、穿蓝色外套；画面右侧花字标注《中国姑娘》及‘李宇春 梁静’"
+      },
+      {
+        "name": "李诚儒",
+        "frame": 4,
+        "cue": "戴细框眼镜、黑色上衣、短发；右下角有节目logo，面部特征与李诚儒一致"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "浙江卫视《我就是演员》其他季",
+        "why_not": "画面中节目logo明确写有‘巅峰对决’，‘我就是演员’为副标，赛制与嘉宾对应《我就是演员之巅峰对决》"
+      },
+      {
+        "source": "其他演技竞演综艺（如《演员请就位》）",
+        "why_not": "画面有浙江卫视台标及《我就是演员之巅峰对决》专属logo，平台与节目标识均指向浙江卫视该节目"
+      }
+    ],
+    "confidence_reasons": [
+      "3 名卡司在画面上被对上",
+      "3 帧互证，且备选均已排除"
+    ],
+    "passes": [
+      {
+        "source": "浙江卫视《我就是演员之巅峰对决》2019",
+        "category": "variety"
+      },
+      {
+        "source": "浙江卫视《我就是演员之巅峰对决》2019（剧目《中国姑娘》）",
+        "category": "variety"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "左上角有浙江卫视台标",
+        "右下角有OPPO赞助的《我就是演员 巅峰对决》节目logo",
+        "背景大字显示‘巅峰对决’，下方有‘我就是演员’",
+        "帧2右侧花字标注《中国姑娘》以及‘李宇春 梁静’"
+      ],
+      "text": [
+        "台词：我只能是竭尽全力",
+        "台词：今天是我这辈子最开心的一天了",
+        "台词：所以他会有一些侧，她会用那个耳朵去听",
+        "台词：天呢，我们俩互相都很懂"
+      ]
+    },
+    "n_clips": 31
+  },
+  "cs2_video_0053": {
+    "family_id": "cs2_video_0053",
+    "category": "variety",
+    "source": "《演技派》（2019年优酷综艺）",
+    "confidence": "medium",
+    "verified_confidence": "medium",
+    "agreement": false,
+    "multi_story": false,
+    "review_status": "not_required",
+    "deferred": true,
+    "defer_reason": "variety",
+    "cast": [
+      "辣目洋子",
+      "周陆啦"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "辣目洋子（李嘉琦）",
+        "frame": 2,
+        "cue": "圆脸、齐刘海短发、珍珠耳环，标志性笑容，字幕标注“辣目洋子”"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "《我就是演员》/《演员请就位》等其他演技类综艺",
+        "why_not": "画面有《演技派》专属大片头Logo、vivo赞助标识及“定角考核”赛制字幕，其他节目无此标识"
+      }
+    ],
+    "confidence_reasons": [
+      "两次独立判定给出的来源不一致，需家族级复核"
+    ],
+    "passes": [
+      {
+        "source": "《演技派》（2019年优酷综艺）",
+        "category": "variety"
+      },
+      {
+        "source": "优酷《演技派》2019",
+        "category": "variety"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧1、帧3背景有“演技派”大字Logo和vivo标志",
+        "帧2左下角字幕“定角考核 辣目洋子 & 周陆啦 《车站》”",
+        "帧3右侧有vivo《演技派》Logo"
+      ],
+      "text": [
+        "我相对来说更想尝试静娴",
+        "这样一段美好的友谊，我们就不要去破坏它了",
+        "定角考核 辣目洋子 & 周陆啦 《车站》",
+        "特别好，有魅力极了",
+        "我想了一下，救命之恩还是要还的，改天我就吃你做的菜吧"
+      ]
+    },
+    "n_clips": 61
+  },
+  "cs2_video_0054": {
+    "family_id": "cs2_video_0054",
+    "category": "variety",
+    "source": "综艺《演技派》2019（优酷）",
+    "confidence": "high",
+    "verified_confidence": "high",
+    "agreement": true,
+    "multi_story": true,
+    "review_status": "not_required",
+    "deferred": true,
+    "defer_reason": "variety",
+    "cast": [
+      "吴佳怡",
+      "王玉雯",
+      "郑湫泓"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "吴佳怡",
+        "frame": 1,
+        "cue": "画面下方字幕署名“吴佳怡”，白色T恤，高扎发，笑容明显"
+      },
+      {
+        "name": "王玉雯",
+        "frame": 3,
+        "cue": "画面下方字幕署名“王玉雯”，白色T恤，手抚耳边，背景同款砖墙与节目logo"
+      },
+      {
+        "name": "郑湫泓",
+        "frame": 2,
+        "cue": "画面下方字幕署名“郑湫泓”，清宫装造型，手持红色物件"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "电视剧《紫禁城里的小食光》",
+        "why_not": "帧4清宫场景与台词“卑职不敢耽误”可能来自该剧，但本家族包含《演技派》演播室采访、vivo与“演技派”logo及演员署名，整体仍为综艺节目内容，故不作为独立来源"
+      },
+      {
+        "source": "综艺《演员请就位》",
+        "why_not": "画面中无该节目logo，且有明确的《演技派》节目logo与vivo赞助标识，可排除"
+      }
+    ],
+    "confidence_reasons": [
+      "3 名卡司在画面上被对上",
+      "3 帧互证，且备选均已排除"
+    ],
+    "passes": [
+      {
+        "source": "综艺《演技派》2019（优酷）",
+        "category": "variety"
+      },
+      {
+        "source": "综艺《演技派》（2019，优酷）",
+        "category": "variety"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧1、帧3背景砖墙上出现vivo和“演技派”节目logo，桌牌有“红星·美凯龙”，为综艺演播室/采访环境",
+        "帧2背景可见摄像机、古装造型，属于节目内的表演片段",
+        "帧4为清宫戏场景，人物穿清代官服戴红顶帽，应属节目影视化拍摄片段"
+      ],
+      "text": [
+        "帧1字幕：吴佳怡 | 好开心",
+        "帧3字幕：王玉雯 | 意外总是会发生嘛",
+        "帧2字幕：郑湫泓 | 群演有的挑吗，给你啥拿啥",
+        "帧4字幕：卑职不敢耽误"
+      ]
+    },
+    "n_clips": 188
+  },
+  "cs2_video_0055": {
+    "family_id": "cs2_video_0055",
+    "category": "film_or_tv",
+    "source": "电视剧《匆匆那年》（2014）",
+    "confidence": "high",
+    "verified_confidence": "high",
+    "agreement": false,
+    "multi_story": false,
+    "review_status": "resolved_by_human",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "杨玏",
+      "何泓姗",
+      "杜维瀚"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "杨玏",
+        "frame": 1,
+        "cue": "卷发、闭眼笑，穿深蓝色T恤，与杨玏饰演的陈寻形象相符"
+      },
+      {
+        "name": "何泓姗",
+        "frame": 2,
+        "cue": "圆脸、扎马尾、五官柔和，与何泓姗饰演的方茴形象相符"
+      },
+      {
+        "name": "何泓姗",
+        "frame": 3,
+        "cue": "圆脸、扎发、穿背带裤，与方茴在剧中的造型一致"
+      },
+      {
+        "name": "杜维瀚",
+        "frame": 4,
+        "cue": "圆脸、戴圆框眼镜、头巾造型，与杜维瀚饰演的赵烨形象相符"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "匆匆那年",
+        "why_not": "好久不见：该续集主演阵容与2014版不同，画面中的演员与2014版原班更吻合，且水印显示为搜狐视频早期自制剧"
+      },
+      {
+        "source": "最好的我们",
+        "why_not": "该剧为爱奇艺出品，画面中无对应平台水印；演员阵容与画面人物不符"
+      },
+      {
+        "source": "一起同过窗",
+        "why_not": "该剧播出平台与搜狐视频自制剧标识不符，主要演员面孔无法与画面人物对应"
+      }
+    ],
+    "confidence_reasons": [
+      "人工逐片段复核确认"
+    ],
+    "passes": [
+      {
+        "source": "匆匆那年 (2014年搜狐视频自制剧)",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "unknown",
+        "category": "film_or_tv"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "画面左上角有‘搜狐视频 tv.sohu.com’台标",
+        "帧2/3女子圆脸、马尾，神态与何泓姗（方茴）相符",
+        "帧4男子戴眼镜、头巾，与杜维瀚（赵烨）的喜剧造型相符",
+        "场景为校园/宿舍/室内，符合青春校园剧设定"
+      ],
+      "text": [
+        "台词‘就谈一场轰轰烈烈的恋爱’与《匆匆那年》中陈寻一角的台词风格一致",
+        "台词‘同学我来给你介绍一下啊’契合大学社团/迎新场景"
+      ]
+    },
+    "n_clips": 35,
+    "review_evidence": {
+      "human_verified": true,
+      "note": ""
+    }
+  },
+  "cs2_video_0056": {
+    "family_id": "cs2_video_0056",
+    "category": "film_or_tv",
+    "source": "电影《人再囧途之泰囧》（2012）",
+    "confidence": "high",
+    "verified_confidence": "high",
+    "agreement": true,
+    "multi_story": false,
+    "review_status": "not_required",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "徐朗（徐峥）",
+      "王宝（王宝强）",
+      "高博（黄渤）"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "徐峥",
+        "frame": 1,
+        "cue": "光头、唇上胡须、白色长袖衬衫，办公室环境，面部清晰"
+      },
+      {
+        "name": "徐峥",
+        "frame": 4,
+        "cue": "光头、唇上胡须、白色衬衫，身后有电视屏幕，与帧1同一角色"
+      },
+      {
+        "name": "王宝强",
+        "frame": 3,
+        "cue": "黄色蓬松短发、浅蓝色花衬衫、憨厚脸型，在火车车厢内"
+      },
+      {
+        "name": "黄渤",
+        "frame": 2,
+        "cue": "灰色鸭舌帽、圆框眼镜、浅色衬衫，低头侧脸"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "电影《心花路放》（2014）",
+        "why_not": "该片虽有徐峥、黄渤，但无王宝强，且剧情不涉及‘老周授权’；画面中王宝强的黄发造型与《泰囧》一致。"
+      },
+      {
+        "source": "电影《疯狂的石头》（2006）",
+        "why_not": "该片无徐峥出演，且‘油霸授权’情节与《泰囧》绑定，画面演员阵容不符。"
+      }
+    ],
+    "confidence_reasons": [
+      "4 名卡司在画面上被对上",
+      "4 帧互证，且备选均已排除"
+    ],
+    "passes": [
+      {
+        "source": "电影《人再囧途之泰囧》（2012）",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "人再囧途之泰囧 (2012)",
+        "category": "film_or_tv"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧1、帧4：徐峥光头、胡须、白衬衫的造型，与《泰囧》中徐朗的商务造型一致。",
+        "帧3：王宝强黄色蓬松短发、花衬衫，在火车车厢内，与《泰囧》中王宝的造型一致。",
+        "帧2：黄渤戴鸭舌帽、圆框眼镜、浅色衬衫，符合《泰囧》中高博的造型。"
+      ],
+      "text": [
+        "台词‘只要老周肯把授权给我，一切一切就都好了’直接对应《泰囧》主线：徐朗为‘油霸’寻找老周授权。",
+        "台词‘牛吧，成功了’与徐朗研发‘油霸’成功的剧情吻合。",
+        "台词‘你老婆知道你跟别人老婆的事吗’是王宝对徐朗的典型质问，常见于《泰囧》中王宝搅局桥段。"
+      ]
+    },
+    "n_clips": 91
+  },
+  "cs2_video_0057": {
+    "family_id": "cs2_video_0057",
+    "category": "short_drama",
+    "source": "陈翔六点半",
+    "confidence": "medium",
+    "verified_confidence": "low",
+    "agreement": true,
+    "multi_story": true,
+    "review_status": "not_required",
+    "deferred": true,
+    "defer_reason": "brand_multi_story",
+    "cast": [],
+    "cast_on_screen": [],
+    "candidates": [
+      {
+        "source": "其他网络短剧品牌",
+        "why_not": "帧1左上角、帧4右下角均有清晰的『陈翔六点半』专属水印/Logo，品牌标识直接可见，可排除其他来源。"
+      }
+    ],
+    "confidence_reasons": [
+      "category=unknown 或画面上未对上任何卡司"
+    ],
+    "passes": [
+      {
+        "source": "陈翔六点半",
+        "category": "short_drama"
+      },
+      {
+        "source": "陈翔六点半",
+        "category": "short_drama"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧1左上角有『陈翔六点半』水印",
+        "帧4右下角有『陈翔六点半』Logo",
+        "各帧演员、场景、服装不同，符合同一品牌下多桥段短剧特征"
+      ],
+      "text": [
+        "在开锁公司干了半个月就离职了，工资都没要。是不是太亏了",
+        "不是，我们就租一间卧室",
+        "老公，你那两百万真的处理好了",
+        "我告诉你们，我今天要是拿不到这个钱，我就不走了"
+      ]
+    },
+    "n_clips": 25
+  },
+  "cs2_video_0058": {
+    "family_id": "cs2_video_0058",
+    "category": "film_or_tv",
+    "source": "《家有儿女》第一部（2005）",
+    "confidence": "high",
+    "verified_confidence": "medium",
+    "agreement": false,
+    "multi_story": false,
+    "review_status": "resolved_by_vote",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "张一山",
+      "宋丹丹",
+      "尤浩然"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "张一山",
+        "frame": 2,
+        "cue": "短发，穿蓝色云朵花纹睡衣，皱眉表情，饰演刘星"
+      },
+      {
+        "name": "宋丹丹",
+        "frame": 4,
+        "cue": "短发中年女性，穿红黑相间上衣，饰演刘梅"
+      },
+      {
+        "name": "尤浩然",
+        "frame": 3,
+        "cue": "圆脸少年，穿橙色带字母运动上衣，饰演夏雨"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "家有儿女翻拍版或续集",
+        "why_not": "画面中张一山、宋丹丹、尤浩然的容貌与2005年原版一致，应为原版"
+      }
+    ],
+    "confidence_reasons": [
+      "两次独立判定给出的来源不一致，需家族级复核"
+    ],
+    "passes": [
+      {
+        "source": "家有儿女（2005）",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "《家有儿女》第一部（2005）",
+        "category": "film_or_tv"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧2：张一山穿蓝色睡衣，典型刘星造型",
+        "帧3：尤浩然穿橙色运动服，少年形象符合夏雨",
+        "帧4：宋丹丹短发红黑上衣，经典刘梅形象",
+        "帧1：扎双马尾女孩穿粉色连帽衫，可能为小雪（杨紫）但特征不够明确"
+      ],
+      "text": [
+        "英雄首先得是个帅哥",
+        "问题是，你行吗",
+        "说说吧，这书包里装的都是什么啊",
+        "能让我少操点心不能"
+      ]
+    },
+    "n_clips": 16,
+    "review_evidence": {
+      "votes": [
+        "《家有儿女》第一部（2005）",
+        "《家有儿女》第一部（2005）"
+      ],
+      "reasons": [
+        "2/2 票选中「《家有儿女》第一部（2005）」，且与既有通道一致"
+      ]
+    }
+  },
+  "cs2_video_0059": {
+    "family_id": "cs2_video_0059",
+    "category": "short_drama",
+    "source": "陈翔六点半",
+    "confidence": "high",
+    "verified_confidence": "high",
+    "agreement": true,
+    "multi_story": true,
+    "review_status": "not_required",
+    "deferred": true,
+    "defer_reason": "brand_multi_story",
+    "cast": [
+      "陈翔",
+      "猪小明"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "陈翔",
+        "frame": 1,
+        "cue": "瘦削脸型，短发，黑色T恤，表情夸张"
+      },
+      {
+        "name": "猪小明",
+        "frame": 2,
+        "cue": "圆脸，小眼睛，黑色T恤，胸前有F2/05字样"
+      },
+      {
+        "name": "猪小明",
+        "frame": 3,
+        "cue": "圆脸，小眼睛，米色T恤，手持筷子"
+      },
+      {
+        "name": "陈翔",
+        "frame": 4,
+        "cue": "瘦削脸型，短发，深色上衣，手指前方"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "其他网络短剧品牌",
+        "why_not": "画面中有明确的“陈翔六点半”水印和Logo，且演员为陈翔六点半固定班底，排除其他品牌"
+      }
+    ],
+    "confidence_reasons": [
+      "4 名卡司在画面上被对上",
+      "4 帧互证，且备选均已排除"
+    ],
+    "passes": [
+      {
+        "source": "陈翔六点半",
+        "category": "short_drama"
+      },
+      {
+        "source": "陈翔六点半",
+        "category": "short_drama"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧2左上角有“陈翔六点半 bilibili”水印",
+        "帧3右下角有“陈翔六点半”Logo及“微信搜索 六点半”字样",
+        "帧4右下角有“陈翔六点半”Logo及“微信搜索 六点半”字样",
+        "演员为陈翔六点半固定班底：陈翔（瘦削短发）、猪小明（圆脸小眼睛）"
+      ],
+      "text": [
+        "台词：说了你俩还不相信，女孩子开车就是没男孩子厉害",
+        "台词：你现在确实长得一般，不如我刚认识你那会长得好看",
+        "台词：我今天说的这番话完全是对你好",
+        "台词：这种女的要不得，莫名其妙的"
+      ]
+    },
+    "n_clips": 15
+  },
+  "cs2_video_0060": {
+    "family_id": "cs2_video_0060",
+    "category": "film_or_tv",
+    "source": "电影《致我们终将逝去的青春》（2013，赵薇；郑恺饰许开阳、江疏影饰阮莞）",
+    "confidence": "high",
+    "verified_confidence": "high",
+    "agreement": false,
+    "multi_story": false,
+    "review_status": "resolved_by_human",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "郑恺（许开阳）",
+      "江疏影（阮莞）"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "方中信",
+        "frame": 3,
+        "cue": "戴细框眼镜、白衬衫、短发，面容与演员方中信一致，其在《全城高考》中饰演班主任范义本"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "青春派 (2013)",
+        "why_not": "同为高考题材，但主演为董子健、秦海璐，画面中男教师形象与方中信不符，且无对应宿舍打印店情节。"
+      },
+      {
+        "source": "左耳 (2015)",
+        "why_not": "校园题材，但演员阵容不同，无“宿管科”相关台词，画面风格也不符。"
+      },
+      {
+        "source": "致我们终将逝去的青春 (2013)",
+        "why_not": "有宿舍违规电器情节，但主要演员不同，方中信未参演，且无“打印机”宿舍广告场景。"
+      }
+    ],
+    "confidence_reasons": [
+      "人工逐片段复核确认"
+    ],
+    "passes": [
+      {
+        "source": "全城高考 (2013)",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "电视剧《致我们终将逝去的青春》(2016)",
+        "category": "film_or_tv"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧1：宿舍墙上贴满打印服务广告（含“打印机”“第八届中国…”等字样），男生被搂肩，与《全城高考》中秦鹏在宿舍经营打印店的情节吻合。",
+        "帧2：女生长发戴发箍，宿舍背景，中英双语字幕，符合该片校园宿舍场景。",
+        "帧3：中年男教师（方中信饰）戴细框眼镜、白衬衫，神态严厉，与《全城高考》中班主任范义本形象一致。",
+        "帧4：戴眼镜女生在暗处，有情感冲突台词，与影片后半段的情感线相符。"
+      ],
+      "text": [
+        "我跟宿管科老师保证以后不会再用了",
+        "你们换个创意好不好，第一个用这种方法的是天才",
+        "怎么能弥补对你的伤害",
+        "加油哦"
+      ]
+    },
+    "n_clips": 43,
+    "review_evidence": {
+      "human_verified": true,
+      "note": "P3 投票平票转人工，人工复核定案"
+    }
+  },
+  "cs2_video_xjzw": {
+    "family_id": "cs2_video_xjzw",
+    "category": "film_or_tv",
+    "source": "电影《新喜剧之王》（2019，周星驰）",
+    "confidence": "high",
+    "verified_confidence": "high",
+    "agreement": true,
+    "multi_story": false,
+    "review_status": "resolved_by_human",
+    "deferred": false,
+    "defer_reason": null,
+    "cast": [
+      "鄂靖文",
+      "景如洋"
+    ],
+    "cast_on_screen": [
+      {
+        "name": "鄂靖文",
+        "frame": 1,
+        "cue": "蹲地、长发、绿色外套，手拿《演员自我修养》，台词“阿伯 我都是个演员”"
+      },
+      {
+        "name": "鄂靖文",
+        "frame": 4,
+        "cue": "双马尾、红色外套、举“如”字牌，台词“我天生就是为了表演 我行吗”"
+      },
+      {
+        "name": "景如洋",
+        "frame": 2,
+        "cue": "左侧穿粉色短外套、印花短裙，长发高挑，与鄂靖文同行"
+      }
+    ],
+    "candidates": [
+      {
+        "source": "我是路人甲 (2015)",
+        "why_not": "演员阵容完全不符，画面中没有万国鹏、王婷等《我是路人甲》主演；且桥段与台词不匹配。"
+      },
+      {
+        "source": "喜剧之王 (1999)",
+        "why_not": "年代与演员阵容不符，画面为当代都市质感，无周星驰、张柏芝、莫文蔚等演员出现。"
+      }
+    ],
+    "confidence_reasons": [
+      "人工逐片段复核确认"
+    ],
+    "passes": [
+      {
+        "source": "新喜剧之王 (2019)",
+        "category": "film_or_tv"
+      },
+      {
+        "source": "新喜剧之王 (2019)",
+        "category": "film_or_tv"
+      }
+    ],
+    "review_candidates": [],
+    "evidence": {
+      "visual": [
+        "帧1出现《演员自我修养》书籍，配合碰瓷桥段，是《新喜剧之王》中如梦指导大爷演戏的典型场景。",
+        "帧2背景为街头“照相复印打印名片”招牌，两名女性同行，服装与《新喜剧之王》中如梦与闺蜜小米的造型一致。",
+        "帧3出现外卖骑手装扮，与《新喜剧之王》中如梦后期送外卖谋生的剧情吻合。",
+        "帧4以红色城门为背景，群演装扮与“如”字应援牌，对应《新喜剧之王》结尾如梦试镜/片场戏份。"
+      ],
+      "text": [
+        "台词“阿伯 我都是个演员”“碰瓷的关键在于痛感”与《新喜剧之王》中如梦指导碰瓷大爷的桥段一致。",
+        "台词“很多大明星都是由临时演员做起的”“其实你从来不觉得 我做演员会成功的 对吧”“我天生就是为了表演 我行吗”均围绕临时演员、演员梦想主题，与《新喜剧之王》剧情高度吻合。"
+      ]
+    },
+    "n_clips": 75,
+    "review_evidence": {
+      "human_verified": true,
+      "note": ""
+    }
+  }
+}

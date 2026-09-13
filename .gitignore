@@ -33,7 +33,19 @@ CLAUDE.local.md
 .claude/settings/local.json
 
 # Generated data and downloaded model assets
-/data/
+# /data 下**只**把「总结性产物」纳入版本管理（家族分类清单、复核队列、检索报告、来源档案），
+# 体量大的原始/中间产物（视频、音频、帧、特征）一律忽略。
+/data/*
+!/data/context/
+/data/context/*
+!/data/context/cs2_video/
+/data/context/cs2_video/*
+!/data/context/cs2_video/*.json
+# 每次运行都会重写的用量遥测不进 git（历史意义有限，且会造成无意义 diff）
+/data/context/cs2_video/usage_*.json
+!/data/context/cs2_video/source_provenance/
+/data/context/cs2_video/source_provenance/*
+!/data/context/cs2_video/source_provenance/*.md
 /models/
 
 # Hydra 训练运行产物（run dir 配置快照与 job 日志）

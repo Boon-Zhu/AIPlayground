@@ -58,6 +58,17 @@ def default_cfg() -> DictConfig:
                 "reasoning_effort": "low",
                 "max_tokens": 8192,
             },
+            "verify": {
+                "enabled": True,
+                "searches_per_family": 4,
+                "max_results": 4,
+                "key_file": None,
+                "api_key_env": "TAVILY_API_KEY",
+                "thinking": "disabled",
+                "reasoning_effort": None,
+                "max_tokens": 1024,
+                "timeout": 30.0,
+            },
             "selective_b": {
                 "enabled": True,
                 "detail": "original",
@@ -1689,3 +1700,308 @@ def test_cli_missing_config_exits_nonzero(tmp_path: Path) -> None:
     )
     assert proc.returncode == 1
     assert "配置文件不存在" in proc.stderr
+
+
+# ---------------------------------------------------------------------------
+# 检索验证（D9 / A′）
+# ---------------------------------------------------------------------------
+
+
+def test_set_source_invalidates_stale_cast() -> None:
+    """来源改判时必须清空旧 cast（0031 → 芈月/义渠王 事故的不变量）。"""
+    record: dict[str, Any] = {
+        "source": "《芈月传》",
+        "cast": ["义渠王（高云翔）", "芈月（孙俪）"],
+    }
+
+    cg.set_source(record, "《花木兰》（2009）")
+    assert record["cast"] == []
+    assert record["cast_stale"] is True
+
+    cg.set_source(record, "《花木兰》（2009）", cast=["赵薇（花木兰）"])
+    assert record["cast"] == ["赵薇（花木兰）"]
+    assert record["cast_stale"] is False
+
+    # 来源不变且未提供新卡司 → 不动 cast
+    cg.set_source(record, "《花木兰》（2009）")
+    assert record["cast"] == ["赵薇（花木兰）"]
+
+
+def test_verify_backfills_cast(
+    tmp_path: Path, default_cfg: DictConfig, stub_search: list[str]
+) -> None:
+    """verify 判定一致时应把检索到的卡司回填，覆盖陈旧的旧作品卡司。"""
+    out_root = tmp_path / "out"
+    seed = _verify_seed()
+    seed["source"] = "《花木兰》（2009）"
+    seed["cast"] = ["义渠王（高云翔）", "芈月（孙俪）"]  # 陈旧
+    records = {"cs2_video_0003": seed}
+    backend = FakeBackend(
+        [
+            {
+                "verdict": "confirm",
+                "source": "《花木兰》（2009）",
+                "cast": ["赵薇（花木兰）", "胡军（门独）"],
+                "reason": "卡司表对上",
+                "evidence_used": [],
+            }
+        ]
+    )
+
+    cg.verify_sources_with_retrieval(
+        records,
+        default_cfg,
+        backend=backend,
+        out_root=out_root,
+        dry_run=False,
+        force=False,
+    )
+
+    assert records["cs2_video_0003"]["cast"] == ["赵薇（花木兰）", "胡军（门独）"]
+    assert records["cs2_video_0003"]["cast_stale"] is False
+
+
+def test_strip_brackets_keeps_title_core() -> None:
+    assert (
+        cg._strip_brackets("电影《唐山大地震》（2010，冯小刚）") == "电影《唐山大地震》"
+    )
+    assert cg._strip_brackets("") == ""
+
+
+def test_build_search_queries_uses_candidates_and_actors() -> None:
+    record = {
+        "source": "电影《唐山大地震》（2010，冯小刚）",
+        "review_candidates": ["电影《孔雀》（2005）", "电影《归来》（2014）"],
+        "cast_on_screen": [
+            {"name": "陈瑾", "frame": 3},
+            {"name": "未知", "frame": 2},
+        ],
+    }
+
+    queries = cg.build_search_queries(record, max_queries=4)
+
+    assert len(queries) <= 4
+    assert any("孔雀" in q for q in queries)
+    assert any("陈瑾" in q for q in queries)
+    assert all("未知" not in q for q in queries)
+
+
+def test_build_verify_messages_includes_evidence_and_context() -> None:
+    record = {
+        "family_id": "cs2_video_0003",
+        "source": "电影《唐山大地震》",
+        "category": "film_or_tv",
+        "review_candidates": ["电影《孔雀》"],
+        "cast_on_screen": [{"name": "陈瑾", "frame": 3}],
+    }
+
+    messages = cg.build_verify_messages(record, ["# 检索: x\n1. 百度百科 演员表"])
+
+    user = messages[1]["content"]
+    assert "当前判定" in user
+    assert "陈瑾" in user
+    assert "百度百科" in user
+
+
+def _verify_seed(status: str = "not_required") -> dict[str, Any]:
+    return {
+        "family_id": "cs2_video_0003",
+        "category": "film_or_tv",
+        "source": "电影《唐山大地震》",
+        "confidence": "high",
+        "verified_confidence": "high",
+        "review_status": status,
+        "deferred": False,
+        "review_candidates": ["电影《孔雀》"],
+        "cast_on_screen": [{"name": "陈瑾", "frame": 3}],
+    }
+
+
+@pytest.fixture
+def stub_search(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """替换检索与密钥解析，记录检索词。"""
+    seen: list[str] = []
+
+    def fake_resolve(
+        key_file: str | None = None, env_var: str = "TAVILY_API_KEY"
+    ) -> str:
+        return "test-key"
+
+    def fake_search(
+        query: str, *, api_key: str, max_results: int = 5, timeout: float = 30.0
+    ) -> dict[str, Any]:
+        seen.append(query)
+        return {
+            "answer": "百度百科演员表",
+            "results": [{"title": "t", "url": "u", "content": "c"}],
+        }
+
+    monkeypatch.setattr(cg, "resolve_api_key", fake_resolve)
+    monkeypatch.setattr(cg, "tavily_search", fake_search)
+    return seen
+
+
+def test_verify_confirms_matching_source(
+    tmp_path: Path, default_cfg: DictConfig, stub_search: list[str]
+) -> None:
+    out_root = tmp_path / "out"
+    records = {"cs2_video_0003": _verify_seed()}
+    backend = FakeBackend(
+        [
+            {
+                "verdict": "confirm",
+                "source": "电影《唐山大地震》",
+                "reason": "卡司表载陈瑾饰董桂兰",
+                "evidence_used": ["百度百科"],
+            }
+        ]
+    )
+
+    report = cg.verify_sources_with_retrieval(
+        records,
+        default_cfg,
+        backend=backend,
+        out_root=out_root,
+        dry_run=False,
+        force=False,
+    )
+
+    assert report["cs2_video_0003"]["verdict"] == "confirm"
+    assert report["cs2_video_0003"]["agree"] is True
+    assert records["cs2_video_0003"]["review_status"] == "not_required"
+    assert stub_search, "应实际发起检索"
+    written = json.loads(
+        (out_root / cg.RETRIEVAL_REPORT_FILENAME).read_text(encoding="utf-8")
+    )
+    assert written["cs2_video_0003"]["verdict"] == "confirm"
+    assert (out_root / cg.USAGE_VERIFY_FILENAME).is_file()
+
+
+def test_verify_revise_marks_needs_human_without_overwriting(
+    tmp_path: Path, default_cfg: DictConfig, stub_search: list[str]
+) -> None:
+    out_root = tmp_path / "out"
+    records = {"cs2_video_0003": _verify_seed()}
+    backend = FakeBackend(
+        [
+            {
+                "verdict": "revise",
+                "source": "电影《孔雀》",
+                "reason": "检索证据更支持孔雀",
+                "evidence_used": ["某影评"],
+            }
+        ]
+    )
+
+    report = cg.verify_sources_with_retrieval(
+        records,
+        default_cfg,
+        backend=backend,
+        out_root=out_root,
+        dry_run=False,
+        force=False,
+    )
+
+    assert report["cs2_video_0003"]["verdict"] == "revise"
+    # 冲突时只标记、不静默改判
+    assert records["cs2_video_0003"]["source"] == "电影《唐山大地震》"
+    assert records["cs2_video_0003"]["review_status"] == "needs_human"
+
+
+def test_verify_never_clobbers_unrelated_families(
+    tmp_path: Path, default_cfg: DictConfig, stub_search: list[str]
+) -> None:
+    """真实事故回归：verify 只处理子集时，不得把整文件覆盖成子集。"""
+    out_root = tmp_path / "out"
+    out_root.mkdir()
+    other = _verify_seed()
+    other["family_id"] = "cs2_video_0008"
+    other["source"] = "电影《烈日灼心》"
+    cg._write_json(
+        out_root / cg.CLASSIFICATION_FILENAME,
+        {"cs2_video_0003": _verify_seed(), "cs2_video_0008": other},
+    )
+    # 模拟旧行为：调用方只传过滤后的子集
+    records = {"cs2_video_0003": _verify_seed()}
+    backend = FakeBackend(
+        [
+            {
+                "verdict": "confirm",
+                "source": "电影《唐山大地震》",
+                "reason": "卡司对上",
+                "evidence_used": [],
+            }
+        ]
+    )
+
+    cg.verify_sources_with_retrieval(
+        records,
+        default_cfg,
+        backend=backend,
+        out_root=out_root,
+        dry_run=False,
+        force=False,
+    )
+
+    on_disk = json.loads(
+        (out_root / cg.CLASSIFICATION_FILENAME).read_text(encoding="utf-8")
+    )
+    assert set(on_disk) == {"cs2_video_0003", "cs2_video_0008"}
+    assert on_disk["cs2_video_0008"]["source"] == "电影《烈日灼心》"
+    assert on_disk["cs2_video_0003"]["retrieval_verification"]["verdict"] == "confirm"
+
+
+def test_verify_inconclusive_same_source_still_counts_as_agree(
+    tmp_path: Path, default_cfg: DictConfig, stub_search: list[str]
+) -> None:
+    """检索证据不足（inconclusive）但指向同一作品时，agree 应为 True。"""
+    out_root = tmp_path / "out"
+    records = {"cs2_video_0003": _verify_seed()}
+    backend = FakeBackend(
+        [
+            {
+                "verdict": "inconclusive",
+                "source": "电影《唐山大地震》",
+                "reason": "只能确认一名演员，证据不足",
+                "evidence_used": [],
+            }
+        ]
+    )
+
+    report = cg.verify_sources_with_retrieval(
+        records,
+        default_cfg,
+        backend=backend,
+        out_root=out_root,
+        dry_run=False,
+        force=False,
+    )
+
+    assert report["cs2_video_0003"]["verdict"] == "inconclusive"
+    assert report["cs2_video_0003"]["agree"] is True
+    # 证据不足不改变生产决策（仍可进第 2 层）
+    assert records["cs2_video_0003"]["review_status"] == "not_required"
+
+
+def test_verify_skips_human_verified_and_dry_run_writes_nothing(
+    tmp_path: Path, default_cfg: DictConfig, stub_search: list[str]
+) -> None:
+    out_root = tmp_path / "out"
+    records = {
+        "cs2_video_0003": _verify_seed(status="resolved_by_human"),
+        "cs2_video_0008": _verify_seed(),
+    }
+    records["cs2_video_0008"]["source"] = "电影《烈日灼心》"
+
+    report = cg.verify_sources_with_retrieval(
+        records,
+        default_cfg,
+        backend=None,
+        out_root=out_root,
+        dry_run=True,
+        force=False,
+    )
+
+    assert report == {}
+    assert stub_search == []
+    assert not out_root.exists()
