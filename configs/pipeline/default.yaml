@@ -75,6 +75,18 @@ context_generate:
     confidence_threshold: 0.7
     max_ratio: 0.15
 
+  # 检索验证（D9/A′）：用外部检索证据抽检「未经人工核对」的家族
+  verify:
+    enabled: true
+    searches_per_family: 4              # 每家族最多检索次数（Tavily，1 credit/次）
+    max_results: 4                      # 每次检索返回条数
+    key_file: null                      # 密钥文件路径；null 则读环境变量
+    api_key_env: "TAVILY_API_KEY"
+    thinking: "disabled"
+    reasoning_effort: null
+    max_tokens: 1024
+    timeout: 30.0
+
   # 限流 / 重试
   requests_per_second: 5
   timeout: 120.0                        # thinking 模式较慢

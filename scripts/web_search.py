@@ -1,13 +1,9 @@
-"""独立联网检索工具（Tavily API），供识别任务调用。
+"""命令行联网检索（Tavily），供识别任务调用。
 
-用途：cs2_video 家族来源识别时，用「演员名 + 年代 + 场景」等关键词做外部检索，
-再把检索到的卡司表/剧照线索与画面人脸做双向比对。**不依赖模型 provider 的内置搜索**
-（DeepSeek Responses 会静默忽略 web_search 工具，见 .codex/config.toml 注释）。
+逻辑在 ``src/data/web_search.py``（与流水线的检索验证步骤共用）；
+本脚本只是薄 CLI，便于子 Agent / 人工直接调用，并被 .codex/execpolicy.rules 的窄 allow 规则覆盖。
 
-密钥解析顺序：
-    1. ``--key-file`` 指定的文件（首行）
-    2. 环境变量 ``TAVILY_API_KEY``
-密钥**不得**写入仓库。
+密钥解析顺序：``--key-file`` → 环境变量 ``TAVILY_API_KEY``。密钥**不得**写入仓库。
 
 Usage:
     python scripts/web_search.py "张静初 陈瑾 唐山大地震 演员表"
@@ -18,78 +14,18 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from pathlib import Path
-from typing import Any
 
-import httpx
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-TAVILY_ENDPOINT = "https://api.tavily.com/search"
-DEFAULT_MAX_RESULTS = 5
-SNIPPET_CHARS = 320
-
-
-def resolve_api_key(key_file: str | None) -> str:
-    """按优先级解析 Tavily API key；缺失时报错退出。"""
-    if key_file:
-        path = Path(key_file)
-        if not path.is_file():
-            raise SystemExit(f"错误: 密钥文件不存在: {key_file}")
-        key = path.read_text(encoding="utf-8").strip().splitlines()[0].strip()
-        if key:
-            return key
-        raise SystemExit(f"错误: 密钥文件为空: {key_file}")
-
-    key = os.getenv("TAVILY_API_KEY", "").strip()
-    if not key:
-        raise SystemExit(
-            "错误: 未提供 Tavily API key。请设置环境变量 TAVILY_API_KEY，"
-            "或使用 --key-file 指定密钥文件。"
-        )
-    return key
-
-
-def search(
-    query: str, *, api_key: str, max_results: int, timeout: float = 30.0
-) -> dict[str, Any]:
-    """调用 Tavily 搜索并返回原始响应。"""
-    payload = {
-        "api_key": api_key,
-        "query": query,
-        "max_results": max_results,
-        "search_depth": "basic",
-        "include_answer": True,
-    }
-    response = httpx.post(TAVILY_ENDPOINT, json=payload, timeout=timeout)
-    response.raise_for_status()
-    data = response.json()
-    if not isinstance(data, dict):
-        raise SystemExit(f"错误: Tavily 返回格式异常: {type(data)}")
-    return data
-
-
-def render_text(query: str, data: dict[str, Any]) -> str:
-    """渲染为紧凑、省 token 的纯文本。"""
-    lines = [f'# 检索: {query}', ""]
-    answer = data.get("answer")
-    if answer:
-        lines += [f"摘要: {str(answer)[:SNIPPET_CHARS]}", ""]
-
-    results = data.get("results") or []
-    if not results:
-        lines.append("（无结果）")
-    for index, item in enumerate(results, start=1):
-        if not isinstance(item, dict):
-            continue
-        title = str(item.get("title", "")).strip()
-        url = str(item.get("url", "")).strip()
-        content = str(item.get("content", "")).strip().replace("\n", " ")
-        lines.append(f"{index}. {title}")
-        lines.append(f"   {url}")
-        if content:
-            lines.append(f"   {content[:SNIPPET_CHARS]}")
-    return "\n".join(lines)
+from src.data.web_search import (  # noqa: E402
+    DEFAULT_MAX_RESULTS,
+    WebSearchError,
+    render_text,
+    resolve_api_key,
+    tavily_search,
+)
 
 
 def main() -> None:
@@ -101,17 +37,13 @@ def main() -> None:
     parser.add_argument("--json", action="store_true", help="输出原始 JSON")
     args = parser.parse_args()
 
-    api_key = resolve_api_key(args.key_file)
     try:
-        data = search(
+        api_key = resolve_api_key(args.key_file)
+        data = tavily_search(
             args.query, api_key=api_key, max_results=args.max_results
         )
-    except httpx.HTTPStatusError as exc:
-        raise SystemExit(
-            f"错误: Tavily 返回 {exc.response.status_code}: {exc.response.text[:200]}"
-        ) from exc
-    except httpx.HTTPError as exc:
-        raise SystemExit(f"错误: 网络请求失败: {exc}") from exc
+    except WebSearchError as exc:
+        raise SystemExit(f"错误: {exc}") from exc
 
     if args.json:
         print(json.dumps(data, ensure_ascii=False, indent=2))
@@ -120,4 +52,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()

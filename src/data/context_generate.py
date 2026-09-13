@@ -35,12 +35,20 @@ import re
 import subprocess
 import sys
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
 import httpx
 from omegaconf import DictConfig, OmegaConf
+
+from src.data.web_search import (
+    WebSearchError,
+    render_text,
+    resolve_api_key,
+    tavily_search,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +66,8 @@ USAGE_LAYER1_FILENAME = "usage_layer1.json"
 USAGE_LAYER2_FILENAME = "usage_layer2.json"
 USAGE_REVIEW_FILENAME = "usage_review.json"
 REVIEW_QUEUE_FILENAME = "review_queue.json"
+RETRIEVAL_REPORT_FILENAME = "retrieval_report.json"
+USAGE_VERIFY_FILENAME = "usage_verify.json"
 
 # CONTEXT.md 术语：当前台词 / 对话上下文 / 角色概述
 CONTEXT_FIELDS = ("current_line", "dialogue_context", "character_overview")
@@ -145,12 +155,34 @@ SYSTEM_PROMPT_REVIEW = """你是影视来源复核员。前两轮独立判定对
 - `matched_cast` 写出你在画面上认出的人（认不出就留空数组），不要编造。"""
 
 
+SYSTEM_PROMPT_VERIFY = """你是影视来源复核员。下面是某个视频家族的**当前判定**、**候选清单**、
+以及从公开网页检索到的**外部证据**（卡司表/剧情/剧照描述）。
+请判断当前判定是否成立，并以 JSON 输出。
+
+输出格式（严格 JSON，不要 markdown 代码块）：
+{
+  "verdict": "confirm | revise | inconclusive",
+  "source": "你认定的来源（revise 时填新来源；其余填当前判定）",
+  "cast": ["该作品的演员名（角色名）", "..."],
+  "reason": "判断依据，必须引用检索证据里可核验的信息（如某演员饰某角色）",
+  "evidence_used": ["你用到的检索证据要点"]
+}
+
+判定要求：
+- `cast`：从检索到的卡司表里提取该作品的演员/角色（**只填这部作品的**，不要混入候选里其他作品的演员）；
+  证据里没有卡司信息就留空数组；
+- confirm：外部证据与当前判定一致（例如画面上的演员确实出现在该作品卡司表里）；
+- revise：外部证据指向候选清单中的**另一个**作品，或指向一个明确的新作品；
+- inconclusive：检索证据不足、与画面矛盾、或无法核验，**不要勉强下结论**；
+- 只依据证据说话：不要因为某个作品更知名就改判，也不要在证据没到时"都行"。"""
+
+
 SYSTEM_PROMPT_LAYER2 = """你是影视剧角色分析助手。给定一部影视剧的来源档案（剧名与卡司）与某个片段的对话序列，
 请判断当前说话人并生成结构化角色概述，以 JSON 输出。
 
 输出格式（严格 JSON，不要 markdown 代码块）：
 {
-  "dialogue_context": "前后各 2 句对白，每行格式『角色名：台词』",
+  "dialogue_context": "前后各 2 句对白，每行严格为『角色名：台词』",
   "character_overview": {
     "name": "角色名",
     "traits": ["性格标签"],
@@ -161,7 +193,11 @@ SYSTEM_PROMPT_LAYER2 = """你是影视剧角色分析助手。给定一部影视
 }
 
 要求：
-- name 必须来自档案卡司；无法确定写 "unknown"，不要杜撰人名；
+- dialogue_context 每行**必须**是「角色名：台词」。**禁止**用序号（如 [1]）或片段编号
+  （如 cs2_video_0027_0001）冒充说话人；不知道名字时用简短身份描述（如「赌场赌客」）。
+- character_overview.name 取值优先级：
+  ① 档案卡司里的角色名；② 台词中被称呼或自报的角色名（如「福贵少爷」「门图」）；
+  ③ 无法定名时用简短身份描述（如「老单于的部下」）。**不要编造专名**，确实无从判断才写 "unknown"。
 - current_emotion 描述当前说话人此刻的情绪，可含语气变化；
 - traits 给 2~4 个性格关键词；
 - needs_frame=true 表示仅凭文本无法判断说话人身份、需要看画面确认；
@@ -599,6 +635,28 @@ def effective_review_status(record: dict[str, Any]) -> str:
     return "not_required" if record.get("verified_confidence") == "high" else "pending"
 
 
+def set_source(
+    record: dict[str, Any], new_source: str, *, cast: list[str] | None = None
+) -> None:
+    """更新家族来源，并维护 ``cast`` 的一致性（不变量）。
+
+    旧的 ``cast`` 属于旧作品：来源一旦改变，若调用方没提供新卡司，就必须**清空**并标记
+    ``cast_stale``——否则第 2 层会拿着旧作品的角色名去给新作品命名
+    （2026-09-13 真实事故：`0031` 定为《花木兰》却仍用《芈月传》的「芈月/义渠王」）。
+    """
+    if new_source != record.get("source"):
+        record["source"] = new_source
+        if cast:
+            record["cast"] = list(cast)
+            record["cast_stale"] = False
+        else:
+            record["cast"] = []
+            record["cast_stale"] = True
+    elif cast:
+        record["cast"] = list(cast)
+        record["cast_stale"] = False
+
+
 def normalize_classification(
     family_id: str, raw: dict[str, Any], *, n_clips: int
 ) -> dict[str, Any]:
@@ -848,15 +906,82 @@ def build_layer2_messages(
     header = (
         f"来源：{record.get('source')}\n类别：{record.get('category')}\n卡司：{cast}\n"
     )
-    lines = ["对话序列（时间顺序，>>> 标记当前台词）："]
-    for clip_id, text, is_current in build_dialogue_lines(family, index, span):
+    lines = [
+        "对话序列（按时间顺序；>>> 标记当前台词；行首 [i] 只是序号，**不是**说话人）："
+    ]
+    for offset, (_, text, is_current) in enumerate(
+        build_dialogue_lines(family, index, span), start=1
+    ):
         marker = ">>> " if is_current else "    "
-        lines.append(f"{marker}{clip_id}：{text or '（无台词）'}")
-    lines.append("\n请判断当前台词（>>> 行）的说话人，并输出 JSON。")
+        lines.append(f"{marker}[{offset}] {text or '（无台词）'}")
+    lines.append(
+        "\n请判断当前台词（>>> 行）的说话人，并输出 JSON。"
+        "dialogue_context 每行必须是『角色名：台词』，禁止用 [i] 或片段编号当说话人。"
+    )
     user_text = header + "\n" + "\n".join(lines)
     return [
         {"role": "system", "content": SYSTEM_PROMPT_LAYER2},
         {"role": "user", "content": user_text},
+    ]
+
+
+def _strip_brackets(text: str) -> str:
+    """去掉括号内容（年份/平台/版本说明），只留作品名主干。"""
+    return re.sub(r"[（(【\[].*?[)）】\]]", "", str(text or "")).strip()
+
+
+def build_search_queries(record: dict[str, Any], *, max_queries: int = 4) -> list[str]:
+    """为检索验证构造检索词：候选卡司表优先，其次画面演员反查。"""
+    queries: list[str] = []
+
+    def add(text: str) -> None:
+        query = " ".join(str(text).split())
+        if query and query not in queries:
+            queries.append(query)
+
+    for item in (record.get("review_candidates") or [])[:3]:
+        core = _strip_brackets(item)
+        if core:
+            add(f"{core} 演员表 角色")
+
+    for item in (record.get("cast_on_screen") or [])[:2]:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name", "")).strip()
+        if name and name not in ("未知", CATEGORY_UNKNOWN):
+            add(f"{name} 演员 饰演 作品")
+
+    source = _strip_brackets(record.get("source", ""))
+    if source and source != CATEGORY_UNKNOWN:
+        add(f"{source} 剧情 角色 简介")
+
+    return queries[:max_queries]
+
+
+def build_verify_messages(
+    record: dict[str, Any], evidence_blocks: list[str]
+) -> list[dict[str, Any]]:
+    """构建检索验证消息：当前判定 + 候选清单 + 画面演员 + 检索证据。"""
+    candidates = "、".join(str(x) for x in (record.get("review_candidates") or []))
+    on_screen = (
+        "、".join(
+            f"{item.get('name')}（帧{item.get('frame')}）"
+            for item in (record.get("cast_on_screen") or [])
+            if isinstance(item, dict)
+        )
+        or "（无）"
+    )
+    header = (
+        f"家族：{record.get('family_id')}\n"
+        f"当前判定：{record.get('source')}（类别 {record.get('category')}）\n"
+        f"候选清单：{candidates or '（无）'}\n"
+        f"画面上可辨认的演员：{on_screen}\n\n"
+        "外部检索证据：\n"
+    )
+    body = "\n\n".join(evidence_blocks) or "（检索无结果）"
+    return [
+        {"role": "system", "content": SYSTEM_PROMPT_VERIFY},
+        {"role": "user", "content": f"{header}{body}\n\n请输出 JSON 判定。"},
     ]
 
 
@@ -1178,6 +1303,27 @@ def _write_json(path: Path, payload: Any) -> None:
     path.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
+
+
+def persist_classification(
+    out_root: Path, records: dict[str, dict[str, Any]], *, touched: Iterable[str]
+) -> dict[str, dict[str, Any]]:
+    """把 ``touched`` 家族的记录**合并**写回 ``family_classification.json``。
+
+    为什么不用 ``_write_json(records)``：调用方可能只拿到**过滤后**的子集
+    （如 ``--families`` 抽检），直接整文件覆盖会抹掉未涉及的家族
+    （2026-09-13 真实事故：`verify` 把 61 条冲成 8 条）。
+
+    Returns:
+        合并后的完整记录。
+    """
+    path = out_root / CLASSIFICATION_FILENAME
+    merged = _load_json(path)
+    for family_id in touched:
+        if family_id in records:
+            merged[family_id] = records[family_id]
+    _write_json(path, merged)
+    return merged
 
 
 def estimate_layer1_tokens(n_frames: int) -> int:
@@ -1588,7 +1734,8 @@ def run_review(
             )
         else:
             record["review_status"] = "resolved_by_vote"
-            record["source"] = chosen
+            # 来源改判 → 旧 cast 失效，由 cast_stale 标出（见 set_source）
+            set_source(record, chosen)
             queue["resolved"][family.family_id] = {
                 "source": chosen,
                 "votes": votes,
@@ -1612,6 +1759,154 @@ def run_review(
     return queue
 
 
+def verify_sources_with_retrieval(
+    records: dict[str, dict[str, Any]],
+    cfg: DictConfig,
+    *,
+    backend: ChatBackend | None,
+    out_root: Path,
+    dry_run: bool,
+    force: bool,
+    family_ids: set[str] | None = None,
+    limit: int | None = None,
+) -> dict[str, Any]:
+    """检索验证（D9/A′）：对**未经人工核对**的家族用外部检索证据抽检。
+
+    - 目标集合：未 deferred 且 `review_status != resolved_by_human` 的家族；
+    - 每家族先跑若干次检索（候选卡司表 / 画面演员反查），再让模型据证据判定；
+    - `verdict=revise` 时**不直接改判**，而是置为 `needs_human`，避免以检索结论静默覆盖。
+
+    Returns:
+        逐家族报告（含 verdict / 双方来源 / 是否一致 / 用过的检索词）。
+    """
+    vcfg = cfg.verify
+    max_queries = int(vcfg.searches_per_family)
+    max_results = int(vcfg.max_results)
+    thinking = str(vcfg.thinking) == "enabled"
+    reasoning_effort = vcfg.get("reasoning_effort")
+    max_tokens = int(vcfg.max_tokens)
+    timeout = float(vcfg.timeout)
+    key_file = vcfg.get("key_file")
+    env_var = str(vcfg.get("api_key_env", "TAVILY_API_KEY"))
+
+    report_path = out_root / RETRIEVAL_REPORT_FILENAME
+    usage_path = out_root / USAGE_VERIFY_FILENAME
+    report: dict[str, Any] = {}
+    usage_log: list[dict[str, Any]] = []
+    touched: list[str] = []
+
+    targets: list[tuple[str, dict[str, Any]]] = []
+    for family_id, record in records.items():
+        if family_ids is not None and family_id not in family_ids:
+            continue
+        if record.get("deferred"):
+            continue
+        if effective_review_status(record) == "resolved_by_human":
+            continue
+        if record.get("retrieval_verification") and not force:
+            continue
+        targets.append((family_id, record))
+    targets.sort(key=lambda item: item[0])
+    if limit is not None:
+        targets = targets[:limit]
+
+    logger.info("检索验证目标：%d 个家族", len(targets))
+
+    for family_id, record in targets:
+        queries = build_search_queries(record, max_queries=max_queries)
+        if dry_run:
+            logger.info("[dry-run] %s: %s", family_id, queries)
+            continue
+        if backend is None:
+            raise RuntimeError("非 dry-run 模式必须提供 backend")
+
+        evidence_blocks: list[str] = []
+        try:
+            api_key = resolve_api_key(key_file, env_var)
+            for query in queries:
+                data = tavily_search(
+                    query, api_key=api_key, max_results=max_results, timeout=timeout
+                )
+                evidence_blocks.append(render_text(query, data))
+        except WebSearchError as exc:
+            logger.error("[verify] %s 检索失败: %s", family_id, exc)
+            report[family_id] = {"status": "search_error", "error": str(exc)}
+            continue
+
+        try:
+            payload, usage = _complete_json(
+                backend,
+                build_verify_messages(record, evidence_blocks),
+                max_tokens=max_tokens,
+                temperature=None,
+                thinking=thinking,
+                reasoning_effort=reasoning_effort,
+            )
+            _accumulate_usage(usage_log, family_id=family_id, pass_index=1, usage=usage)
+        except Exception as exc:
+            logger.error("[verify] %s 判定失败: %s", family_id, exc, exc_info=True)
+            report[family_id] = {"status": "judge_error", "error": str(exc)}
+            continue
+
+        verdict = str(payload.get("verdict", "inconclusive")).strip().lower()
+        if verdict not in ("confirm", "revise", "inconclusive"):
+            verdict = "inconclusive"
+        judged_source = str(payload.get("source", record.get("source", "")))
+        # agree 只看「是否同一作品」；verdict 另表证据强度（inconclusive 也可能是同一作品）
+        agree = sources_agree(record.get("source", ""), judged_source)
+        entry = {
+            "status": "ok",
+            "verdict": verdict,
+            "agree": agree,
+            "pipeline_source": record.get("source"),
+            "judged_source": judged_source,
+            "reason": payload.get("reason"),
+            "queries": queries,
+        }
+        judged_cast = [
+            str(item) for item in (payload.get("cast") or []) if str(item).strip()
+        ]
+        if judged_cast:
+            entry["cast"] = judged_cast
+        # 检索判定与流水线指向同一作品时才回填卡司；并顺带修掉「来源改判但 cast 陈旧」的问题
+        if agree and judged_cast:
+            set_source(record, record.get("source", judged_source), cast=judged_cast)
+        report[family_id] = entry
+        record["retrieval_verification"] = entry
+        if verdict == "revise":
+            # 检索结论与流水线冲突：只标记，不静默改判
+            record["review_status"] = "needs_human"
+        logger.info(
+            "[verify] %s → %s（一致=%s，判定=%s）",
+            family_id,
+            verdict,
+            agree,
+            judged_source,
+        )
+        touched.append(family_id)
+        # 合并写回：绝不能把过滤后的子集整文件覆盖（见 persist_classification 注释）
+        persist_classification(out_root, records, touched=touched)
+        _write_json(report_path, report)
+
+    if not dry_run:
+        _write_json(report_path, report)
+        _write_json(usage_path, {"calls": usage_log, "totals": _sum_usage(usage_log)})
+        n_confirm = sum(
+            1 for item in report.values() if item.get("verdict") == "confirm"
+        )
+        n_revise = sum(1 for item in report.values() if item.get("verdict") == "revise")
+        n_incon = sum(
+            1 for item in report.values() if item.get("verdict") == "inconclusive"
+        )
+        logger.info(
+            "检索验证完成：confirm %d，revise %d，inconclusive %d",
+            n_confirm,
+            n_revise,
+            n_incon,
+        )
+    return report
+
+
 def run_layer2(
     families: list[FamilyScan],
     records: dict[str, dict[str, Any]],
@@ -1621,6 +1916,7 @@ def run_layer2(
     out_root: Path,
     dry_run: bool,
     force: bool,
+    max_clips_per_family: int | None = None,
 ) -> dict[str, Any]:
     """第 2 层：逐片段生成 context.json（策略 A，按家族摊销）。"""
     layer2_cfg = cfg.layer2
@@ -1655,7 +1951,11 @@ def run_layer2(
             )
             continue
 
-        for index, clip in enumerate(family.clips):
+        clip_indices = list(range(family.n_clips))
+        if max_clips_per_family is not None:
+            clip_indices = clip_indices[:max_clips_per_family]
+        for index in clip_indices:
+            clip = family.clips[index]
             context_path = clip.path / CONTEXT_FILENAME
             current_line = read_transcript(clip.path)
             if not current_line:
@@ -1771,6 +2071,12 @@ def _build_parser() -> argparse.ArgumentParser:
         "--families", default=None, help="逗号分隔的家族 id 过滤（默认全部）"
     )
     common.add_argument("--limit", type=int, default=None, help="最多处理多少个家族")
+    common.add_argument(
+        "--clips-per-family",
+        type=int,
+        default=None,
+        help="第 2 层每个家族最多处理多少个片段（pilot 用；默认全部）",
+    )
     common.add_argument("--force", action="store_true", help="覆盖已有产物")
     common.add_argument(
         "--dry-run", action="store_true", help="只输出计划，不调用 API、不写文件"
@@ -1784,6 +2090,7 @@ def _build_parser() -> argparse.ArgumentParser:
         ("scan", "扫描家族与片段，输出计划"),
         ("classify", "第 1 层：家族来源识别"),
         ("review", "P3：家族级复核（候选投票 + 人工介入）"),
+        ("verify", "检索验证：用外部检索证据抽检未人工核对的家族"),
         ("generate", "第 2 层：逐片段生成 context.json"),
         ("validate", "校验已生成的 context.json"),
     ):
@@ -1863,6 +2170,23 @@ def main() -> None:
             dry_run=args.dry_run,
             force=args.force,
         )
+    elif args.command == "verify":
+        records = _load_json(out_root / CLASSIFICATION_FILENAME)
+        wanted = (
+            {item.strip() for item in args.families.split(",") if item.strip()}
+            if args.families
+            else None
+        )
+        verify_sources_with_retrieval(
+            records,
+            cfg,
+            backend=backend,
+            out_root=out_root,
+            dry_run=args.dry_run,
+            force=args.force,
+            family_ids=wanted,
+            limit=args.limit,
+        )
     elif args.command == "generate":
         records = _load_json(out_root / CLASSIFICATION_FILENAME)
         run_layer2(
@@ -1873,6 +2197,7 @@ def main() -> None:
             out_root=out_root,
             dry_run=args.dry_run,
             force=args.force,
+            max_clips_per_family=args.clips_per_family,
         )
     elif args.command == "validate":
         run_validate(families)

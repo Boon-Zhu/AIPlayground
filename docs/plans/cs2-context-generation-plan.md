@@ -466,3 +466,75 @@ deepseek-flash 单价（空闲 / 峰段）：输入缓存命中 **0.02 / 0.04**�
 - 全程**零审批**（此前带前缀规则的批准被记住；`.codex/execpolicy.rules` 的 allow 条目在重启后成为持久保障）。
 
 **结论**：D9 可行且价值显著，建议作为「候选冲突 / 证据不足」时的**检索验证**步骤并入主流程；剩余 16 个家族未跑（按用户要求只做可行性验证）。
+
+### 12.12 「检索验证」并入流水线 + 首轮抽检（2026-09-13）
+
+**并入方式（不再依赖 subagent 临时调用）**
+
+- 新增 `src/data/web_search.py`：Tavily 检索逻辑（密钥走 `--key-file` 或环境变量 `TAVILY_API_KEY`，不落仓库）；`scripts/web_search.py` 变为薄 CLI，仍受窄 allow 规则覆盖。
+- `src/data/context_generate.py` 新增 **`verify` 子命令**：
+  - 目标集合：未 `deferred` 且 `review_status != resolved_by_human`（即**所有未经人工核对**的家族）；
+  - 每家族先跑 ≤`searches_per_family` 次检索（候选卡司表 / 画面演员反查 / 当前判定剧情），再把「当前判定 + 候选清单 + 画面可辨认演员 + 检索证据」交给模型判定；
+  - `verdict=revise` **不静默改判**，只置 `needs_human`；结果落 `retrieval_report.json`，用量落 `usage_verify.json`；
+  - `--families` 支持抽检指定家族。
+- 配置新增 `context_generate.verify`（searches_per_family / max_results / key_file / api_key_env / max_tokens）。
+
+**首轮抽检（8/27，覆盖 `not_required`(high) 与 `resolved_by_vote`(medium) 两类）**
+
+| 家族 | 流水线判定 | 检索验证 | 外部证据要点 |
+|---|---|---|---|
+| `0002` 西虹市首富 | high | confirm | 常远/李立群/张一鸣 均在该片卡司表 |
+| `0018` 流浪地球 | high | confirm | 吴孟达/屈楚萧/李光洁 对上，并排除《流浪地球2》《上海堡垒》 |
+| `0019` 色，戒 | high | confirm | 梁朝伟→易先生、汤唯→王佳芝 |
+| `0026` 我不是药神 | voted | confirm | 徐峥→程勇 |
+| `0033` 重庆森林 | high | confirm | 金城武→223、梁朝伟→633 |
+| `0036` 影 | voted | confirm | 邓超/胡军/郑恺 对上，并排除《绣春刀2》《三国》 |
+| `0048` 家有儿女 | high | confirm | 张一山→刘星、高亚麟→夏东海 |
+| `0005` 十二公民 | voted | **inconclusive** | 仅能坐实韩童生出演，四名画面演员无法同时对上 → 待人工 |
+
+- **7/8 confirm、0 revise、1 inconclusive**。价值在于给出**可核验的卡司证据链**，而不只是一个置信度分数。
+- 成本：8 家族 × 4 次检索 = 32 credits（Tavily 免费额度 1000/月）+ 8 次 LLM 判定调用。
+- 注意：`verify` 的 `agree` 只表示「检索判定与流水线是否同一作品」；`inconclusive` 也可能是同一作品（如 `0005`），此时**不改变生产决策**，仍进第 2 层。
+- 运维提示：密钥文件放 `/tmp` 会随环境清理丢失；建议在 shell profile 里 `export TAVILY_API_KEY=...`（或放 `~/.config/tavily/api_key`）。
+
+### 12.13 事故与恢复：`verify` 曾把分类文件覆盖成子集（2026-09-13）
+
+**发生了什么**：`--families` 抽检 8 个家族时，`main()` 先把 `records` 过滤成子集，`verify` 又把该子集**整文件写回** `family_classification.json`，导致 **61 条记录被冲成 8 条**（21 条人工定案、13 条投票定案全部消失）。
+
+**恢复**（数据无永久损失）：
+
+- `source_provenance/*.md` 有全部 **61 份**来源档案（含类别/来源/自评与脚本判定/画面与台词证据/卡司/cast_on_screen/candidates）；
+- `human_review.json`（21 条人工结论）+ `review_queue.json`（13 条投票结论）+ `retrieval_report.json`（8 条检索验证）作为覆盖层；
+- 用三者重建 `family_classification.json`，结果与原状态一致：**21 human / 27 not_required / 13 voted，13 条 deferred，8 条已检索验证，48 家族 / 1,666 片段**可进第 2 层。
+
+**根因修复**：新增 `persist_classification(out_root, records, touched=...)`——**按 touched 家族合并写回**，绝不整文件覆盖；`verify` 改为接收 `family_ids` 过滤参数（而非依赖调用方预过滤），并用合并写回。补了直接复现该事故的回归测试
+（`test_verify_never_clobbers_unrelated_families`）。
+
+**教训**：凡是「按子集处理」的步骤，写回磁盘时都必须**合并**而不是覆盖——这类 bug 在 09-11 已经犯过一次（`--force` 清空其它家族），这是第二次，现已从写入 API 层面消除。
+
+### 12.14 P4 试点结果与一个新发现（2026-09-13）
+
+**P4 执行**：48 家族 × 3 片段 = **144 个 `context.json`，写入 144 / 跳过 0 / 失败 0**，`validate` 144/144 通过；两次运行各约 2.5 分钟（第 2 层关闭 thinking，单次调用 ~1s，很便宜）。
+
+**首轮发现的两个质量缺陷（已修）**：
+
+1. `dialogue_context` 把**片段编号**当成说话人标签（63%）——因为提示词里每行就是 `<clip_id>：台词`，模型直接照抄。
+2. `character_overview.name` 有 56% 是 `unknown`——卡司表太短，模型走了"最安全"分支。
+
+修法：对话行改为 `[序号] 台词` 并明确「序号不是说话人」；`name` 取值改为三级优先（档案卡司 → 台词中被称呼/自报的角色名 → 简短身份描述，最后才是 unknown）。
+**修后**：片段号标签 **63% → 0%**，`name=unknown` **56% → 20%**。
+
+**新发现（未修，阻塞第 2 层全量）：来源被改判后 `cast` 表没有跟着更新，导致角色名张冠李戴。**
+
+| 家族 | 当前来源 | 记录里的 `cast` | 后果 |
+|---|---|---|---|
+| `0031` | 《花木兰》(2009) | `['义渠王（高云翔）','芈月（孙俪）']` ← 来自《芈月传》 | 第 2 层把说话人写成**芈月/义渠王** |
+| `0005` | 十二公民 (2014) | `['李响','李有田','唐小龙','赵立冬']` ← 来自《狂飙》 | 同类错误 |
+
+根因：P3 投票 / 人工定案只改 `source`，没有同步更新 `cast`（只有用户明确给了卡司的 `0027`/`0030`/`0060`/`0003` 是对的）。
+影响面：约 13 个「改判过」的家族。
+
+**建议修法**（待确认后执行）：
+1. `verify` 步骤除判定来源外，**额外输出结构化 `cast`**（演员名/角色名），用检索到的卡司表覆盖已失效的旧值；
+2. 加一条不变量：`source` 变化时必须清空或重算 `cast`（`cast_stale` 标记），杜绝"新瓶装旧酒"；
+3. 重跑受影响家族的 `verify` + 第 2 层（成本：verify ~27×4 次检索、第 2 层 144 次调用，约 10 分钟）。
