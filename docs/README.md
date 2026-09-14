@@ -69,7 +69,7 @@ docs/
 | [training-scripts-plan.md](plans/training-scripts-plan.md) | 第四批：训练脚本 | ✅ 完成 |
 | [ch-sims-import-plan.md](plans/ch-sims-import-plan.md) | CH-SIMS v2 导入 | ✅ 完成 |
 | [emotiontalk-import-plan.md](plans/emotiontalk-import-plan.md) | EmotionTalk 导入 | ✅ 完成 |
-| [cn-cvs-import-plan.md](plans/cn-cvs-import-plan.md) | CN-CVS/Speech 导入（选人规则 + raw 整理） | 📝 计划待确认 |
+| [cn-cvs-import-plan.md](plans/cn-cvs-import-plan.md) | CN-CVS/Speech 导入（选人规则 + raw 整理） | 📝 决议已定稿，待实施 |
 
 ### reports/
 
