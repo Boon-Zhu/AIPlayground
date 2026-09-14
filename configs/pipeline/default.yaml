@@ -136,3 +136,21 @@ emotiontalk:
   force: false
   ffprobe_workers: 8                   # 预检并行 ffprobe 线程数
   ffprobe_timeout: 10.0                # 单条 ffprobe 超时（秒）
+
+cncvs:
+  # CN-CVS/Speech 导入（docs/plans/cn-cvs-import-plan.md，决策 N-1…N-12 已定稿）
+  source_root: "data/cn-cvs/speech"
+  metadata_root: "data/cn-cvs/metadata_and_download_script_fixedroi"
+  output_dir: "data/raw"
+  manifest_path: "data/cn-cvs/cncvs_speech_v1_manifest.json"   # 选人 + 逐 clip 清单（N-8 = B）
+  report_path: "data/cn-cvs/import_report.json"
+  id_prefix: "cncvs"
+  target_hours: 10.0                   # 选人目标时长（N-3）
+  selection_rule: "cncvs-speech-v1"    # N-2
+  quota_seconds: 300                   # 单人配额
+  min_usable_seconds: 300              # 候选池门槛
+  context_neighbors: 2                 # dialogue_context 前后句数（N-7）
+  media_check: true                    # ffprobe 预检（仅待创建/--force 行）
+  force: false
+  ffprobe_workers: 8                   # 预检并行 ffprobe 线程数
+  ffprobe_timeout: 10.0                # 单条 ffprobe 超时（秒）

@@ -40,20 +40,23 @@
 | `src/data/blendshape_extract.py` | `BlendshapeExtractor` — MediaPipe FaceLandmarker → (T, 52) .npy，支持插值/copy_last/drop |
 | `src/data/asr_align.py` | `ASRAligner` — Qwen3-ForcedAligner-0.6B → 词级时间戳 [{start, end, text, score}] |
 | `src/data/text_summarize.py` | `LLMTextSummarizer` — DeepSeek API → {emotion, traits, context}，同步 httpx + 指数退避重试 |
-| `src/data/preprocess.py` | `ClipPreprocessor` — 批量编排器，PyAV 音轨提取 + demucs 人声分离 + OpenCV 帧率重采样 + 三脚本串联 + 断点续跑 + LLM 线程池并发；可选 `audio.wav` 语音源优先（ADR-0006/E-9：存在即用，否则回退 video.mp4 音轨） |
+| `src/data/preprocess.py` | `ClipPreprocessor` — 批量编排器，PyAV 音轨提取 + demucs 人声分离 + OpenCV 帧率重采样 + 三脚本串联 + 断点续跑 + LLM 线程池并发；可选 `audio.wav` 语音源优先（ADR-0006/E-9：存在即用，否则回退 video.mp4 音轨）；空 `transcript.txt` 片段 warn + skip（N-9，不中断整批） |
 | `src/data/video_splitter.py` | `VideoSplitter` — PyAV stream copy → {clip_id}/（video.mp4 + transcript.txt + context.json），2 层源优先级（Q13），B2-12 错误隔离 + Q4 失败清理 |
 | `src/data/ch_sims_import.py` | `ChSimsImporter` — CH-SIMS v2 → data/raw 整理（C-1…C-9）：溯源复合 clip_id（ADR 0005）+ 硬链接 + ffprobe 预检 + allowlist legacy 清理 + 幂等/force/dry-run + 报告 JSON + CLI |
 | `tests/test_ch_sims_import.py` | 13 项测试（产物/硬链接 / 垃圾计数 / 幂等 / force / corrupt / 预检 fail-fast / 清理语义 / dry-run / CLI 退出码） |
 | `src/data/emotiontalk_import.py` | `EmotionTalkImporter` — EmotionTalk 四模态 JSON + 媒体 → data/raw（E-1…E-9）：labels.json 四模态归一（官方键名/类型归一/split）+ 溯源 clip_id（ADR 0005）+ 硬链接 video/audio（ADR 0006）+ ffprobe 预检（mp4 不要求有效音轨）+ 零删除 + 幂等/force/dry-run + 报告 JSON + CLI |
 | `tests/test_emotiontalk_import.py` | 11 项测试（产物/硬链接/labels schema / 标记剥离 / 幂等 / force 零删除 / 预检 fail-fast / 组计数校验 / corrupt / WARNING / dry-run） |
+| `src/data/cn_cvs_import.py` | `CnCvsImporter` — CN-CVS/Speech 已切分说话人树 → data/raw（N-1…N-12）：`cncvs-speech-v1` 选人规则（`md5(spkid)` 序 + 单人 300s 配额 + 10h 目标 + 说话人级 80/10/10 划分）+ 硬链接 video/audio（mp4 无音轨，ADR-0006/E-9 wav 分支）+ `transcript.txt` 取源 txt 第一行 + 同源 ±2 句 `context.json`（character_overview 留空、不调 LLM）+ 集中清单 `cncvs_speech_v1_manifest.json`（方案 B：不落 per-clip labels.json）+ 空转写跳过（N-12）+ 清单复用/`--rebuild-selection` + ffprobe 预检 + 零删除 + 幂等/force/dry-run + CLI |
+| `tests/test_cn_cvs_import.py` | 27 项测试（选人规则门槛/配额/停止/确定性/前缀稳定 / 空转写跳过 / 重复记录去重 / 4 产物与硬链接 / context ±2 句与边界与不跨 videoid / 清单 schema+两版 URL+字节幂等+与 raw 双向一致 / clip_id 与规则校验 / 幂等+force+inode WARNING / 清单复用回归 / dry-run / 报告 / media_check corrupt 与 healthy） |
 | `src/data/context_generate.py` | cs2_video 背景上下文生成（`docs/plans/cs2-context-generation-plan.md`）：第 1 层家族来源识别（双通道 4+4 帧/家族，`deepseek-flash` 视觉 + reasoning(low) + 以画面演员为准的 `cast_on_screen`/`candidates`）→ `family_classification.json`/`source_provenance/*.md`；**D8/D8b 置信度机制**：脚本判定 `verified_confidence` + 双通道一致性 + 冲突降级（不一致→`medium`+`review_status=pending`）+ `review_candidates` 合并 + `usage_layer1/2/review.json` 计费落盘；**P3 家族级复核**（`review` 子命令：第三组帧候选投票 + 二选一 + 无多数转人工 `review_queue.json`，`needs_human` 阻塞第 2 层）；第 2 层按家族摊销生成 `context.json`（当前台词/对话上下文/角色概述），**跳过 `pending`/`needs_human` 家族**；D6 暂缓（variety/短剧品牌多桥段/unknown）；抽帧/校验/幂等/增量落盘/逐项失败隔离/输出截断与 JSON 失败自动提升额度重试/dry-run/CLI |
 | `tests/test_context_generate.py` | 69 项测试（家族扫描/抽帧下标/第二通道与投票抽帧/暂缓判定/分类规范化/来源一致性比较/结构化置信度分级/双通道提交/未知来源有候选转复核/context.json 契约校验/JSON 解析与失败重试/图片编码/第 1 层写入+reasoning+force 保留其它家族+失败隔离/usage 落盘/P3 复核：投票定案、平票转人工、not_required 跳过、legacy 记录推断、dry-run 零副作用/第 2 层写入+幂等+暂缓与 pending 跳过+片段失败隔离+qa_report 落盘/validate/真实 ffmpeg 抽帧/后端请求构造(thinking 开关与 temperature)/空 content 与截断输出提升/重试与 thinking 回退/限流/CLI 子进程） |
 | `docs/plans/ch-sims-import-plan.md` | CH-SIMS v2 导入实现计划 + 9 项决议（C-1…C-9）；ADR 0005 见 docs/architecture/ADR.md |
 | `docs/plans/emotiontalk-import-plan.md` | EmotionTalk 导入实现计划 + 9 项决议（E-1…E-9）；ADR 0006 见 docs/architecture/ADR.md |
+| `docs/plans/cn-cvs-import-plan.md` | CN-CVS/Speech 导入实现计划 + 12 项决议（N-1…N-12，✅ 已实施 2026-09-14）；含选人规则、raw 契约映射、集中清单 schema 与实施记录 |
 | `configs/config.yaml` | Hydra 入口，引用 model/data/pipeline/training |
 | `configs/model/default.yaml` | VQ-VAE 超参数 + 共享 d_model（B3-22）+ audio_encoder/text_encoder/alignment/fusion 四节（B3-7/B3-22） |
 | `configs/data/default.yaml` | 数据参数（30 FPS, seq_len=90, stride=45, 合成数据配置）+ 多模态契约（max_words / audio_feature_dim / audio_feature_fps / max_cached_clips） |
-| `configs/pipeline/default.yaml` | 管线参数（blendshape_extract / asr_align / text_summarize / context_generate / preprocess / video_splitter / ch_sims / emotiontalk 八节） |
+| `configs/pipeline/default.yaml` | 管线参数（blendshape_extract / asr_align / text_summarize / context_generate / preprocess / video_splitter / ch_sims / emotiontalk / cncvs 九节） |
 | `configs/training/default.yaml` | 训练参数：公共键（device/cuda、cudnn_benchmark、data_dir/checkpoint_dir/output_dir、resume、keep_last_epochs/milestone_interval）+ 阶段 1（epochs=100, lr=1e-4, AdamW, cosine）+ `transformer:` 阶段 2 子节（T-6/T-9/T-13） |
 | `src/training/losses.py` | `vqvae_loss`（L1 + velocity L1 + commitment，T-4）/ `cross_entropy_loss`（valid_codes 掩码，B3-31）/ `velocity_consistency_loss`（STE，T-2/ADR 0004） |
 | `src/training/metrics.py` | `compute_blendshape_metrics`（MSE/MAE/Velocity MAE，valid_frames 掩码，T-11）+ `code_accuracy` |
@@ -63,7 +66,7 @@
 | `tests/test_blendshape_extract.py` | 23 项测试（输出形状 / 值域 / 缺失帧 / 多人脸 / N2 间隙 / 文件 I/O / CLI / 5 项 `BlendshapeFrameStats` 有效帧统计） |
 | `tests/test_asr_align.py` | 12 项测试（输出格式 / N12 命名 / N7 score / 时间单调 / 文件 I/O / CLI） |
 | `tests/test_text_summarize.py` | 13 项测试（三字段 / G13 超长 / 401/5xx 重试 / JSON 解析 / G18 同步 / CLI） |
-| `tests/test_preprocess.py` | 46 项测试（配置 / 片段扫描 / 处理管线 / B2-13 skip-force / B2-12 错误恢复 / checkpoint / 报告 / 限速 / keep_video / CLI / audio.wav 语音源 6 项 / 17 项质量门与 `preprocess_failures.json`） |
+| `tests/test_preprocess.py` | 49 项测试（配置 / 片段扫描（含空转写 warn+skip，N-9）/ 处理管线 / B2-13 skip-force / B2-12 错误恢复 / checkpoint / 报告 / 限速 / keep_video / CLI / audio.wav 语音源 6 项 / 17 项质量门与 `preprocess_failures.json`） |
 | `tests/test_video_splitter.py` | 26 项测试（配置校验 / manifest 解析 / PyAV mock 切分 / 契约文件 / Q4 失败清理 / CLI） |
 | `tests/test_audio_encoder.py` | 10 项测试（extract/forward 形状 / 冻结 / 懒加载 / 梯度流 / device-dtype 传递 / 加载失败包装） |
 | `tests/test_text_encoder.py` | 10 项测试（形状 / [CLS] 池化 / 冻结 / 截断 / summary_to_text / 加载失败包装） |
@@ -91,4 +94,4 @@
 4. ~~训练脚本~~（损失函数、评估指标、训练循环）✅
 5. **推理 API + 后处理**
 
-### 测试总计：289 项（`pytest tests/ -v` 实测；2026-09-08 新增 22 项：时间对齐信号空值门 + Blendshape 有效帧占比门 + `preprocess_failures.json` 结构化失败清单）
+### 测试总计：404 项（`pytest tests/ -q` 实测 2026-09-14；本轮新增 29 项：CN-CVS 导入器 27 项 + preprocess 空转写 warn/skip 2 项）

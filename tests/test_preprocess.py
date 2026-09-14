@@ -226,9 +226,17 @@ class TestMocked:
         with pytest.raises(FileNotFoundError, match="transcript.txt"):
             preprocessor._scan_clips(tmp_path)
 
-    def test_empty_transcript_raises(self, tmp_path, preprocessor):
+    def test_empty_transcript_skipped(self, tmp_path, preprocessor):
+        """N-9：空转写片段被跳过（warn），不中断整批。"""
         _make_clip_dir(tmp_path, "clip_001", empty_transcript=True)
-        with pytest.raises(ValueError, match="transcript.txt 为空"):
+        _make_clip_dir(tmp_path, "clip_002")
+        clips = preprocessor._scan_clips(tmp_path)
+        assert [c.clip_id for c in clips] == ["clip_002"]
+
+    def test_all_empty_transcripts_raise_no_valid_clip(self, tmp_path, preprocessor):
+        """全部片段空转写时退化为「未找到有效片段」。"""
+        _make_clip_dir(tmp_path, "clip_001", empty_transcript=True)
+        with pytest.raises(FileNotFoundError, match="未找到有效片段"):
             preprocessor._scan_clips(tmp_path)
 
     def test_missing_video_skipped(self, tmp_path, preprocessor):

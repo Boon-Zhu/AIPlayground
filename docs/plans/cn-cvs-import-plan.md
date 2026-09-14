@@ -1,6 +1,6 @@
 # CN-CVS / Speech 导入（data/raw 整理）实现计划
 
-> 日期：2026-09-13（决议定稿 2026-09-14）｜ 对应 [datasets-survey.md](../reports/datasets-survey.md) §三、[ModelConstruction.md](../architecture/ModelConstruction.md) §四 ｜ 决策：N-1…N-12 **✅ 全部定稿**（见 §十）｜ 状态：📝 计划已定稿，待实施
+> 日期：2026-09-13（决议定稿 / 实施 2026-09-14）｜ 对应 [datasets-survey.md](../reports/datasets-survey.md) §三、[ModelConstruction.md](../architecture/ModelConstruction.md) §四 ｜ 决策：N-1…N-12 **✅ 全部定稿**（见 §十）｜ 状态：✅ 已实施（见 §十二）
 >
 > 前置契约：[ch-sims-import-plan.md](ch-sims-import-plan.md)（C-1…C-9、ADR-0005）、[emotiontalk-import-plan.md](emotiontalk-import-plan.md)（E-1…E-9、ADR-0006）、[preprocess-plan.md](preprocess-plan.md) §4.1（raw 消费契约）
 
@@ -68,7 +68,7 @@ E: 上 `news/part01–02.tar.gz`（约 10GB）已随清理删除，仅剩本地 
 
 ### 4.1 规则定义（N-2 定稿 = R2，规则版本号 `cncvs-speech-v1`）
 
-1. **候选池**：可用时长 ≥ 300s 的说话人。可用时长 = 该说话人 `uttlist` 中**非空转写** clip 的 `t` 之和（按 `(videoid, uttid)` 去重后统计）。
+1. **候选池**：可用时长 ≥ 300s 的说话人。可用时长 = 该说话人 `uttlist` 中**非空转写** clip 的 `t` 之和（按 `(videoid, uttid)` 去重后统计）。实现上"非空转写"按源 txt 字节数判定（`size ≤ 1` 视为空：0 字节 / 仅换行——全量 209 条空转写均满足），入选 clip 在导入时再按「读第一行 + strip」取台词；若出现 `size > 1` 但首行为空的异常，会在导入阶段报错计入报告，不会静默进入 raw。
 2. **单人配额**：Q = 300s。说话人内部按 `(videoid 升序, ss 升序)` 取 clip，累计超过 Q 前的最后一个 clip 为止（不切分 clip）。
 3. **选人顺序**：按 `md5(spkid)` 升序（稳定哈希，无随机种子、可复现、无 spkid 顺序偏置）。
 4. **停止条件**：累计 ≥ `target_hours`（默认 10.0h）；最后一个说话人允许超出（实测 10.02h）。
@@ -133,14 +133,14 @@ E: 上 `news/part01–02.tar.gz`（约 10GB）已随清理删除，仅剩本地 
 {
   "current_line": "当前句汉字台词",
   "dialogue_context": "【前2】……\n【前1】……\n【后1】……\n【后2】……",
-  "character_overview": {}
+  "character_overview": ""
 }
 ```
 
-- 范围：**同一 `(spkid, videoid)`** 内、按 `ss` 升序取当前句前后各 2 句（不跨 videoid：那是不同源视频）。
+- 范围：**同一 `(spkid, videoid)`** 内、按 `ss` 升序取当前句前后各 2 句（不跨 videoid：那是不同源视频）。上下文句取自该源视频的**全部非空转写 clip**（不限于配额内的入选 clip）——上下文是纯文本，覆盖更完整语境。
 - 标签用相对位置 `【前n】/【后n】`，**不编造角色名**（单说话人演讲没有对白标签可依附；CONTEXT.md 的「对话上下文」定义基于对白场景，此处按单说话人降级处理）。
 - 文本全部来自同源真实台词，**不调用 LLM**，零 API 成本。
-- `character_overview` 留空：演讲节目没有可靠的角色锚点，VL/LLM 推断易编造身份（人名、职业），会污染文本条件分支。LLM 预算保留给 cs2 影视剧。
+- `character_overview` 写**空字符串**（不是 `{}`）：`preprocess._scan_clips()` 对字符串走 `character_overview = ctx[...]` 分支，空串才是真正的「留空」；写 `{}` 会变成字面量 `"{}"` 传给 LLM。演讲节目没有可靠的角色锚点，VL/LLM 推断易编造身份（人名、职业），会污染文本条件分支；LLM 预算保留给 cs2 影视剧。
 
 ### 5.4 集中清单 `cncvs_speech_v1_manifest.json`（N-8 = 方案 B）
 
@@ -154,9 +154,9 @@ CN-CVS 没有情绪/风格标注，per-clip `labels.json` 只装「来源 + 时�
   "params": {"target_hours": 10.0, "quota_seconds": 300, "min_usable_seconds": 300, "context_neighbors": 2},
   "totals": {"speakers": 122, "clips": 7476, "seconds": 36072.0, "hours": 10.02, "windows": 20894},
   "splits": {
-    "train": {"speakers": 98, "clips": 6051, "hours": 8.05},
-    "val": {"speakers": 12, "clips": 763, "hours": 0.99},
-    "test": {"speakers": 12, "clips": 662, "hours": 0.98}
+    "test": {"speakers": 12, "clips": 662, "hours": 0.98, "windows": 2054},
+    "train": {"speakers": 98, "clips": 6051, "hours": 8.05, "windows": 16789},
+    "val": {"speakers": 12, "clips": 763, "hours": 0.99, "windows": 2051}
   },
   "sources": {
     "s00699_001": {
@@ -166,10 +166,10 @@ CN-CVS 没有情绪/风格标注，per-clip `labels.json` 只装「来源 + 时�
   },
   "speakers": [
     {
-      "spkid": "s00699", "split": "train", "usable_seconds": 1234.5, "selected_seconds": 297.2,
+      "spkid": "s00699", "split": "train", "usable_seconds": 583.68, "selected_seconds": 297.0,
       "clips": [
         {"clip_id": "cncvs_s00699_001_00001", "videoid": "001", "uttid": "00001",
-         "ss": 12.72, "t": 4.52, "video_frame_ss": 318, "video_frame_ed": 431, "source_fps": 25}
+         "ss": 37.6, "t": 2.08, "video_frame_ss": 940, "video_frame_ed": 992, "source_fps": 25}
       ]
     }
   ]
@@ -177,8 +177,8 @@ CN-CVS 没有情绪/风格标注，per-clip `labels.json` 只装「来源 + 时�
 ```
 
 - 作用：① 选人决策留痕（可复算、可审计）；② 逐 clip 溯源（`ss`/`t`/帧区间，供后续「同源视频长上下文重组」）；③ **split 落地**（训练脚本直接消费，B3-27）；④ 导入完成度校验依据（raw ↔ 清单双向核对，等价于 etk 报告里的「契约完整率」）。
-- `sources` 按源视频去重（URL 是源视频级属性），避免在 7,476 条 clip 记录里重复；两版 URL 并存（§2.3 第 3 条）。
-- **不写时间戳**、固定键序 + `ensure_ascii=False` → 重跑字节一致（幂等基准）。
+- `speakers` 按**选择顺序**（`md5(spkid)` 序，即规则累加顺序）排列；`splits` 按名称排序；`sources` 按源视频去重 + 键排序（实测 141 条，URL 是源视频级属性），避免在 7,476 条 clip 记录里重复；两版 URL 并存（§2.3 第 3 条）。
+- **不写时间戳、不写运行级字段**（如 `selection_source`，它属于报告）、固定键序 + `ensure_ascii=False` → 重跑**字节一致**（实测 md5 相同，幂等基准）。
 - 文件名固定为 `cncvs_speech_v1_manifest.json`（规则版本号在文件名里）；路径由 `manifest_path` 配置。
 - 若将来需要「raw 目录自包含溯源」（跨机器拷贝/归档，不希望依赖 `data/cn-cvs/`），可在此之上增量补方案 A（per-clip `labels.json`），两者不冲突。
 
@@ -211,34 +211,37 @@ cncvs:
   context_neighbors: 2          # dialogue_context 前后句数
   media_check: true             # 预检：可用时长/帧数/空转写
   force: false
+  ffprobe_workers: 8            # 预检并行 ffprobe 线程数（与 ch_sims/emotiontalk 对齐）
+  ffprobe_timeout: 10.0         # 单条 ffprobe 超时（秒）
 ```
 
 ### 6.3 CLI
 
 ```text
 python -m src.data.cn_cvs_import [--cfg configs/pipeline/default.yaml]
-                                 [--source_root ...] [--output_dir ...]
-                                 [--target_hours 10.0]
+                                 [--source_root ...] [--metadata_root ...]
+                                 [--output_dir ...] [--manifest_path ...]
+                                 [--target_hours 10.0] [--rebuild-selection]
                                  [--id_prefix cncvs] [--force] [--dry-run]
                                  [--no-media-check]
 ```
 
 ### 6.4 行为
 
-1. **预检（fail-fast）**：源目录 5 模态齐备；`<spk>.json` 与媒体集合一致；空转写计数与媒体规格抽检；clip_id 唯一性。
-2. **选人**：按 `cncvs-speech-v1` 计算（或复用已有 manifest 的选人部分）；输出各 split 的时长/窗口统计。
+1. **预检（fail-fast）**：源目录 5 模态齐备；`<spk>.json` 与 5 类模态文件集合逐一一致；官方 metadata JSON 齐备；clip_id 唯一性。媒体可解码性由 `media_check`（ffprobe，待创建 / `--force` 行）覆盖。
+2. **选人**：按 `cncvs-speech-v1` 计算；若 `manifest_path` 已存在且 `rule`/`params`/`source_root` 一致，则**复用清单选人结果**（按 `(videoid, uttid)` 匹配——多源视频说话人的 uttid 会从 00001 重排，不能只用 uttid），`--rebuild-selection` 强制重算；输出各 split 的时长/窗口统计。
 3. **逐条导入（4 产物）**：建 `{clip_id}/` → 硬链接 `video.mp4` / `audio.wav` → 写 `transcript.txt` → 写 `context.json`。
 4. **去重**：同一 `(videoid, uttid)` 只导入一次（`s00841` 型）。
 5. **幂等（N-11，方案 B 下不变）**：4 产物齐全 **且** `transcript.txt` / `context.json` 内容与期望一致 → skip；不完整或内容不一致且未 `--force` → error 并继续；`--force` 只重建本 clip 的 4 产物，不删除目录内其他文件。附加校验：`video.mp4`/`audio.wav` 与源文件 `(st_dev, st_ino)` 不一致时记 warning（提示可能是拷贝副本而非硬链接），不阻塞、不删除。
-6. **批次收尾**：全部完成后写 `manifest_path`（§5.4）与 `report_path`；两者固定键序、可重跑字节一致，且**不参与单 clip 幂等判定**（中断重跑不依赖半成品清单）。
+6. **批次收尾**：全部完成后写 `manifest_path`（§5.4）与 `report_path`；清单可重跑字节一致，且两者**不参与单 clip 幂等判定**（中断重跑不依赖半成品清单）。
 7. **dry-run**：只输出选人 + 清单预览与统计，零写入。
-8. **报告**：`created / skipped / failed / empty_transcript_skipped / media_inode_warnings / split_stats`；失败 > 0 退出码 1。
+8. **报告**：`selection_source`（computed/manifest）/`created` / `skipped` / `failed` / `empty_transcript_skipped` / `media_inode_warnings` / `split_stats` / `errors`；失败 > 0 退出码 1。
 
 ### 6.5 preprocess 空转写健壮性（N-9，纳入本批）
 
 `preprocess._scan_clips()` 现在对空 `transcript.txt` 抛 `ValueError` 中断整批；改为 **warn + skip**（与「缺少 video.mp4」的既有行为一致），避免任何来源的空转写污染整批生产跑。改动 3 行以内，附单测。
 
-## 七、测试计划（`tests/test_cn_cvs_import.py`，11 组用例 + preprocess 加固用例）
+## 七、测试计划（`tests/test_cn_cvs_import.py`，27 项 + preprocess 加固 2 项）
 
 - 选人规则：门槛/配额/停止条件；确定性（同输入两次同结果）；**前缀稳定性**（target=5h 名单 ⊆ 10h）；目标时长误差 ≤ +0.1h。
 - 空转写：跳过并计入 `empty_transcript_skipped`，不产生 raw 目录。
@@ -248,18 +251,19 @@ python -m src.data.cn_cvs_import [--cfg configs/pipeline/default.yaml]
 - 集中清单：schema、`sources` 按源视频去重、双 URL 字段、固定键序 + 字节级幂等；`totals`/`splits` 与 raw 目录双向一致。
 - clip_id：命名与唯一性校验、非法前缀报错。
 - 幂等：二次运行全 skip；`--force` 重建；产物不完整或 `transcript`/`context` 内容不一致 → error；media inode 不一致 → warning（不阻塞、不删除）。
+- 清单复用：多源视频说话人按 `(videoid, uttid)` 匹配（回归）；`--rebuild-selection` 强制重算。
 - preprocess 加固：含空 `transcript.txt` 的目录被 warn + skip，同一批其余片段正常处理。
 - dry-run 零写入；报告计数与退出码。
 - 缺失模态 / 缺 JSON → fail-fast。
 
 ## 八、验收标准
 
-1. `data/raw/cncvs_*` 目录数 = 7,476；总时长 10.02h（±0.1h）；各 split 说话人数 98/12/12。
-2. 抽 20 个 clip：目录内恰为 4 文件；`video.mp4`/`audio.wav` inode 与源一致；`transcript.txt` 无拼音行；`context.json` 结构正确。
-3. `data/cn-cvs/cncvs_speech_v1_manifest.json` 与 raw 双向一致（清单 7,476 条 ↔ 7,476 个目录；重跑字节一致）。
-4. 1 个 clip 端到端冒烟：`python -m src.data.preprocess <单 clip 目录> -o /tmp/out --max_workers 1` 产出 `_vocals.wav` / `_blendshape.npy` / `_alignment.json` / `_summary.json`。
-5. `ruff check` + `ruff format` + `pyright` + `pytest tests/ -v` 全绿（新增测试并入）。
-6. 复跑幂等；报告 `failed = 0`。
+1. `data/raw/cncvs_*` 目录数 = 7,476；总时长 10.02h（±0.1h）；各 split 说话人数 98/12/12。→ ✅ 实测一致（§十二）
+2. 抽 20 个 clip：目录内恰为 4 文件；`video.mp4`/`audio.wav` inode 与源一致；`transcript.txt` 无拼音行；`context.json` 结构正确。→ ✅ 实测一致
+3. `data/cn-cvs/cncvs_speech_v1_manifest.json` 与 raw 双向一致（清单 7,476 条 ↔ 7,476 个目录；重跑字节一致）。→ ✅ 实测一致（重跑 md5 不变）
+4. 1 个 clip 端到端冒烟（音频链路 / 帧率重采样 / blendshape / ASR 对齐）。→ ✅ 已跑通四步；demucs 与 LLM 摘要受沙箱网络限制未跑（见 §十二）
+5. `ruff check` + `ruff format` + `pyright` + `pytest tests/ -v` 全绿（新增测试并入）。→ ✅ 404 项通过
+6. 复跑幂等；报告 `failed = 0`。→ ✅ 实测一致
 
 ## 九、范围
 
@@ -291,6 +295,7 @@ python -m src.data.cn_cvs_import [--cfg configs/pipeline/default.yaml]
 | N-10 | 划分 | 说话人级 80/10/10（`i % 10`，98/12/12；同说话人/同源视频不跨 split） | ✅ 2026-09-14 |
 | N-11 | 幂等/清理 | 沿用 E-8 语义：**零删除**；`--force` 只重建本 clip 的 4 产物。幂等判据改为「4 产物齐全 + `transcript.txt`/`context.json` 内容一致」；media 硬链接 inode 不一致仅告警（不阻塞、不删除） | ✅ 2026-09-14 |
 | N-12 | 空转写 clip | **方案 a（定稿）**：选人时不计入「可用时长」、导入时跳过；不补全文本、不用相邻句顶替。实测影响：122 位选中说话人中仅 12 条（9.2 秒）命中，且配额由同说话人其他非空 clip 填满 → 10.02h 目标不变、导入集合空转写 = 0 | ✅ 2026-09-14 |
+| — | 实施 | `src/data/cn_cvs_import.py` + `configs/pipeline` 的 `cncvs` 节 + `tests/test_cn_cvs_import.py` 27 项 + `preprocess` 空转写 warn/skip（N-9）+ 真实导入（7,476 / 0 failed） | ✅ 2026-09-14 |
 
 > **N-8 对 N-11 的影响（已核实）**：方案 B 下幂等判据由「`transcript` + `context` + `labels` 三处内容比对」收敛为「`transcript` + `context` 两处内容比对 + 4 产物齐全」，判据强度等价——`transcript.txt` 与 `context.json` 都是本 clip 的确定性派生内容（源 txt 第一行 / 同源邻句），足以判定「目录内容是否为本 clip 的期望产物」。集中清单与报告在批次末尾整体重写，**不参与单 clip 幂等判定**，因此中断续跑不会被半成品清单污染；零删除与 `--force` 语义完全不变。
 
@@ -304,6 +309,38 @@ python -m src.data.cn_cvs_import [--cfg configs/pipeline/default.yaml]
 | 空转写 / 重复记录导致批处理中断或重复 | 选人剔除 + 导入去重 + `preprocess` warn/skip 三重防护 |
 | 集中清单与 raw 漂移（手工改动 raw 或改规则后未重跑） | 清单含 `rule`/`params` 与逐 clip ID；验收做双向核对；改 `target_hours` 后需重跑导入并重写清单 |
 | preprocess 每 clip 一次 LLM 摘要（≈7.5k 次 @5rps ≈ 25 min） | 已在 preprocess-production-run-plan 的谷段跑批策略内；本批规模可控 |
+
+## 十二、实施记录（2026-09-14）
+
+### 12.1 真实导入
+
+| 项 | 实测 |
+|---|---|
+| 命令 | `python -m src.data.cn_cvs_import`（`configs/pipeline/default.yaml` 的 `cncvs` 节） |
+| 结果 | created 7,476 / skipped 0 / failed 0 / 空转写跳过 12 / media WARNING 0 |
+| 选人 | 122 说话人 / 7,476 clip / 10.02h / 20,894 窗口（`selection_source=computed`） |
+| split | train 98 人 6,051 clip 8.05h；val 12 / 763 / 0.99h；test 12 / 662 / 0.98h |
+| 产物 | `data/raw/cncvs_*/` 7,476 个目录（每目录 4 文件）；清单 2.0 MB；报告 842 B |
+| 耗时 | 首次全量（冷缓存 + 14,952 次 ffprobe）≈77s；重跑（复用清单 + 全 skip）≈4.4s |
+
+### 12.2 核验证据
+
+- 随机抽 3 个 clip：目录内恰 4 文件；`video.mp4`/`audio.wav` 与源文件 inode 相同；`transcript.txt` 无拼音残留；`context.json` 的 `current_line` 与台词一致、`character_overview=""`、`dialogue_context` 为 `【前n】/【后n】` 格式。
+- `ClipPreprocessor._scan_clips(data/raw)`：31,129 个 clip 全部解析成功（cncvs 7,476 / cs2 4,403 / etk 19,250），cncvs 全部带 `audio.wav` 与 `dialogue_context`（raw 契约消费侧无异常）。
+- 清单 ↔ raw 双向一致；连续两次重跑清单 md5 相同（`29c70ba2…`），复用清单时 `selection_source=manifest`。
+- 单 clip 冒烟（`cncvs_s00006_001_00001`，3.28s）：① `_extract_audio`（ADR-0006 wav 分支）→ 16kHz 单声道；② `_resample_video` 25→30fps → 98 帧；③ blendshape → `(98, 52)`，无脸 0 / 多人脸 0；④ Qwen3-ForcedAligner（CPU + HF 离线缓存）→ 20 词时间戳（首词 `大 0.08–0.16`，末词 `龙 2.88–3.12`，score 1.0）。
+- 质量门：`ruff check` / `ruff format` / `pyright` 全绿；`pytest tests/ -q` **404 passed**（新增 27 项 + preprocess 加固 2 项）。
+
+### 12.3 受环境限制未跑的两步（非数据问题）
+
+- **demucs 人声分离**：模型未缓存，需联网下载（约 80MB），沙箱无网络 → 生产跑批时随整批执行。
+- **LLM 文本摘要**：需调用 DeepSeek API（联网）→ 同上。
+- **ASR 默认路径**：配置 `device=cuda`，沙箱不可见 GPU；冒烟以 `device=cpu` + `HF_HUB_OFFLINE=1` 跑通，生产仍按 GPU 机器执行（G17）。
+
+### 12.4 实施中修正的问题
+
+1. **清单复用按 `uttid` 匹配的缺陷**（真实数据暴露）：多源视频说话人的 `uttid` 从 00001 重新计数，按 `uttid` 集合比对会误判「清单与源树不一致」并每次都重算选人。改为按 `(videoid, uttid)` 匹配 + 回归测试。
+2. **`character_overview` 取值**：写 `{}` 会被 `preprocess` 序列化为字面量 `"{}"` 传给 LLM，改为空字符串（§5.3）。
 
 ## 附录 A：选人清单（122 人，md5 选择顺序）
 

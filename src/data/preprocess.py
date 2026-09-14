@@ -443,7 +443,10 @@ class ClipPreprocessor:
 
             transcript = transcript_path.read_text(encoding="utf-8").strip()
             if not transcript:
-                raise ValueError(f"{clip_id}: transcript.txt 为空")
+                # N-9（cn-cvs-import-plan）：空转写只跳过该片段，不中断整批；
+                # 与「缺少 video.mp4」的既有行为一致（导入端已过滤，此处兜底）。
+                logger.warning(f"跳过 {clip_id}: transcript.txt 为空")
+                continue
 
             # context.json 可选
             dialogue_context = ""
