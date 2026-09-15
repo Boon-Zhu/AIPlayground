@@ -46,7 +46,9 @@ CLAUDE.local.md
 !/data/context/cs2_video/source_provenance/
 /data/context/cs2_video/source_provenance/*
 !/data/context/cs2_video/source_provenance/*.md
-/models/
+# models/ 只把「模型来源与许可登记」纳入版本管理，权重文件本身忽略（见 models/README.md）
+/models/*
+!/models/README.md
 
 # Hydra 训练运行产物（run dir 配置快照与 job 日志）
 /outputs/

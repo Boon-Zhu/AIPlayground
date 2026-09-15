@@ -37,7 +37,7 @@
 | `src/data/dataset.py` | `BlendshapeDataset`（滑动窗口）+ `SyntheticBlendshapeDataset`（正弦波+噪声）；`MultimodalDataset`（LRU 缓存、窗口起点 %3 对齐、valid_frames/valid_codes、元数据）+ `SyntheticMultimodalDataset` + `multimodal_collate`（B3-26…B3-35） |
 | `src/data/feature_extract.py` | `FeatureExtractor` — Whisper 音频特征 `.pt` + VQ-VAE 离散码 `.npy`，原子写入（tmp+os.replace）+ 最长完整前缀续跑 + CLI（B3-25…B3-36） |
 | `src/data/utils.py` | `resolve_dtype`（bfloat16→float16→float32 降级链）+ `resolve_device`（CUDA 缺失时 RuntimeError） |
-| `src/data/blendshape_extract.py` | `BlendshapeExtractor` — MediaPipe FaceLandmarker → (T, 52) .npy，支持插值/copy_last/drop |
+| `src/data/blendshape_extract.py` | `BlendshapeExtractor` — MediaPipe FaceLandmarker → (T, 52) .npy，支持插值/copy_last/drop；**检测前三级回退**（整帧 → `crop_letterbox` 裁黑边 → `horizontal_tiles` 横向分块），修复信箱式/小脸片段「整段检不出人脸」；`_make_mp_image` 用 `ascontiguousarray` 修掉「切片视图导致 MediaPipe 静默失败」 |
 | `src/data/asr_align.py` | `ASRAligner` — Qwen3-ForcedAligner-0.6B → 词级时间戳 [{start, end, text, score}] |
 | `src/data/text_summarize.py` | `LLMTextSummarizer` — DeepSeek API → {emotion, traits, context}，同步 httpx + 指数退避重试 |
 | `src/data/preprocess.py` | `ClipPreprocessor` — 批量编排器，PyAV 音轨提取 + demucs 人声分离 + OpenCV 帧率重采样 + 三脚本串联 + 断点续跑 + LLM 线程池并发；可选 `audio.wav` 语音源优先（ADR-0006/E-9：存在即用，否则回退 video.mp4 音轨）；空 `transcript.txt` 片段 warn + skip（N-9，不中断整批） |
@@ -63,7 +63,7 @@
 | `src/training/train_vqvae.py` | 阶段 1 训练脚本：合成/真实数据（T-5/T-8）、warmup+cosine、TensorBoard、完整状态 checkpoint + 滚动/里程碑保留（T-3）+ 裸 vqvae_final.pt（B3-21） |
 | `src/training/train_transformer.py` | 阶段 2 训练脚本：clip_id 划分 + splits 文件 fail-fast（T-1/T-10）、teacher-forced 评估 + 自回归冒烟（T-3）、best 按验证加权总 loss、裸 generator_final.pt |
 | `tests/test_vq_vae.py` | 19 项测试（形状 / 量化 / EMA / 码本使用率 / 梯度流 / 合成数据） |
-| `tests/test_blendshape_extract.py` | 23 项测试（输出形状 / 值域 / 缺失帧 / 多人脸 / N2 间隙 / 文件 I/O / CLI / 5 项 `BlendshapeFrameStats` 有效帧统计） |
+| `tests/test_blendshape_extract.py` | 33 项测试（输出形状 / 值域 / 缺失帧 / 多人脸 / N2 间隙 / 文件 I/O / CLI / `BlendshapeFrameStats` 有效帧统计 / **检测前预处理 10 项**：黑边裁剪含暗场保护、横向分块、切片连续化回归、分块回退命中即停、无回退时按缺失、多人脸不触发回退） |
 | `tests/test_asr_align.py` | 12 项测试（输出格式 / N12 命名 / N7 score / 时间单调 / 文件 I/O / CLI） |
 | `tests/test_text_summarize.py` | 13 项测试（三字段 / G13 超长 / 401/5xx 重试 / JSON 解析 / G18 同步 / CLI） |
 | `tests/test_preprocess.py` | 49 项测试（配置 / 片段扫描（含空转写 warn+skip，N-9）/ 处理管线 / B2-13 skip-force / B2-12 错误恢复 / checkpoint / 报告 / 限速 / keep_video / CLI / audio.wav 语音源 6 项 / 17 项质量门与 `preprocess_failures.json`） |

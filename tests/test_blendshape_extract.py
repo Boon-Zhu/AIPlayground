@@ -14,7 +14,12 @@ import numpy as np
 import pytest
 from omegaconf import DictConfig, OmegaConf
 
-from src.data.blendshape_extract import BlendshapeExtractor, BlendshapeFrameStats
+from src.data.blendshape_extract import (
+    BlendshapeExtractor,
+    BlendshapeFrameStats,
+    crop_letterbox,
+    horizontal_tiles,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -336,6 +341,138 @@ class TestMocked:
     def test_video_not_found_raises(self, extractor) -> None:
         with pytest.raises(FileNotFoundError, match="视频文件不存在"):
             extractor.extract("nonexistent_video.mp4")
+
+
+# ---------------------------------------------------------------------------
+# 检测前预处理：黑边裁剪 / 分块回退（2026-09-15 新增）
+# ---------------------------------------------------------------------------
+
+
+def _fake_result(face_count: int) -> mock.MagicMock:
+    """构造 MediaPipe 结果：face_count 张脸，每张 52 个 score。"""
+    if face_count == 0:
+        return mock.MagicMock(face_blendshapes=[])
+    faces = [
+        [mock.MagicMock(score=0.01 * (i + 1)) for i in range(52)]
+        for _ in range(face_count)
+    ]
+    return mock.MagicMock(face_blendshapes=faces)
+
+
+class _FakeLandmarker:
+    """按调用顺序返回预设人脸数的假 FaceLandmarker（含 VIDEO/IMAGE 两个入口）。"""
+
+    def __init__(self, face_counts: Sequence[int]) -> None:
+        self._counts = list(face_counts)
+        self.calls = 0
+        self.closed = False
+
+    def detect_for_video(self, image, timestamp_ms) -> mock.MagicMock:
+        self.calls += 1
+        return _fake_result(self._counts.pop(0))
+
+    def detect(self, image) -> mock.MagicMock:
+        self.calls += 1
+        return _fake_result(self._counts.pop(0))
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class TestPreprocess:
+    def test_crop_letterbox_trims_pillarbox(self) -> None:
+        frame = np.zeros((100, 300, 3), dtype=np.uint8)
+        frame[:, 100:200] = 200  # 中间 100 列有内容，两侧为黑边
+
+        cropped, did_crop = crop_letterbox(frame)
+
+        assert did_crop is True
+        assert cropped.shape[0] == frame.shape[0]
+        assert 100 <= cropped.shape[1] < frame.shape[1]  # 含外扩，但确实裁掉了黑边
+
+    def test_crop_letterbox_noop_without_borders(self) -> None:
+        frame = np.full((100, 200, 3), 180, dtype=np.uint8)
+        cropped, did_crop = crop_letterbox(frame)
+        assert did_crop is False
+        assert cropped is frame
+
+    def test_crop_letterbox_ignores_near_dark_frame(self) -> None:
+        """暗场里零星亮点不应触发裁剪（面积不足 → 判定不可信）。"""
+        frame = np.full((100, 200, 3), 5, dtype=np.uint8)
+        frame[50, 100] = 60
+        _, did_crop = crop_letterbox(frame)
+        assert did_crop is False
+
+    def test_crop_letterbox_ignores_all_black(self) -> None:
+        frame = np.zeros((60, 80, 3), dtype=np.uint8)
+        cropped, did_crop = crop_letterbox(frame)
+        assert did_crop is False
+        assert cropped is frame
+
+    def test_horizontal_tiles(self) -> None:
+        frame = np.zeros((10, 90, 3), dtype=np.uint8)
+        assert horizontal_tiles(frame, 1) == []
+        assert horizontal_tiles(frame, 0) == []
+        tiles = horizontal_tiles(frame, 3)
+        assert len(tiles) == 3
+        assert [t.shape[1] for t in tiles] == [30, 30, 30]
+
+    def test_make_mp_image_returns_contiguous_array(self) -> None:
+        """切片视图必须连续化——非连续内存会让 MediaPipe 静默检不出人脸。"""
+        frame = np.zeros((10, 20, 3), dtype=np.uint8)
+        sliced = frame[:, 5:15]
+        assert not sliced.flags["C_CONTIGUOUS"]
+
+        image = BlendshapeExtractor._make_mp_image(sliced)
+
+        assert np.asarray(image.numpy_view()).flags["C_CONTIGUOUS"]
+
+    def test_process_frame_uses_tiles_as_last_resort(self, extractor) -> None:
+        frame = np.zeros((120, 300, 3), dtype=np.uint8)
+        frame[:, 100:200] = 200
+        video_lm = _FakeLandmarker([0])  # 整帧 + 裁黑边都失败
+        image_lm = _FakeLandmarker([0, 1])  # 第 2 块命中
+
+        scores, count, tile_rescued, trimmed = extractor._process_frame(
+            video_lm, frame, 0, image_lm
+        )
+
+        assert count == 1
+        assert scores is not None and scores.shape == (52,)
+        assert tile_rescued is True
+        assert trimmed is True
+        assert image_lm.calls == 2  # 命中即停，不做多余分块
+
+    def test_process_frame_without_fallback_returns_missing(self, extractor) -> None:
+        frame = np.full((100, 200, 3), 180, dtype=np.uint8)
+        video_lm = _FakeLandmarker([0])
+
+        scores, count, tile_rescued, trimmed = extractor._process_frame(
+            video_lm, frame, 0, None
+        )
+
+        assert scores is None and count == 0
+        assert tile_rescued is False and trimmed is False
+
+    def test_process_frame_keeps_multi_face_as_missing(self, extractor) -> None:
+        frame = np.full((100, 200, 3), 180, dtype=np.uint8)
+        video_lm = _FakeLandmarker([2])  # G11: 多人脸视为缺失
+        image_lm = _FakeLandmarker([1])
+
+        scores, count, tile_rescued, _ = extractor._process_frame(
+            video_lm, frame, 0, image_lm
+        )
+
+        assert scores is None and count == 2
+        assert tile_rescued is False
+        assert image_lm.calls == 0  # 多人脸不触发分块回退
+
+    def test_frame_stats_new_fields_default_to_zero(self) -> None:
+        stats = BlendshapeFrameStats(
+            total_frames=10, valid_frames=8, no_face_frames=2, multi_face_frames=0
+        )
+        assert stats.letterbox_trimmed_frames == 0
+        assert stats.tile_rescued_frames == 0
 
 
 # ---------------------------------------------------------------------------

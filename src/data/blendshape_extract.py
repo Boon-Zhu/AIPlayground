@@ -62,6 +62,11 @@ class BlendshapeFrameStats:
     valid_frames: int
     no_face_frames: int
     multi_face_frames: int
+    # 通过「裁黑边 / 分块回退」救回的帧数（含在 valid_frames 内），用于评估回退效果
+    # 应用了黑边裁剪且检测成功的帧数（裁剪收益的上界——其中部分帧不裁也能检出）
+    letterbox_trimmed_frames: int = 0
+    # 仅靠「横向分块回退」才检出的帧数（严格口径）
+    tile_rescued_frames: int = 0
 
     @property
     def valid_frame_ratio(self) -> float:
@@ -69,6 +74,72 @@ class BlendshapeFrameStats:
         if self.total_frames <= 0:
             return 0.0
         return self.valid_frames / self.total_frames
+
+
+# ---------------------------------------------------------------------------
+# 检测前预处理：黑边裁剪与分块回退
+# ---------------------------------------------------------------------------
+
+# 判定「接近黑」的像素阈值（0-255），以及外扩比例、可信内容面积下限
+LETTERBOX_THRESHOLD = 12
+LETTERBOX_MARGIN_RATIO = 0.04
+LETTERBOX_MIN_AREA_RATIO = 0.05
+
+
+def crop_letterbox(
+    frame: np.ndarray,
+    *,
+    threshold: int = LETTERBOX_THRESHOLD,
+    margin_ratio: float = LETTERBOX_MARGIN_RATIO,
+    min_area_ratio: float = LETTERBOX_MIN_AREA_RATIO,
+) -> tuple[np.ndarray, bool]:
+    """裁掉信箱/柱状黑边，返回 ``(内容区域, 是否发生了裁剪)``。
+
+    为什么需要：cs2_video 的片段大量是**竖屏内容塞进宽画面**（内容只占宽度 12%–41%），
+    MediaPipe 会把整帧缩放到很小，人脸随之丢失，表现为「整段检不出人脸」。
+    裁掉黑边后人脸占比显著变大，检测即可恢复。
+
+    不做裁剪的两种情况（保守）：
+    - 内容几乎铺满整帧（本来就没有黑边）；
+    - 非黑区域过小（``min_area_ratio`` 以下）——多半是暗场而非黑边，裁剪反而有害。
+
+    Returns:
+        ``(裁剪后的帧, 是否裁剪)``。判定不可信时原样返回且第二项为 ``False``。
+    """
+    height, width = frame.shape[:2]
+    brightness = frame.max(axis=2)  # 逐像素取 BGR 最大值，避免纯黑判定受通道影响
+    rows, cols = np.where(brightness > threshold)
+    if rows.size == 0:
+        return frame, False
+
+    top, bottom = int(rows.min()), int(rows.max()) + 1
+    left, right = int(cols.min()), int(cols.max()) + 1
+    area_ratio = ((bottom - top) * (right - left)) / float(height * width)
+    if area_ratio < min_area_ratio:
+        return frame, False
+    if (bottom - top) >= height * 0.98 and (right - left) >= width * 0.98:
+        return frame, False
+
+    margin_y = int((bottom - top) * margin_ratio)
+    margin_x = int((right - left) * margin_ratio)
+    top, bottom = max(0, top - margin_y), min(height, bottom + margin_y)
+    left, right = max(0, left - margin_x), min(width, right + margin_x)
+    return frame[top:bottom, left:right], True
+
+
+def horizontal_tiles(frame: np.ndarray, n_tiles: int) -> list[np.ndarray]:
+    """把帧横向等分成 ``n_tiles`` 块；``n_tiles <= 1`` 时返回空列表（表示不启用）。
+
+    注意：**不能**直接用分块替代整帧检测——切块会把恰好跨边界的人脸切成两半。
+    它只能作为整帧与裁黑边都失败后的**回退**手段（见 ``_process_frame``）。
+    """
+    if n_tiles <= 1:
+        return []
+    width = frame.shape[1]
+    return [
+        frame[:, int(width * i / n_tiles) : int(width * (i + 1) / n_tiles)]
+        for i in range(n_tiles)
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -96,6 +167,11 @@ class BlendshapeExtractor:
         self._missing_frame_strategy: str = cfg.missing_frame_strategy
         self._max_interpolation_gap: int = cfg.max_interpolation_gap
         self._fps_target: int | None = cfg.get("fps_target", None)
+        # 检测前黑边裁剪 + 分块回退（2026-09-15 新增，见 crop_letterbox/horizontal_tiles）
+        self._letterbox_threshold: int = int(
+            cfg.get("letterbox_threshold", LETTERBOX_THRESHOLD)
+        )
+        self._fallback_tiles: int = int(cfg.get("fallback_tiles", 3))
         # 最近一次 extract() 的逐帧统计；extract_to_file 命中已存在文件时为 None。
         self._last_frame_stats: BlendshapeFrameStats | None = None
 
@@ -122,8 +198,14 @@ class BlendshapeExtractor:
                 f"face_landmarker#models"
             )
 
-    def _create_landmarker(self) -> Any:
-        """创建新的 FaceLandmarker 实例（G8）。N5: RuntimeError 友好包装。"""
+    def _create_landmarker(self, running_mode: str | None = None) -> Any:
+        """创建新的 FaceLandmarker 实例（G8）。N5: RuntimeError 友好包装。
+
+        Args:
+            running_mode: ``"VIDEO"``（默认，带帧间追踪）或 ``"IMAGE"``（无状态）。
+                回退路径用 IMAGE 模式：对同一帧的多个裁剪变体做检测时，
+                VIDEO 模式的单调时间戳约束会不适用。
+        """
         from mediapipe.tasks.python import BaseOptions
         from mediapipe.tasks.python.vision import (
             FaceLandmarker,
@@ -132,17 +214,20 @@ class BlendshapeExtractor:
         )
 
         self._ensure_model_loaded()
+        mode = RunningMode.IMAGE if running_mode == "IMAGE" else RunningMode.VIDEO
 
         try:
-            options = FaceLandmarkerOptions(
-                base_options=BaseOptions(model_asset_path=self._model_path),
-                running_mode=RunningMode.VIDEO,
-                num_faces=1,  # G11: 仅检测单张人脸
-                min_face_detection_confidence=self._min_detection_confidence,
-                min_tracking_confidence=self._min_tracking_confidence,
-                output_face_blendshapes=True,
-                output_facial_transformation_matrixes=False,
-            )
+            kwargs: dict[str, Any] = {
+                "base_options": BaseOptions(model_asset_path=self._model_path),
+                "running_mode": mode,
+                "num_faces": 1,  # G11: 仅检测单张人脸
+                "min_face_detection_confidence": self._min_detection_confidence,
+                "output_face_blendshapes": True,
+                "output_facial_transformation_matrixes": False,
+            }
+            if mode == RunningMode.VIDEO:
+                kwargs["min_tracking_confidence"] = self._min_tracking_confidence
+            options = FaceLandmarkerOptions(**kwargs)
             return FaceLandmarker.create_from_options(options)
         except RuntimeError as e:
             raise RuntimeError(
@@ -182,37 +267,64 @@ class BlendshapeExtractor:
         """将 OpenCV BGR 帧转换为 MediaPipe Image。"""
         import mediapipe as mp
 
-        # MediaPipe Image 期望 RGB
-        frame_rgb = frame[..., ::-1]  # BGR → RGB
+        # MediaPipe Image 期望 RGB。
+        # 必须 ascontiguousarray：裁黑边/分块得到的是**切片视图**，非连续内存会让
+        # MediaPipe 静默检不出人脸（2026-09-15 实测：同一帧切片 0 张脸、连续化后 1 张脸）。
+        frame_rgb = np.ascontiguousarray(frame[..., ::-1])  # BGR → RGB
         return mp.Image(image_format=mp.ImageFormat.SRGB, data=frame_rgb)
+
+    @staticmethod
+    def _read_blendshape(result: Any) -> tuple[np.ndarray | None, int]:
+        """从 MediaPipe 结果读 52 维 Blendshape。
+
+        G11: 无人脸返回 ``(None, 0)``；多人脸返回 ``(None, face_count)``（视为缺失）；
+        恰好单张脸时返回 ``(52 维数组, 1)``。
+        """
+        face_blendshapes = result.face_blendshapes
+        face_count = len(face_blendshapes) if face_blendshapes else 0
+        if face_count == 0:
+            return None, 0
+        if face_count >= 2:
+            return None, face_count
+        scores = np.array([b.score for b in face_blendshapes[0]], dtype=np.float32)
+        return scores, 1
 
     def _process_frame(
         self,
         landmarker: Any,
         frame: np.ndarray,
         timestamp_ms: int,
-    ) -> tuple[np.ndarray | None, int]:
-        """处理单帧，返回 (blendshape (52,) | None, face_count)。
+        image_landmarker: Any | None = None,
+    ) -> tuple[np.ndarray | None, int, bool, bool]:
+        """处理单帧，返回 ``(blendshape, face_count, tile_rescued, letterbox_trimmed)``。
 
-        G11: face_count 用于后续多人脸占比统计。
-        返回 None 表示该帧应视为缺失（无人脸或多于一张脸）。
+        三级检测（2026-09-15 新增后两级）：
+        1. 整帧（但先裁掉信箱黑边——对本来就无黑边的帧是空操作）；
+        2. 裁黑边后重试（若第 1 步因黑边占比过大而失败，这里等价于主要路径）；
+        3. 对内容区域横向分块逐块检测（``image_landmarker``，IMAGE 模式）。
+
+        ``tile_rescued``：结果来自分块回退（严格口径）；``letterbox_trimmed``：该帧做了黑边裁剪。
+        G11: 多人脸帧仍视为缺失。
         """
-        mp_image = self._make_mp_image(frame)
-        result = landmarker.detect_for_video(mp_image, timestamp_ms)
+        content, cropped = crop_letterbox(frame, threshold=self._letterbox_threshold)
+        result = landmarker.detect_for_video(self._make_mp_image(content), timestamp_ms)
+        scores, face_count = self._read_blendshape(result)
+        if face_count != 0:
+            return scores, face_count, False, cropped
 
-        face_blendshapes = result.face_blendshapes
-        face_count = len(face_blendshapes) if face_blendshapes else 0
+        if image_landmarker is None:
+            return None, 0, False, cropped
 
-        if face_count == 0:
-            return None, 0
-
-        if face_count >= 2:
-            # G11: 多人脸 → 视为缺失
-            return None, face_count
-
-        # 单张人脸：提取 52 维 Blendshape score
-        bs = np.array([bs.score for bs in face_blendshapes[0]], dtype=np.float32)
-        return bs, 1
+        # 回退：分块（不做整帧的替代，只在前两级都失败后使用）
+        best_count = 0
+        for tile in horizontal_tiles(content, self._fallback_tiles):
+            scores, face_count = self._read_blendshape(
+                image_landmarker.detect(self._make_mp_image(tile))
+            )
+            if face_count == 1:
+                return scores, 1, True, cropped
+            best_count = max(best_count, face_count)
+        return None, best_count, False, cropped
 
     # ---- 缺失帧填充 ---------------------------------------------------------
 
@@ -353,12 +465,17 @@ class BlendshapeExtractor:
 
         # G8: 每次 extract 创建新的 FaceLandmarker
         landmarker = self._create_landmarker()
+        image_landmarker = (
+            self._create_landmarker("IMAGE") if self._fallback_tiles > 1 else None
+        )
 
         try:
             raw: list[np.ndarray | None] = []
             frames_with_faces = 0  # N1: 分母 = 至少检测到一张脸的帧数
             frames_with_multi_face = 0
             frames_with_no_face = 0
+            frames_trimmed = 0
+            frames_tile_rescued = 0
 
             for frame_idx in range(total_frames):
                 ret, frame = cap.read()
@@ -369,9 +486,14 @@ class BlendshapeExtractor:
                     int(frame_idx / fps * 1000) if fps > 0 else frame_idx * 33
                 )
 
-                blendshape, face_count = self._process_frame(
-                    landmarker, frame, timestamp_ms
+                blendshape, face_count, tile_rescued, trimmed = self._process_frame(
+                    landmarker, frame, timestamp_ms, image_landmarker
                 )
+                if blendshape is not None:
+                    if trimmed:
+                        frames_trimmed += 1
+                    if tile_rescued:
+                        frames_tile_rescued += 1
 
                 if face_count == 0:
                     frames_with_no_face += 1
@@ -394,6 +516,8 @@ class BlendshapeExtractor:
                 valid_frames=frames_with_faces,
                 no_face_frames=frames_with_no_face,
                 multi_face_frames=frames_with_multi_face,
+                letterbox_trimmed_frames=frames_trimmed,
+                tile_rescued_frames=frames_tile_rescued,
             )
 
             # G11+N1: 多人脸占比校验
@@ -411,12 +535,16 @@ class BlendshapeExtractor:
             logger.info(
                 f"提取完成: {result.shape}, "
                 f"无脸: {frames_with_no_face}, "
-                f"多人脸: {frames_with_multi_face}"
+                f"多人脸: {frames_with_multi_face}, "
+                f"裁黑边命中: {frames_trimmed}, "
+                f"分块救回: {frames_tile_rescued}"
             )
             return result
 
         finally:
             landmarker.close()
+            if image_landmarker is not None:
+                image_landmarker.close()
             cap.release()
 
     def extract_to_file(
