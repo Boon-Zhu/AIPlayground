@@ -1,0 +1,413 @@
+{
+  "cs2_video_0014": {
+    "cos_threshold": 0.4,
+    "n_clips": 33,
+    "n_embedded": 33,
+    "n_clusters": 7,
+    "clusters": [
+      {
+        "cluster_id": 0,
+        "n_clips": 15,
+        "clips": [
+          "cs2_video_0014_0004",
+          "cs2_video_0014_0005",
+          "cs2_video_0014_0008",
+          "cs2_video_0014_0009",
+          "cs2_video_0014_0011",
+          "cs2_video_0014_0012",
+          "cs2_video_0014_0013",
+          "cs2_video_0014_0015",
+          "cs2_video_0014_0018",
+          "cs2_video_0014_0019",
+          "cs2_video_0014_0021",
+          "cs2_video_0014_0022",
+          "cs2_video_0014_0023",
+          "cs2_video_0014_0024",
+          "cs2_video_0014_0033"
+        ],
+        "name": "",
+        "montage": "clusters/cs2_video_0014/cluster_00.jpg"
+      },
+      {
+        "cluster_id": 1,
+        "n_clips": 6,
+        "clips": [
+          "cs2_video_0014_0001",
+          "cs2_video_0014_0002",
+          "cs2_video_0014_0007",
+          "cs2_video_0014_0025",
+          "cs2_video_0014_0028",
+          "cs2_video_0014_0029"
+        ],
+        "name": "",
+        "montage": "clusters/cs2_video_0014/cluster_01.jpg"
+      },
+      {
+        "cluster_id": 2,
+        "n_clips": 4,
+        "clips": [
+          "cs2_video_0014_0006",
+          "cs2_video_0014_0010",
+          "cs2_video_0014_0026",
+          "cs2_video_0014_0027"
+        ],
+        "name": "",
+        "montage": "clusters/cs2_video_0014/cluster_02.jpg"
+      },
+      {
+        "cluster_id": 3,
+        "n_clips": 4,
+        "clips": [
+          "cs2_video_0014_0014",
+          "cs2_video_0014_0016",
+          "cs2_video_0014_0017",
+          "cs2_video_0014_0020"
+        ],
+        "name": "",
+        "montage": "clusters/cs2_video_0014/cluster_03.jpg"
+      },
+      {
+        "cluster_id": 4,
+        "n_clips": 2,
+        "clips": [
+          "cs2_video_0014_0031",
+          "cs2_video_0014_0032"
+        ],
+        "name": "",
+        "montage": "clusters/cs2_video_0014/cluster_04.jpg"
+      },
+      {
+        "cluster_id": 5,
+        "n_clips": 1,
+        "clips": [
+          "cs2_video_0014_0003"
+        ],
+        "name": "",
+        "montage": "clusters/cs2_video_0014/cluster_05.jpg"
+      },
+      {
+        "cluster_id": 6,
+        "n_clips": 1,
+        "clips": [
+          "cs2_video_0014_0030"
+        ],
+        "name": "",
+        "montage": "clusters/cs2_video_0014/cluster_06.jpg"
+      }
+    ],
+    "unembedded_clips": []
+  },
+  "cs2_video_0002": {
+    "cos_threshold": 0.4,
+    "n_clips": 38,
+    "n_embedded": 38,
+    "n_clusters": 17,
+    "clusters": [
+      {
+        "cluster_id": 0,
+        "n_clips": 6,
+        "clips": [
+          "cs2_video_0002_0001",
+          "cs2_video_0002_0003",
+          "cs2_video_0002_0005",
+          "cs2_video_0002_0012",
+          "cs2_video_0002_0017",
+          "cs2_video_0002_0035"
+        ],
+        "name": "",
+        "montage": "clusters/cs2_video_0002/cluster_00.jpg"
+      },
+      {
+        "cluster_id": 1,
+        "n_clips": 4,
+        "clips": [
+          "cs2_video_0002_0002",
+          "cs2_video_0002_0004",
+          "cs2_video_0002_0013",
+          "cs2_video_0002_0018"
+        ],
+        "name": "",
+        "montage": "clusters/cs2_video_0002/cluster_01.jpg"
+      },
+      {
+        "cluster_id": 2,
+        "n_clips": 4,
+        "clips": [
+          "cs2_video_0002_0009",
+          "cs2_video_0002_0027",
+          "cs2_video_0002_0030",
+          "cs2_video_0002_0033"
+        ],
+        "name": "",
+        "montage": "clusters/cs2_video_0002/cluster_02.jpg"
+      },
+      {
+        "cluster_id": 3,
+        "n_clips": 4,
+        "clips": [
+          "cs2_video_0002_0029",
+          "cs2_video_0002_0031",
+          "cs2_video_0002_0032",
+          "cs2_video_0002_0034"
+        ],
+        "name": "",
+        "montage": "clusters/cs2_video_0002/cluster_03.jpg"
+      },
+      {
+        "cluster_id": 4,
+        "n_clips": 3,
+        "clips": [
+          "cs2_video_0002_0022",
+          "cs2_video_0002_0023",
+          "cs2_video_0002_0024"
+        ],
+        "name": "",
+        "montage": "clusters/cs2_video_0002/cluster_04.jpg"
+      },
+      {
+        "cluster_id": 5,
+        "n_clips": 2,
+        "clips": [
+          "cs2_video_0002_0006",
+          "cs2_video_0002_0038"
+        ],
+        "name": "",
+        "montage": "clusters/cs2_video_0002/cluster_05.jpg"
+      },
+      {
+        "cluster_id": 6,
+        "n_clips": 2,
+        "clips": [
+          "cs2_video_0002_0007",
+          "cs2_video_0002_0021"
+        ],
+        "name": "",
+        "montage": "clusters/cs2_video_0002/cluster_06.jpg"
+      },
+      {
+        "cluster_id": 7,
+        "n_clips": 2,
+        "clips": [
+          "cs2_video_0002_0011",
+          "cs2_video_0002_0028"
+        ],
+        "name": "",
+        "montage": "clusters/cs2_video_0002/cluster_07.jpg"
+      },
+      {
+        "cluster_id": 8,
+        "n_clips": 2,
+        "clips": [
+          "cs2_video_0002_0015",
+          "cs2_video_0002_0016"
+        ],
+        "name": "",
+        "montage": "clusters/cs2_video_0002/cluster_08.jpg"
+      },
+      {
+        "cluster_id": 9,
+        "n_clips": 2,
+        "clips": [
+          "cs2_video_0002_0025",
+          "cs2_video_0002_0026"
+        ],
+        "name": "",
+        "montage": "clusters/cs2_video_0002/cluster_09.jpg"
+      },
+      {
+        "cluster_id": 10,
+        "n_clips": 1,
+        "clips": [
+          "cs2_video_0002_0008"
+        ],
+        "name": "",
+        "montage": "clusters/cs2_video_0002/cluster_10.jpg"
+      },
+      {
+        "cluster_id": 11,
+        "n_clips": 1,
+        "clips": [
+          "cs2_video_0002_0010"
+        ],
+        "name": "",
+        "montage": "clusters/cs2_video_0002/cluster_11.jpg"
+      },
+      {
+        "cluster_id": 12,
+        "n_clips": 1,
+        "clips": [
+          "cs2_video_0002_0014"
+        ],
+        "name": "",
+        "montage": "clusters/cs2_video_0002/cluster_12.jpg"
+      },
+      {
+        "cluster_id": 13,
+        "n_clips": 1,
+        "clips": [
+          "cs2_video_0002_0019"
+        ],
+        "name": "",
+        "montage": "clusters/cs2_video_0002/cluster_13.jpg"
+      },
+      {
+        "cluster_id": 14,
+        "n_clips": 1,
+        "clips": [
+          "cs2_video_0002_0020"
+        ],
+        "name": "",
+        "montage": "clusters/cs2_video_0002/cluster_14.jpg"
+      },
+      {
+        "cluster_id": 15,
+        "n_clips": 1,
+        "clips": [
+          "cs2_video_0002_0036"
+        ],
+        "name": "",
+        "montage": "clusters/cs2_video_0002/cluster_15.jpg"
+      },
+      {
+        "cluster_id": 16,
+        "n_clips": 1,
+        "clips": [
+          "cs2_video_0002_0037"
+        ],
+        "name": "",
+        "montage": "clusters/cs2_video_0002/cluster_16.jpg"
+      }
+    ],
+    "unembedded_clips": []
+  },
+  "cs2_video_0015": {
+    "cos_threshold": 0.4,
+    "n_clips": 41,
+    "n_embedded": 41,
+    "n_clusters": 10,
+    "clusters": [
+      {
+        "cluster_id": 0,
+        "n_clips": 14,
+        "clips": [
+          "cs2_video_0015_0006",
+          "cs2_video_0015_0008",
+          "cs2_video_0015_0009",
+          "cs2_video_0015_0013",
+          "cs2_video_0015_0014",
+          "cs2_video_0015_0017",
+          "cs2_video_0015_0020",
+          "cs2_video_0015_0021",
+          "cs2_video_0015_0025",
+          "cs2_video_0015_0027",
+          "cs2_video_0015_0030",
+          "cs2_video_0015_0031",
+          "cs2_video_0015_0032",
+          "cs2_video_0015_0033"
+        ],
+        "name": "",
+        "montage": "clusters/cs2_video_0015/cluster_00.jpg"
+      },
+      {
+        "cluster_id": 1,
+        "n_clips": 10,
+        "clips": [
+          "cs2_video_0015_0003",
+          "cs2_video_0015_0004",
+          "cs2_video_0015_0016",
+          "cs2_video_0015_0019",
+          "cs2_video_0015_0022",
+          "cs2_video_0015_0024",
+          "cs2_video_0015_0028",
+          "cs2_video_0015_0029",
+          "cs2_video_0015_0037",
+          "cs2_video_0015_0040"
+        ],
+        "name": "",
+        "montage": "clusters/cs2_video_0015/cluster_01.jpg"
+      },
+      {
+        "cluster_id": 2,
+        "n_clips": 4,
+        "clips": [
+          "cs2_video_0015_0005",
+          "cs2_video_0015_0007",
+          "cs2_video_0015_0010",
+          "cs2_video_0015_0011"
+        ],
+        "name": "",
+        "montage": "clusters/cs2_video_0015/cluster_02.jpg"
+      },
+      {
+        "cluster_id": 3,
+        "n_clips": 4,
+        "clips": [
+          "cs2_video_0015_0018",
+          "cs2_video_0015_0023",
+          "cs2_video_0015_0039",
+          "cs2_video_0015_0041"
+        ],
+        "name": "",
+        "montage": "clusters/cs2_video_0015/cluster_03.jpg"
+      },
+      {
+        "cluster_id": 4,
+        "n_clips": 3,
+        "clips": [
+          "cs2_video_0015_0034",
+          "cs2_video_0015_0035",
+          "cs2_video_0015_0036"
+        ],
+        "name": "",
+        "montage": "clusters/cs2_video_0015/cluster_04.jpg"
+      },
+      {
+        "cluster_id": 5,
+        "n_clips": 2,
+        "clips": [
+          "cs2_video_0015_0001",
+          "cs2_video_0015_0015"
+        ],
+        "name": "",
+        "montage": "clusters/cs2_video_0015/cluster_05.jpg"
+      },
+      {
+        "cluster_id": 6,
+        "n_clips": 1,
+        "clips": [
+          "cs2_video_0015_0002"
+        ],
+        "name": "",
+        "montage": "clusters/cs2_video_0015/cluster_06.jpg"
+      },
+      {
+        "cluster_id": 7,
+        "n_clips": 1,
+        "clips": [
+          "cs2_video_0015_0012"
+        ],
+        "name": "",
+        "montage": "clusters/cs2_video_0015/cluster_07.jpg"
+      },
+      {
+        "cluster_id": 8,
+        "n_clips": 1,
+        "clips": [
+          "cs2_video_0015_0026"
+        ],
+        "name": "",
+        "montage": "clusters/cs2_video_0015/cluster_08.jpg"
+      },
+      {
+        "cluster_id": 9,
+        "n_clips": 1,
+        "clips": [
+          "cs2_video_0015_0038"
+        ],
+        "name": "",
+        "montage": "clusters/cs2_video_0015/cluster_09.jpg"
+      }
+    ],
+    "unembedded_clips": []
+  }
+}

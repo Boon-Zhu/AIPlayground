@@ -83,7 +83,9 @@
       "source": "电影《保持沉默》（2019）"
     },
     "cs2_video_0055": {
-      "source": "电视剧《匆匆那年》（2014）"
+      "source": "电视剧《匆匆那年》（2014）",
+      "deferred": true,
+      "defer_reason": "annotation_infeasible"
     }
   }
 }

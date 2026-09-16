@@ -97,6 +97,25 @@ context_generate:
   retry_delay: 1.0
   max_output_tokens_ceiling: 65536      # content 为空(thinking 占满)时的自动提升上限
 
+face_cluster:
+  # cs2_video 身份聚类（docs/plans/cs2-context-generation-plan.md §12.19/§12.20）
+  # 身份 = 聚类（自动，本节点）+ 命名（人工看簇拼图）；替代已废弃的「文本推断说话人」。
+  raw_root: "data/raw"
+  output_root: "data/context/cs2_video"
+  family_prefix: "cs2_video"
+  landmarker_model_path: "models/face_landmarker_v2_with_blendshapes.task"
+  recognition_model_path: "models/w600k_mbf.onnx"   # ArcFace；非商业研究用途，见 models/README.md
+  max_num_faces: 5                    # 单帧最多检测人脸数；取面积最大者作「画面主脸」
+  min_face_detection_confidence: 0.4
+  frames_per_clip: 7                  # 每片段抽帧数（首末之间均匀取点）
+  upscale_below_height: 480           # 裁黑边后高度低于该值时放大 2 倍再检测
+  letterbox_threshold: 12             # 黑边灰度阈值（与 blendshape_extract 共用同一套预裁剪）
+  fallback_tiles: 3                   # 整帧+裁黑边均失败后的横向分块数（<=1 关闭）
+  cos_threshold: 0.4                  # 聚类作业点：0.4 保守 / 0.3 激进（三家族全域零混人）
+  eval_cos_thresholds: "0.3,0.4,0.5,0.6"
+  montage_tile_px: 160                # 簇拼图单格边长
+  montage_columns: 8                  # 簇拼图每行格数
+
 preprocess:
   # 输入/输出
   input_dir: "data/raw"

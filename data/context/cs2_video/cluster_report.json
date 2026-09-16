@@ -1,0 +1,74 @@
+{
+  "cs2_video_0014": {
+    "n_clips": 33,
+    "n_embedded": 33,
+    "n_clusters": 7,
+    "cluster_sizes": [
+      15,
+      6,
+      4,
+      4,
+      2,
+      1,
+      1
+    ],
+    "variants": {
+      "full": 25,
+      "tile": 6,
+      "letterbox": 2
+    },
+    "unembedded_clips": []
+  },
+  "cs2_video_0002": {
+    "n_clips": 38,
+    "n_embedded": 38,
+    "n_clusters": 17,
+    "cluster_sizes": [
+      6,
+      4,
+      4,
+      4,
+      3,
+      2,
+      2,
+      2,
+      2,
+      2,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "variants": {
+      "full": 20,
+      "letterbox": 18
+    },
+    "unembedded_clips": []
+  },
+  "cs2_video_0015": {
+    "n_clips": 41,
+    "n_embedded": 41,
+    "n_clusters": 10,
+    "cluster_sizes": [
+      14,
+      10,
+      4,
+      4,
+      3,
+      2,
+      1,
+      1,
+      1,
+      1
+    ],
+    "variants": {
+      "letterbox": 8,
+      "full": 30,
+      "tile": 3
+    },
+    "unembedded_clips": []
+  }
+}

@@ -57,6 +57,13 @@ CLAUDE.local.md
 # FaceIssue汇报相关素材
 FaceIssue/
 
+# onnxruntime 遥测离线存储文件：创建 InferenceSession 时写入**进程 CWD**，
+# 文件名固定为 `:memory:.ses`（遥测设备 ID 时间戳 + UUID，与项目无关）。
+# 设 ORT_DISABLE_TELEMETRY=1 可不再生成；此处再兜一层避免污染 git status。
+# 注意：该文件名以 `:` 开头，会被 git 解析为 pathspec magic，
+# 因此 `git add -A -- :memory:.ses` 必然报 pathspec 不匹配，需写 `./:memory:.ses`。
+/:memory:.ses
+
 # 其他本地文件
 to-do-prompt.md
 .vscode/

@@ -88,6 +88,10 @@ CONFIDENCE_LEVELS = ("high", "medium", "low")
 DEFER_VARIETY = "variety"
 DEFER_BRAND_MULTI_STORY = "brand_multi_story"
 DEFER_SOURCE_UNIDENTIFIED = "source_unidentified"
+# 人工判定「来源虽已确认，但片段级身份标注不可行」——如长剧角色换装频繁、
+# 外部资料稀少，视觉聚类也无法给出可信说话人。**不由 resolve_deferral 返回**，
+# 只由人工决策写入记录（首个案例：cs2_video_0055 电视剧《匆匆那年》，2026-09-15）。
+DEFER_ANNOTATION_INFEASIBLE = "annotation_infeasible"
 
 # 图片计费上限（deepseek-flash / V4.1-Flash），用于 dry-run 估算
 MAX_IMAGE_TOKENS = 1024

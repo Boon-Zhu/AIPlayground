@@ -13,6 +13,20 @@
 - **端口/服务**：WSL2 默认 localhost 转发，Windows 侧可访问 WSL 内服务；反向访问（WSL → Windows 侧服务，如 Windows 上运行的代理）**不能直接使用 `127.0.0.1`**，需用宿主 IP（`ip route` 默认网关或实测地址）。
 - 此处按需补充后续会话验证过的其他 WSL2 经验，每条注明日期。
 
+## onnxruntime 遥测副作用（2026-09-15 确认）
+
+- **现象**：只要创建 `onnxruntime.InferenceSession`，**进程当前工作目录**就会被写入一个
+  51 字节的文件 `:memory:.ses`（内容为毫秒时间戳 + UUID），同时 stderr 出现
+  `Failed to persist telemetry device ID; using an in-memory identifier`
+  （`onnxruntime/core/platform/posix/telemetry.cc`）。
+  在仓库根目录运行脚本/测试时，它会以未跟踪文件的形式污染 `git status`。
+- **实测复现**：在空目录 `/tmp/ort_probe` 内创建 `w600k_mbf.onnx` 的会话 → 立即生成该文件；
+  加 `ORT_DISABLE_TELEMETRY=1` → 既不生成文件，也不再打印告警。
+- **处置**：新代码在 `import onnxruntime` **之前** `os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")`
+  （见 `src/data/face_cluster.py`）；`.gitignore` 已加 `/:memory:.ses` 兜底。
+- **git 注意**：文件名以 `:` 开头会被解析为 pathspec magic，`git add -A -- :memory:.ses`
+  必然报 `pathspec did not match`；要操作它必须写成 `./:memory:.ses`（或用 `:(literal)` 前缀）。
+
 ## 网络默认与代理策略
 
 - 当前默认：中国大陆网络直连，**未配置**代理环境变量、pip 镜像、git insteadOf（2026-09-05 确认）。官方源（GitHub / HuggingFace / PyPI 等）可能慢或不可达，属预期，不要无限重试。

@@ -50,13 +50,15 @@
 | `tests/test_cn_cvs_import.py` | 27 项测试（选人规则门槛/配额/停止/确定性/前缀稳定 / 空转写跳过 / 重复记录去重 / 4 产物与硬链接 / context ±2 句与边界与不跨 videoid / 清单 schema+两版 URL+字节幂等+与 raw 双向一致 / clip_id 与规则校验 / 幂等+force+inode WARNING / 清单复用回归 / dry-run / 报告 / media_check corrupt 与 healthy） |
 | `src/data/context_generate.py` | cs2_video 背景上下文生成（`docs/plans/cs2-context-generation-plan.md`）：第 1 层家族来源识别（双通道 4+4 帧/家族，`deepseek-flash` 视觉 + reasoning(low) + 以画面演员为准的 `cast_on_screen`/`candidates`）→ `family_classification.json`/`source_provenance/*.md`；**D8/D8b 置信度机制**：脚本判定 `verified_confidence` + 双通道一致性 + 冲突降级（不一致→`medium`+`review_status=pending`）+ `review_candidates` 合并 + `usage_layer1/2/review.json` 计费落盘；**P3 家族级复核**（`review` 子命令：第三组帧候选投票 + 二选一 + 无多数转人工 `review_queue.json`，`needs_human` 阻塞第 2 层）；第 2 层按家族摊销生成 `context.json`（当前台词/对话上下文/角色概述），**跳过 `pending`/`needs_human` 家族**；D6 暂缓（variety/短剧品牌多桥段/unknown）；抽帧/校验/幂等/增量落盘/逐项失败隔离/输出截断与 JSON 失败自动提升额度重试/dry-run/CLI |
 | `tests/test_context_generate.py` | 69 项测试（家族扫描/抽帧下标/第二通道与投票抽帧/暂缓判定/分类规范化/来源一致性比较/结构化置信度分级/双通道提交/未知来源有候选转复核/context.json 契约校验/JSON 解析与失败重试/图片编码/第 1 层写入+reasoning+force 保留其它家族+失败隔离/usage 落盘/P3 复核：投票定案、平票转人工、not_required 跳过、legacy 记录推断、dry-run 零副作用/第 2 层写入+幂等+暂缓与 pending 跳过+片段失败隔离+qa_report 落盘/validate/真实 ffmpeg 抽帧/后端请求构造(thinking 开关与 temperature)/空 content 与截断输出提升/重试与 thinking 回退/限流/CLI 子进程） |
+| `src/data/face_cluster.py` | cs2_video **身份聚类**（计划 §12.19/§12.20：替代被否决的「文本推断说话人」路线，身份 = 聚类（自动）+ 命名（人工））：`embed`（抽帧 → 复用 blendshape 的「整帧→裁黑边→横向分块」级联检测 → 取**像素面积最大**人脸 → 5 点对齐 ArcFace 模板 → 512 维嵌入，落 `embeddings/{family}.npz`）；`cluster`（自实现平均链接层次聚类 + 余弦阈值，语义与 sklearn `AgglomerativeClustering(average, cosine, distance_threshold)` 逐点一致 → `character_clusters.json`（`name` 留空待人工填）+ 簇人脸拼图 `clusters/{family}/cluster_NN.jpg` + `cluster_report.json`）；`evaluate`（多阈值扫：混人簇/碎片化/命名后上限）；创建 onnxruntime 会话前置 `ORT_DISABLE_TELEMETRY=1`（否则进程 CWD 会生成 `:memory:.ses`） |
+| `tests/test_face_cluster.py` | 37 项测试（抽帧下标/5 点像素坐标/像素面积/对齐输出尺寸/级联检测四种路径（整帧、裁黑边、分块、全失败）/ArcFace 归一化/遥测关闭回归/`embed_clip` 取最大脸与无脸返回 None/视频缺失报错/npz 缓存往返与空家族/片段目录排序/余弦距离矩阵/平均链接合并与阈值单调性与边界/**与 sklearn 划分一致**/簇排序/评估（零混人、混人计数、碎片化、未知折叠、未标注忽略）/标注文件读取/拼图尺寸与空输入报错/`run_embed` 缓存命中/`run_cluster` 产物/`run_evaluate` 多阈值/CLI） |
 | `docs/plans/ch-sims-import-plan.md` | CH-SIMS v2 导入实现计划 + 9 项决议（C-1…C-9）；ADR 0005 见 docs/architecture/ADR.md |
 | `docs/plans/emotiontalk-import-plan.md` | EmotionTalk 导入实现计划 + 9 项决议（E-1…E-9）；ADR 0006 见 docs/architecture/ADR.md |
 | `docs/plans/cn-cvs-import-plan.md` | CN-CVS/Speech 导入实现计划 + 12 项决议（N-1…N-12，✅ 已实施 2026-09-14）；含选人规则、raw 契约映射、集中清单 schema 与实施记录 |
 | `configs/config.yaml` | Hydra 入口，引用 model/data/pipeline/training |
 | `configs/model/default.yaml` | VQ-VAE 超参数 + 共享 d_model（B3-22）+ audio_encoder/text_encoder/alignment/fusion 四节（B3-7/B3-22） |
 | `configs/data/default.yaml` | 数据参数（30 FPS, seq_len=90, stride=45, 合成数据配置）+ 多模态契约（max_words / audio_feature_dim / audio_feature_fps / max_cached_clips） |
-| `configs/pipeline/default.yaml` | 管线参数（blendshape_extract / asr_align / text_summarize / context_generate / preprocess / video_splitter / ch_sims / emotiontalk / cncvs 九节） |
+| `configs/pipeline/default.yaml` | 管线参数（blendshape_extract / asr_align / text_summarize / context_generate / face_cluster / preprocess / video_splitter / ch_sims / emotiontalk / cncvs 十节） |
 | `configs/training/default.yaml` | 训练参数：公共键（device/cuda、cudnn_benchmark、data_dir/checkpoint_dir/output_dir、resume、keep_last_epochs/milestone_interval）+ 阶段 1（epochs=100, lr=1e-4, AdamW, cosine）+ `transformer:` 阶段 2 子节（T-6/T-9/T-13） |
 | `src/training/losses.py` | `vqvae_loss`（L1 + velocity L1 + commitment，T-4）/ `cross_entropy_loss`（valid_codes 掩码，B3-31）/ `velocity_consistency_loss`（STE，T-2/ADR 0004） |
 | `src/training/metrics.py` | `compute_blendshape_metrics`（MSE/MAE/Velocity MAE，valid_frames 掩码，T-11）+ `code_accuracy` |
@@ -94,4 +96,4 @@
 4. ~~训练脚本~~（损失函数、评估指标、训练循环）✅
 5. **推理 API + 后处理**
 
-### 测试总计：404 项（`pytest tests/ -q` 实测 2026-09-14；本轮新增 29 项：CN-CVS 导入器 27 项 + preprocess 空转写 warn/skip 2 项）
+### 测试总计：451 项（`pytest tests/ -q` 实测 2026-09-15；增量：CN-CVS 导入器 27 项 + preprocess 空转写 warn/skip 2 项 → 404 项（09-14）→ blendshape 检测前预处理 10 项 → 414 项 → `face_cluster` 37 项 → 451 项）

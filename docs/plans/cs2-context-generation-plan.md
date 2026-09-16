@@ -1,6 +1,6 @@
 # cs2_video 背景上下文生成计划（preprocess 生产前置）
 
-> 状态：**v1.3（2026-09-14）** ｜ P2/P3/P4/P5 均已执行，但**第 2 层（说话人标注）可靠性被人工复核否决**；P6 重定义为「身份聚类 + 人工命名 + 场景聚合」，见 §12.19
+> 状态：**v1.4（2026-09-15）** ｜ P2/P3/P4/P5 均已执行，但**第 2 层（说话人标注）可靠性被人工复核否决**；P6 重定义为「身份聚类 + 人工命名 + 场景聚合」（§12.19）；**聚类模块已落库并在 3 家族复现（零混人、嵌入率 100%，§12.21）**；`0055` 人工判定为不可标注、已 deferred
 > 依据：A/B 对照实验结论（[reports/cs2-context-ab-experiment.md](../reports/cs2-context-ab-experiment.md)）+ [preprocess-production-run-plan.md](preprocess-production-run-plan.md) §六.5
 > 术语：本计划中的「背景上下文」= `context.json`（`current_line` + `dialogue_context` + `character_overview`），术语以 [CONTEXT.md](../../CONTEXT.md) 为准。
 
@@ -191,7 +191,7 @@
 | **P3 ✅ 09-11** | **家族级复核（D8b）**：`medium`/`low` → 候选投票 + 二选一 + **人工介入** | 25 家族 / 67 次调用 | `review_queue.json` + 家族清单 | ⚠️ 12 家族未定案 → 待人工（§12.9）；36 家族已解锁第 2 层 |
 | P4 ✅ 09-13 | 第 2 层 pilot（每确认家族 3 clip） | 144 clip | context.json | ⚠️ schema 100%，但**说话人准确率未达标**（§12.19） |
 | P5 ✅ 09-13 | 第 2 层全量 | 1,666 clip（48 家族） | 全量 context.json | ⚠️ schema 1,666/1,666，但**可靠性否决**（§12.19） |
-| **P6（重定义）** | **身份聚类 + 人工命名 + 场景聚合**（替代原「补帧」方案） | 48 家族 | `character_clusters.json` + 重建的 context.json | 簇零混人 + 人工命名完成 |
+| **P6（重定义）** | **身份聚类 + 人工命名 + 场景聚合**（替代原「补帧」方案）；聚类模块已落库，3 家族复现零混人（§12.21） | 47 家族（`0055` 已 deferred） | `character_clusters.json` + 重建的 context.json | 簇零混人 + 人工命名完成 |
 | P7 | 片段级选择性复核 + QA + 交付 | — | qa/review + preprocess 可读 | 生产跑批 §六.5 关闭 |
 | P7 | QA + 人工复核 + 交付 | — | qa/review + preprocess 可读 | 生产跑批 §六.5 关闭 |
 
@@ -778,3 +778,78 @@ MediaPipe 会把整帧缩放到很小，人脸随之丢失 → 表现为「整�
 **MediaPipe 会静默检不出人脸**（同一帧：切片 0 张脸 → `np.ascontiguousarray` 后 1 张脸）。
 现已改为 `np.ascontiguousarray(frame[..., ::-1])`，并补了「切片必须连续化」的回归测试。
 这个 bug 一度让原本正常的 `0002_0017` 也失败，是靠逐帧对比才定位到的。
+
+### 12.21 聚类模块落库 + `0055` 处置（2026-09-15）
+
+**一、`0055`（电视剧《匆匆那年》2014）改为 deferred**
+
+人工复核判定**片段级身份标注不可行**：剧集篇幅长、角色更换多套服装，外部资料稀少
+（用户抽查已确认已有产出错误较多），视觉聚类也难以稳定命名。处置：
+
+- `family_classification.json`：`deferred=true`、`defer_reason=annotation_infeasible`
+  （新增常量，**不由 `resolve_deferral` 返回**——它只表达人工政策决定），保留原有来源与卡司；
+- `human_review.json` 同步标记，避免将来按覆盖层重建时被「复活」；
+- 保留 `source_provenance`，**不产 `context.json`**；片段本身仍可用于训练（`context.json` 是可选输入）。
+- **影响**：可进第 2 层的清单由 48 家族 / 1,666 片段变为 **47 家族 / 1,631 片段**。
+- ⚠️ **遗留**：`data/raw/cs2_video_0055_*` 下仍有 P5 生成的 35 份 `context.json`（内容不可信）。
+  生产跑批前应删除或明确排除，否则 preprocess 会读到这批错误上下文（**待用户确认后执行**）。
+
+**二、聚类模块落库（`src/data/face_cluster.py`，P6 第一步）**
+
+把 `/tmp` 的实验原型产品化，三个子命令：
+
+| 子命令 | 作用 | 产物 |
+|---|---|---|
+| `embed` | 抽帧 → 复用 blendshape 的「整帧→裁黑边→横向分块」级联 → 取**像素面积最大**人脸 → 5 点对齐 → ArcFace 512 维嵌入 | `embeddings/{family}.npz`（含对齐人脸裁剪，供拼图复用） |
+| `cluster` | 平均链接层次聚类（余弦阈值） | `character_clusters.json`（`name` 留空待人工填）+ `clusters/{family}/cluster_NN.jpg` 拼图 + `cluster_report.json` |
+| `evaluate` | 多阈值扫：混人簇 / 碎片化 / 命名后上限 | 终端输出（不落盘） |
+
+关键实现取舍：
+
+- **自己实现平均链接聚类**，不直接用 sklearn：它在本环境只是 librosa/transformers 的
+  **传递依赖**（未进 `requirements.txt`），生产不应依赖。语义按 sklearn 的
+  「距离**严格小于**阈值才合并」定义，并用测试保证一致性（见下）。
+- **复用 `crop_letterbox`/`horizontal_tiles`**（`src/data/blendshape_extract.py`），不复制第二套预裁剪。
+- 比较「哪张脸更大」统一用**像素面积**（归一化面积 × 所属图宽高）：裁剪变体改变了归一化
+  坐标的基准，用归一化面积跨变体比较会系统性偏向被裁过的图。
+- 创建 onnxruntime 会话前置 `ORT_DISABLE_TELEMETRY=1`（见 §12.22）。
+
+**三、3 家族复现结果（`embed` + `cluster` + `evaluate`，cos≥0.3–0.6）**
+
+| 家族（真实身份数） | 嵌入率 | cos≥0.3 | cos≥0.4 | cos≥0.5 | cos≥0.6 | **混人簇** | 命名后上限 |
+|---|---|---|---|---|---|---|---|
+| `0014` 动物世界（5） | **33/33** | 7 | 7 | 10 | 16 | **全 0** | **100%** |
+| `0002` 西虹市首富（13） | **38/38** | 14 | 17 | 22 | 28 | **全 0** | **100%** |
+| `0015` 唐人街探案（8） | **41/41** | 10 | 10 | 18 | 27 | **全 0** | **100%** |
+
+- **嵌入率 100%**（原型为 29/33、38/38、38/41）：级联检测 + 抽 7 帧把此前的「无人脸」
+  片段全部救回；变体统计显示裁黑边与分块都在实际生效
+  （`0002`：full 20 / letterbox 18；`0015`：full 30 / letterbox 8 / tile 3）。
+- **混人簇全 0、命名后上限 100%**，与原型结论一致；碎片化是唯一代价
+  （cos≥0.4 时 1.20–2.12 簇/人），它等价于**人工命名量**，不是致命错误。
+- 簇数与原型略有出入（`0002` 在 0.4 处 15→17，`0015` 11→10）：检测/对齐与「取最大脸」
+  口径改进后嵌入集合变了，属预期；方向是**碎片更多、但无混人**。
+- **与 sklearn 逐点一致**：3 家族 × 4 阈值共 12 组，自实现聚类与
+  `AgglomerativeClustering(average, cosine, distance_threshold)` 的划分**完全相同**。
+- 耗时：112 个片段嵌入 70 秒，聚类毫秒级；人工命名只需看 34 张簇拼图。
+
+**四、下一小步（P6 继续）**
+
+1. 人工看簇拼图命名（3 家族共 34 簇）→ 回填 `character_clusters.json` 的 `name`；
+2. 场景聚合（`音景变化 + 对白断链 − 镜头连续`），用 `0047` 验证「镜头切换≠换场」；
+3. 全量 47 家族 `embed`（预计 ~30 分钟）并据此估算人工命名量；
+4. 用「簇名 + 场景上下文」重建第 2 层，替代已废弃的文本推断。
+
+### 12.22 附带发现：`onnxruntime` 会在进程 CWD 写 `:memory:.ses`（2026-09-15）
+
+仓库根目录反复出现未跟踪文件 `:memory:.ses`（51 字节 = 毫秒时间戳 + UUID）。
+根因已复现并定位：**只要创建 `onnxruntime.InferenceSession`**，其遥测模块
+（`onnxruntime/core/platform/posix/telemetry.cc`）就会往**进程当前工作目录**写这个文件，
+并打印 `Failed to persist telemetry device ID`。与项目代码无关，但会污染 `git status`。
+
+- **处置**：`face_cluster` 在 `import onnxruntime` 前 `os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")`
+  （实测同时消除文件与告警）；`.gitignore` 兜底 `/:memory:.ses`；细节记入
+  `.codex/rules/development-environment.md`。
+- 顺带澄清 `git add -A -- :memory:.ses` 为何报 `pathspec did not match`：**以 `:` 开头的文件名
+  会被 git 解析为 pathspec magic**（`:memory:` 被当成 magic 前缀），需写 `./:memory:.ses`
+  或用 `:(literal)` 前缀转义，与文件是否存在无关。
