@@ -240,10 +240,10 @@ def readability() -> None:
     )
     for path in sorted(SCRIPTS.glob("*.txt")):
         result = parse_script(path)
-        speakers = result["speakers"]
+        speakers: Counter[str] = result["speakers"]  # type: ignore[assignment]
         top = ", ".join(f"{name}×{count}" for name, count in speakers.most_common(3))
         print(
-            f"{str(result['file'])[:38]:<40}{result['encoding']:<6}"
+            f"{str(result['file'])[:38]:<40}{str(result['encoding']):<6}"
             f"{result['n_scenes']:>5}{result['n_dialogues']:>6}"
             f"{len(speakers):>6}{result['noise_lines']:>6}  {top}"
         )

@@ -37,6 +37,7 @@ docs/
 | 选型训练数据集 | [reports/datasets-survey.md](reports/datasets-survey.md) |
 | 评估真实数据就绪度 | [reports/real-data-training-eval.md](reports/real-data-training-eval.md) |
 | 查 cs2_video 来源识别 A/B 实验结论 | [reports/cs2-context-ab-experiment.md](reports/cs2-context-ab-experiment.md) |
+| 给网页端 AI 做来源识别取提示词 | [reports/cs2-source-identify-prompts.md](reports/cs2-source-identify-prompts.md) |
 
 ## 文档清单
 
@@ -78,6 +79,7 @@ docs/
 | [datasets-survey.md](reports/datasets-survey.md) | v0.1 训练数据候选调研与建议组合 |
 | [real-data-training-eval.md](reports/real-data-training-eval.md) | data/raw 全量盘点与训练就绪度评估 |
 | [cs2-context-ab-experiment.md](reports/cs2-context-ab-experiment.md) | cs2_video 来源识别 + 剧情上下文生成：策略 A/B 对照实验 |
+| [cs2-source-identify-prompts.md](reports/cs2-source-identify-prompts.md) | cs2_video 来源识别：网页端 AI（带联网搜索）提示词，供跨模型对照实验 |
 
 ### archive/
 

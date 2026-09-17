@@ -55,6 +55,10 @@
 | `docs/plans/ch-sims-import-plan.md` | CH-SIMS v2 导入实现计划 + 9 项决议（C-1…C-9）；ADR 0005 见 docs/architecture/ADR.md |
 | `scripts/experiments/script_match.py` | **剧本对齐实验**（计划 §12.24）：解析剧本（`N 地点 内/外 日/夜` + `角色：台词`）→ 与片段台词做**单调 DP 对齐**（片段顺序 = 剧本顺序；只有相似度 ≥ 阈值才允许匹配）→ 输出每片段的**说话人 + 场次 + 前后对白**；说话人标签按「卡司 + 剧本名册」前缀归一（卡司含 `演员（角色）`/`角色（演员）` 两种顺序）；`eval` 与人工场景真值比对边界 P/R。`0015` 实测：匹配 29/41=71%、平均分 0.884、边界 **P94%/R80%** |
 | `scripts/experiments/scene_signals.py` | **场景聚合信号法基线**（无剧本）：窗口级 `setting_break`（左右各 5 片段画面分布）+ 窗口级 `participant_break`（出场人脸簇集合 Jaccard）− 0.5×`shot_continuity`（仅负向）。`0015` 实测最优 F1 ≈ 0.65（低于剧本法 0.86）；`shot_continuity > 0.9` 的 4 个相邻对里 0 个是真边界（印证「镜头切换 ≠ 换场」）。用于回答「没有剧本时能做到多少」 |
+| `scripts/experiments/script_inventory.py` | **剧本清单与可读性体检**（计划 §12.25）：`coverage` 把 `data/context/cs2_video/transcripts/*.txt` 与可进第 2 层的家族对齐（精确 → 最长包含 → 1 字差异近似，用于识别站点规避写法如「药→Y」），输出「谁有剧本 / 谁没有（标注电影/电视剧）」；`readability` 用**多套场次标记模式**（`N 地点 内 日` / `N、内景 地点 日` / `N-1.` 子场次 / `N 序`）+ 噪声过滤（公众号广告、页码、`■`）+ **折行拼接**做最佳努力解析，报告对白数/场次数/说话人数/噪声行。实测 16 份全部 UTF-8 可解析 |
+| `docs/reports/cs2-source-identify-prompts.md` | 网页端 AI（带联网搜索）来源识别**提示词**（单片段版 + 批量版）：强制先检索、区分「画面所见 / 外部资料」、说话人必须由「这张脸是谁」判定、证据不足则弃权，输出与 `context.json` 对齐的 JSON + 证据链；含跨模型评估口径（出处正确率 / 说话人正确率 / 弃权率与误答率分开统计） |
+| `scripts/experiments/script_pipeline.py` | **§12.19 四步流水线端到端实验**（计划 §12.26）：`build`（②人脸簇用剧本说话人命名 + ③单调对齐定位场次与带说话人标签的剧本对白）→ `traits`（④′ 每角色一次调用产出稳定 traits）→ `emotion`（④ 每场次一次调用产出 `current_emotion`，支持 `--reuse` 不重复花钱）→ `evaluate`（对人工真值算角色正确率，并与 `data/raw` 的 P5 旧结果对照）。`0015` 实测：角色 **39/41 = 95%**（P5 为 49%）、场次边界 **P94%/R75%**、`validate_context` **41/41**、成本 **≈¥0.013/家族**；冲突消解采用「人脸簇名（聚合证据）优先于剧本直配」，命名阈值 0.45 |
+| `data/context/cs2_video/human_role_grouping.json` | 用户人工标注的 `0015` **逐片段角色归属**（8 角色 / 41 片段），用于评估四步流水线的说话人准确率 |
 | `data/context/cs2_video/human_scene_grouping.json` | 用户人工整理的 `0015` **同一场景分组真值**（41 片段 → 21 组），供两种场景聚合方案同口径评测 |
 | `docs/plans/emotiontalk-import-plan.md` | EmotionTalk 导入实现计划 + 9 项决议（E-1…E-9）；ADR 0006 见 docs/architecture/ADR.md |
 | `docs/plans/cn-cvs-import-plan.md` | CN-CVS/Speech 导入实现计划 + 12 项决议（N-1…N-12，✅ 已实施 2026-09-14）；含选人规则、raw 契约映射、集中清单 schema 与实施记录 |
