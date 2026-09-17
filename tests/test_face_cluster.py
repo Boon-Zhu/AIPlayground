@@ -572,6 +572,44 @@ def test_run_cluster_缺缓存时跳过(tmp_path: Path):
     assert entries == {}
 
 
+def test_run_cluster_不覆盖其它家族(tmp_path: Path):
+    """⛔ 回归：按子集处理时禁止整文件覆盖（2026-09-16 真实事故）。"""
+    out_root = tmp_path / "out"
+    out_root.mkdir(parents=True)
+    (out_root / fc.CLUSTER_JSON_FILENAME).write_text(
+        json.dumps({"cs2_video_0001": {"n_clusters": 3}}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    (out_root / fc.CLUSTER_REPORT_FILENAME).write_text(
+        json.dumps({"cs2_video_0001": {"n_clusters": 3}}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    family = fc.FamilyEmbeddings(
+        "cs2_video_0002", (_face("cs2_video_0002_0001", _unit(1)),), ()
+    )
+    fc.save_embeddings(out_root / fc.EMBEDDINGS_DIRNAME / "cs2_video_0002.npz", family)
+    entries = fc.run_cluster(
+        ["cs2_video_0002"],
+        cfg=_cfg(),
+        out_root=out_root,
+        cos_threshold=0.4,
+        write_montages=False,
+    )
+    assert set(entries) == {"cs2_video_0001", "cs2_video_0002"}
+    assert entries["cs2_video_0001"] == {"n_clusters": 3}
+    payload = json.loads((out_root / fc.CLUSTER_JSON_FILENAME).read_text("utf-8"))
+    assert set(payload) == {"cs2_video_0001", "cs2_video_0002"}
+    report = json.loads((out_root / fc.CLUSTER_REPORT_FILENAME).read_text("utf-8"))
+    assert set(report) == {"cs2_video_0001", "cs2_video_0002"}
+
+
+def test_merge_json_保留既有键(tmp_path: Path):
+    path = tmp_path / "x.json"
+    fc.merge_json(path, {"a": 1})
+    fc.merge_json(path, {"b": 2})
+    assert json.loads(path.read_text("utf-8")) == {"a": 1, "b": 2}
+
+
 def test_run_evaluate_扫描多阈值(tmp_path: Path):
     out_root = tmp_path / "out"
     base = _unit(51, 64)

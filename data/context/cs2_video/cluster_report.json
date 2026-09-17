@@ -1,4 +1,32 @@
 {
+  "cs2_video_0047": {
+    "n_clips": 89,
+    "n_embedded": 89,
+    "n_clusters": 15,
+    "cluster_sizes": [
+      39,
+      16,
+      10,
+      7,
+      3,
+      2,
+      2,
+      2,
+      2,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "variants": {
+      "full": 77,
+      "letterbox": 1,
+      "tile": 11
+    },
+    "unembedded_clips": []
+  },
   "cs2_video_0014": {
     "n_clips": 33,
     "n_embedded": 33,

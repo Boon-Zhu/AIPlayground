@@ -798,6 +798,27 @@ def load_labels(path: Path) -> dict[str, dict[str, str]]:
     return {str(family): dict(items) for family, items in payload.items()}
 
 
+def merge_json(path: Path, updates: dict[str, Any]) -> dict[str, Any]:
+    """按家族**合并**写回 JSON，绝不整文件覆盖。
+
+    为什么：`cluster` 可能只处理一个家族（`--families`），而产物文件是**全家族共用**的。
+    2026-09-13 `verify` 已犯过同类事故（61 条记录被子集冲成 8 条），
+    2026-09-16 `run_cluster` 又踩了一次（0047 覆盖掉 0014/0002/0015）。凡是「按子集处理」
+    的步骤，写回磁盘都必须走本函数。
+    """
+    existing: dict[str, Any] = {}
+    if path.is_file():
+        loaded = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(loaded, dict):
+            existing = loaded
+    existing.update(updates)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(existing, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    return existing
+
+
 def run_embed(
     family_ids: Sequence[str],
     *,
@@ -912,13 +933,9 @@ def run_cluster(
             len(family.faces),
             len(family.unembedded),
         )
-    (out_root / CLUSTER_JSON_FILENAME).write_text(
-        json.dumps(entries, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-    )
-    (out_root / CLUSTER_REPORT_FILENAME).write_text(
-        json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-    )
-    return entries
+    merged = merge_json(out_root / CLUSTER_JSON_FILENAME, entries)
+    merge_json(out_root / CLUSTER_REPORT_FILENAME, report)
+    return merged
 
 
 def run_evaluate(

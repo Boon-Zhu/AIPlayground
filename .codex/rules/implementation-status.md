@@ -53,6 +53,9 @@
 | `src/data/face_cluster.py` | cs2_video **身份聚类**（计划 §12.19/§12.20：替代被否决的「文本推断说话人」路线，身份 = 聚类（自动）+ 命名（人工））：`embed`（抽帧 → 复用 blendshape 的「整帧→裁黑边→横向分块」级联检测 → 取**像素面积最大**人脸 → 5 点对齐 ArcFace 模板 → 512 维嵌入，落 `embeddings/{family}.npz`）；`cluster`（自实现平均链接层次聚类 + 余弦阈值，语义与 sklearn `AgglomerativeClustering(average, cosine, distance_threshold)` 逐点一致 → `character_clusters.json`（`name` 留空待人工填）+ 簇人脸拼图 `clusters/{family}/cluster_NN.jpg` + `cluster_report.json`）；`evaluate`（多阈值扫：混人簇/碎片化/命名后上限）；创建 onnxruntime 会话前置 `ORT_DISABLE_TELEMETRY=1`（否则进程 CWD 会生成 `:memory:.ses`） |
 | `tests/test_face_cluster.py` | 37 项测试（抽帧下标/5 点像素坐标/像素面积/对齐输出尺寸/级联检测四种路径（整帧、裁黑边、分块、全失败）/ArcFace 归一化/遥测关闭回归/`embed_clip` 取最大脸与无脸返回 None/视频缺失报错/npz 缓存往返与空家族/片段目录排序/余弦距离矩阵/平均链接合并与阈值单调性与边界/**与 sklearn 划分一致**/簇排序/评估（零混人、混人计数、碎片化、未知折叠、未标注忽略）/标注文件读取/拼图尺寸与空输入报错/`run_embed` 缓存命中/`run_cluster` 产物/`run_evaluate` 多阈值/CLI） |
 | `docs/plans/ch-sims-import-plan.md` | CH-SIMS v2 导入实现计划 + 9 项决议（C-1…C-9）；ADR 0005 见 docs/architecture/ADR.md |
+| `scripts/experiments/script_match.py` | **剧本对齐实验**（计划 §12.24）：解析剧本（`N 地点 内/外 日/夜` + `角色：台词`）→ 与片段台词做**单调 DP 对齐**（片段顺序 = 剧本顺序；只有相似度 ≥ 阈值才允许匹配）→ 输出每片段的**说话人 + 场次 + 前后对白**；说话人标签按「卡司 + 剧本名册」前缀归一（卡司含 `演员（角色）`/`角色（演员）` 两种顺序）；`eval` 与人工场景真值比对边界 P/R。`0015` 实测：匹配 29/41=71%、平均分 0.884、边界 **P94%/R80%** |
+| `scripts/experiments/scene_signals.py` | **场景聚合信号法基线**（无剧本）：窗口级 `setting_break`（左右各 5 片段画面分布）+ 窗口级 `participant_break`（出场人脸簇集合 Jaccard）− 0.5×`shot_continuity`（仅负向）。`0015` 实测最优 F1 ≈ 0.65（低于剧本法 0.86）；`shot_continuity > 0.9` 的 4 个相邻对里 0 个是真边界（印证「镜头切换 ≠ 换场」）。用于回答「没有剧本时能做到多少」 |
+| `data/context/cs2_video/human_scene_grouping.json` | 用户人工整理的 `0015` **同一场景分组真值**（41 片段 → 21 组），供两种场景聚合方案同口径评测 |
 | `docs/plans/emotiontalk-import-plan.md` | EmotionTalk 导入实现计划 + 9 项决议（E-1…E-9）；ADR 0006 见 docs/architecture/ADR.md |
 | `docs/plans/cn-cvs-import-plan.md` | CN-CVS/Speech 导入实现计划 + 12 项决议（N-1…N-12，✅ 已实施 2026-09-14）；含选人规则、raw 契约映射、集中清单 schema 与实施记录 |
 | `configs/config.yaml` | Hydra 入口，引用 model/data/pipeline/training |
@@ -96,4 +99,4 @@
 4. ~~训练脚本~~（损失函数、评估指标、训练循环）✅
 5. **推理 API + 后处理**
 
-### 测试总计：451 项（`pytest tests/ -q` 实测 2026-09-15；增量：CN-CVS 导入器 27 项 + preprocess 空转写 warn/skip 2 项 → 404 项（09-14）→ blendshape 检测前预处理 10 项 → 414 项 → `face_cluster` 37 项 → 451 项）
+### 测试总计：453 项（`pytest tests/ -q` 实测 2026-09-16；增量：CN-CVS 导入器 27 项 + preprocess 空转写 warn/skip 2 项 → 404 项（09-14）→ blendshape 检测前预处理 10 项 → 414 项 → `face_cluster` 39 项（含 `merge_json` 合并写回 2 项回归）→ 453 项）
