@@ -116,6 +116,25 @@ face_cluster:
   montage_tile_px: 160                # 簇拼图单格边长
   montage_columns: 8                  # 簇拼图每行格数
 
+script_context:
+  # 剧本驱动的背景上下文生成（docs/plans/cs2-context-generation-plan.md §12.19 四步 / §12.26/§12.27）
+  # ① 剧本 → ② 人脸簇用剧本说话人命名 → ③ 台词↔剧本行单调对齐定位场次 → ④⁰场次情节概述 + ④情绪 + ④′角色 traits
+  raw_root: "data/raw"
+  context_root: "data/context/cs2_video"                 # 共享产物（家族分类 / 人脸簇 / 人工真值）
+  output_root: "data/context/cs2_video/script_context"   # 本模块产物（不写 data/raw，避免覆盖 P5 旧产物）
+  script_dir: "data/context/cs2_video/transcripts"       # 第三方整理剧本（不入 git，见 §12.25）
+  align_threshold: 0.45      # 对齐阈值：相似度 ≥ 该值才允许片段↔剧本行匹配
+  naming_threshold: 0.45     # 给簇命名时允许的最低匹配分（比对齐更严会整簇丢名，见 §12.26）
+  naming_consistency: 0.6    # 簇内多数名占比下限，低于该值该簇不命名
+  prefer: "cluster"          # 角色名冲突（人脸簇名 vs 剧本直配）时听谁的；簇名是多片段聚合证据
+  summary:
+    max_script_chars: 3000   # 场次原文截断长度（情节概述输入）
+    max_tokens: 1024
+  traits:
+    max_tokens: 512
+  emotion:
+    max_tokens: 2048         # 一个场次内多个片段的情绪标注
+
 preprocess:
   # 输入/输出
   input_dir: "data/raw"

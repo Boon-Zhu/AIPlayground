@@ -1117,3 +1117,41 @@ MediaPipe 会把整帧缩放到很小，人脸随之丢失 → 表现为「整�
 **当前稳态成本（`0015`，40 次调用）**：场次概述 17 + 角色 traits 6 + 情绪 17，
 输入 23,589 / 输出 5,513 tokens ≈ **¥0.046/家族**（空闲段）；16 个有剧本家族合计 ≈ ¥0.74。
 `validate_context` 仍 **41/41 通过**。
+
+### 12.28 三处解析器合并产品化（2026-09-17）
+
+按用户要求把 `scripts/experiments/` 下**三份各自实现的解析器**
+（`script_inventory` / `script_match` / `script_pipeline`）合并进 `src/data/`，
+实验脚本已删除，只保留无剧本兜底的 `scene_signals.py`。
+
+**新模块（唯一权威实现）**
+
+| 模块 | 职责 |
+|---|---|
+| `src/data/script_parse.py` | 纯解析：场次标记（4 套模式）、折行拼接、噪声与署名行过滤、说话人归一（名册前缀匹配）、卡司解析（两种顺序）、剧本↔家族匹配（精确/包含/1 字差异）、整场原文块 |
+| `src/data/script_context.py` | 编排：`plan`（②簇命名 + ③单调对齐）→ `summary`（④⁰情节概述）→ `traits`（④′角色级）→ `emotion`（④情绪）→ 组装 + `validate_context` 校验；子命令 `coverage/plan/summary/traits/emotion/validate/evaluate` |
+| `configs/pipeline/default.yaml` | 新增 `script_context:` 节（阈值、`prefer`、各步 max_tokens、`context_root`/`output_root`/`script_dir`） |
+| `tests/test_script_parse.py`（37 项）+ `tests/test_script_context.py`（31 项） | 全部离线（LLM 步骤注入假后端） |
+
+**合并过程中定位并修掉的 4 个行为差异**（都有普遍性）
+
+1. **「左半含动作词」的对白行不能整行丢弃**：早期实现把它当动作行丢掉 → 被折行逻辑
+   粘进上一句，稀释文本，`0015` 匹配数 29 → 26。改为**保留该行**、只把说话人交给归一化处理。
+2. **`思诺笑着` 这类标签要先归一、不要提前清空**：我曾按「含动作词 → 说话人置空」处理，
+   结果连合法标签一起丢掉，簇命名少一票、整簇丢名（`0015` 角色准确率 95% → 88%）。
+3. **名册要包含重复出现的单字角色名**：`李` 是角色名，但按「2–4 字」门槛被排除，
+   同样导致整簇丢名；现规则为「2–4 字，或单字且出现 ≥2 次」。
+4. **对话上下文按「±2 句对白」而不是「±2 个剧本条目」**：动作行混进窗口后真正的对白变少
+   （实测 12 个文件标签数 73 → 60）；现按契约取「匹配行 + 前后各至多 2 句带角色名的对白」。
+
+**一致性验证（与实验产出对齐）**
+
+- `plan` 阶段：41 片段 × 字段（speaker / speaker_source / scene_id / context_source）与实验**逐字段零差异**；
+  角色准确率复现 **39/41 = 95%**，场次边界 **P94% / R75%**，`character_clusters` 命名与实验完全一致。
+- 组装阶段：复用实验保存的 LLM 返回（`--reuse`，零 API 成本）→ 29/41 与实验**逐字节一致**，
+  其余 12 个仅 `dialogue_context` 更丰富（上述第 4 条改进），`current_line`/`character_overview` 全部一致。
+- 生产 CLI 全链路：`plan → emotion --reuse → validate → evaluate` 跑通，校验 **41/41**、失败 0。
+
+**产物位置**：`data/context/cs2_video/script_context/`（`coverage.json` / `plan_*.json` /
+`summary_*.json` / `traits_*.json` / `emotion_*.json` / `contexts/{family}/{clip}.json` / `usage_*.json`）。
+**仍然不写 `data/raw`**：是否用新产物覆盖 P5 的旧 `context.json` 待用户决定。
