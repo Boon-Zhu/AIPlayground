@@ -119,6 +119,7 @@ SPEAKER_LINE_STOPWORDS = frozenset(
 )
 CLEAN_FOR_MATCH = re.compile(r"[\s，。？！、,.?!;；:：“”\"'（）()~—\-【】…《》]+")
 PARENTHETICAL = re.compile(r"[（(][^）)]*[）)]")
+PARENTHETICAL_LEADING = re.compile(r"^[（(][^）)]*[）)]\s*")
 
 
 class ScriptParseError(Exception):
@@ -230,19 +231,31 @@ def is_dialogue(line: str) -> re.Match[str] | None:
     match = DIALOGUE.match(line)
     if not match:
         return None
-    if PARENTHETICAL.sub("", match.group(1)).strip() in CREDIT_LABELS:
+    if dialogue_speaker(match) in CREDIT_LABELS:
         return None  # 「编剧：陈思诚」这类署名不是对白
     return match
 
 
 def dialogue_speaker(match: re.Match[str]) -> str:
-    """从对白匹配里取说话人标签（去掉括号补充说明，不做动作词过滤）。
+    """从对白匹配里取说话人标签（先剥行首括号，再去括号补充说明）。
 
     刻意**不**在这里按动作词丢弃：`思诺笑着`、`唐仁对着秦风说` 这类标签的动作部分
     由 :func:`normalize_speaker` 按名册做前缀归一来处理；提前丢弃会连合法标签
     （`思诺笑着` → 思诺）一起丢掉，实测会让簇命名少一票、整簇丢名。
+
+    三种左半要分清（真实剧本里都出现过）：
+
+    - `唐仁：…` → 说话人 `唐仁`；
+    - `（回到病房）唐仁：…` → **剥掉行首括号**后仍是 `唐仁`（不能整行丢掉，会丢真台词）；
+    - `（OS）：…` / `（整理者/来源：…）` → 行首括号内就是注释，剥完为空 →
+      返回空串（该行**仍保留**为「无说话人」的对白，供对齐使用，但不参与角色命名）。
     """
-    return PARENTHETICAL.sub("", match.group(1)).strip()
+    left = match.group(1).strip()
+    if left.startswith(("（", "(")):
+        if "）" not in left and ")" not in left:
+            return ""  # 括号没闭合：整段左半都是注释
+        left = PARENTHETICAL_LEADING.sub("", left).strip()
+    return PARENTHETICAL.sub("", left).strip()
 
 
 # ---------------------------------------------------------------------------
@@ -311,11 +324,18 @@ def _parse_colon_script(text: str, *, join_wrapped: bool) -> list[ScriptLine]:
         match = is_dialogue(line)
         if match:
             flush()
+            # 台词里的**行内动作前缀**（`（翻看病历）等护士通知`）剥掉：
+            # ASR 台词里不会有这些括号内容，留着会拉低相似度。
+            body = re.sub(r"^[（(][^）)]*[）)]\s*", "", match.group(2).strip())
+            # 剥完可能残留一个冒号（`同学 D：（东北口音）：冲动。` / 剧本手误 `女粉丝：：…`）
+            body = re.sub(r"^[：:]\s*", "", body)
+            if not body:
+                continue
             pending = {
                 "scene_id": scene_id,
                 "scene_header": header,
                 "speaker": dialogue_speaker(match),
-                "text": match.group(2).strip(),
+                "text": body,
             }
             continue
         if join_wrapped and pending is not None:
@@ -550,6 +570,69 @@ def find_script(script_dir: Path, source: str) -> tuple[Path | None, str]:
         ):
             return path, "fuzzy"
     return None, "none"
+
+
+def assign_scripts(
+    families: dict[str, str],
+    script_dir: Path,
+    *,
+    overrides: dict[str, str] | None = None,
+) -> dict[str, tuple[Path, str]]:
+    """把剧本**全局**分配给家族，返回 ``{family: (路径, 匹配方式)}``。
+
+    为什么不能逐个家族贪心：`电视剧《致青春》`（2016）与
+    `电影《致我们终将逝去的青春》`（2013）共用同一个原著名，
+    `致青春.txt`（其实是**电影**剧本，导演赵薇）会被「包含匹配」先分给电视剧家族，
+    导致电影家族反而拿不到剧本（实测电视剧对齐率 11%、电影 95%）。
+
+    规则：候选按 **精确 > 最长包含 > 1 字差异** 排序，贪心分配；
+    **一个剧本只给一个家族、一个家族只要一个剧本**。
+
+    ``overrides``（``{family: 剧本文件名}``）优先于自动匹配
+    —— 用于修正「同名不同版本」这类靠标题无法判断的情况
+    （真实案例：`致青春.txt` 其实是**电影**版剧本，而家族里同时有
+    电视剧《致青春》（0013）与电影《致我们终将逝去的青春》（0060））。
+    """
+    inventory: list[tuple[str, Path]] = []
+    for path in sorted(script_dir.glob("*.txt")):
+        inventory.append((normalize_title(path.name.removesuffix(".txt")), path))
+
+    candidates: list[tuple[int, int, str, Path, str]] = []
+    for family, source in sorted(families.items()):
+        target = normalize_title(script_title_of(source))
+        for title, path in inventory:
+            if not title or not target:
+                continue
+            if title == target:
+                candidates.append((2, len(title), family, path, "exact"))
+            elif title in target or target in title:
+                candidates.append(
+                    (1, min(len(title), len(target)), family, path, "partial")
+                )
+            elif (
+                len(title) == len(target)
+                and sum(
+                    left != right for left, right in zip(title, target, strict=False)
+                )
+                <= 1
+            ):
+                candidates.append((0, len(title), family, path, "fuzzy"))
+
+    assigned: dict[str, tuple[Path, str]] = {}
+    used_paths: set[Path] = set()
+    for family, file_name in (overrides or {}).items():
+        path = script_dir / file_name
+        if path.is_file():
+            assigned[family] = (path, "override")
+            used_paths.add(path)
+    for tier, score, family, path, how in sorted(
+        candidates, key=lambda item: (-item[0], -item[1], item[2], str(item[3]))
+    ):
+        if family in assigned or path in used_paths:
+            continue
+        assigned[family] = (path, how)
+        used_paths.add(path)
+    return assigned
 
 
 def dialogue_counter(lines: list[ScriptLine]) -> Counter[str]:

@@ -49,9 +49,9 @@ from omegaconf import DictConfig, OmegaConf
 
 from src.data.script_parse import (
     ScriptLine,
+    assign_scripts,
     ScriptParseError,
     cast_names_from_record,
-    find_script,
     normalize_speaker,
     parse_script,
     scene_blocks,
@@ -66,6 +66,7 @@ COVERAGE_FILENAME = "coverage.json"
 CLASSIFICATION_FILENAME = "family_classification.json"
 CLUSTERS_FILENAME = "character_clusters.json"
 ROLE_TRUTH_FILENAME = "human_role_grouping.json"
+SCRIPT_OVERRIDES_FILENAME = "script_overrides.json"
 SCENE_TRUTH_FILENAME = "human_scene_grouping.json"
 CONTEXTS_DIRNAME = "contexts"
 TRANSCRIPT_FILENAME = "transcript.txt"
@@ -309,12 +310,23 @@ def build_coverage(
     （真实例子：`白鸟朝凤.txt` 被 1 字差异规则匹配到 0030《百鸟朝凤》，
     但内容是「百鸟村/啾啾/柳绸」，与陶泽如/焦三爷毫无关系）。
     """
+    eligible = {
+        family_id: str(record.get("source") or "")
+        for family_id, record in sorted(records.items())
+        if not record.get("deferred")
+    }
+    overrides = read_json(script_dir.parent / SCRIPT_OVERRIDES_FILENAME)
+    assignment = assign_scripts(
+        eligible,
+        script_dir,
+        overrides=overrides if isinstance(overrides, dict) else None,
+    )
     rows: list[dict[str, Any]] = []
     for family_id, record in sorted(records.items()):
         if record.get("deferred"):
             continue
         source = str(record.get("source") or "")
-        path, how = find_script(script_dir, source)
+        path, how = assignment.get(family_id, (None, "none"))
         health: dict[str, Any] = {}
         if path is not None:
             try:
@@ -700,6 +712,60 @@ def label_emotions(
             temperature=temperature,
             usage_log=usage_log,
         )
+
+        # 缺口重试：模型偶尔漏键（只返回该场部分片段）或整场返回不可解析；
+        # 缺失的片段单独再要一次，避免整段产出报废（实测 22 家族里有 4 个家族命中）。
+        def needs_retry(item: dict[str, Any]) -> bool:
+            """该片段是否缺字段：缺情绪，或（说话人未知名时）缺 traits。
+
+            `unknown` 角色的 traits 走片段级兜底（角色级 traits 只覆盖具名角色），
+            因此要一起判缺失，否则会写出过不了 QA 门的 `context.json`
+            （实测 `0040_0037` 就是这种情况）。
+            """
+            label = parsed.get(item["clip_id"][-4:]) or {}
+            if not label.get("current_emotion"):
+                return True
+            return item["speaker"] == "unknown" and not label.get("traits")
+
+        missing = [item for item in items if needs_retry(item)]
+        if missing:
+            retry_lines = "\n".join(
+                f"- [{item['clip_id'][-4:]}] {item['speaker']}：{item['current_line']}"
+                for item in missing
+            )
+            retry_prompt = (
+                "下面是同一场戏里**需要补标**的片段。请只针对这些片段输出 JSON。\n\n"
+                f"场次：{header}\n"
+                f"{plot_block}"
+                f"需要补标的片段：\n{retry_lines}\n\n"
+                "要求：\n"
+                "1. 每个片段都要有 `current_emotion`（写**说话人本人**说这句话时的情绪，"
+                "不要复述事件、不要写对方的情绪）；\n"
+                "2. 说话人显示为 `unknown` 的片段，**必须**额外给 2–4 个 `traits`；\n"
+                '3. 只输出 JSON：{"片段号": {"current_emotion": "...", "traits": ["仅未知名时给"]}}'
+            )
+            extra = _complete_json(
+                backend,
+                retry_prompt,
+                max_tokens=max_tokens,
+                temperature=temperature,
+                usage_log=usage_log,
+            )
+            for key, value in extra.items():
+                current = parsed.get(key)
+                if not isinstance(current, dict):
+                    parsed[key] = value
+                    continue
+                # 逐字段补齐：已有情绪但缺 traits 的片段也要吃到重试结果
+                for field, field_value in (value or {}).items():
+                    if not current.get(field):
+                        current[field] = field_value
+            logger.info(
+                "场次 %s：%d 个片段补标重试 → 新增 %d 条",
+                scene_id,
+                len(missing),
+                len(extra),
+            )
         results[scene_id] = {
             "scene_header": header,
             "n_clips": len(items),
@@ -814,18 +880,27 @@ def evaluate_plan(
         raise ScriptContextError(f"缺少角色真值文件: {role_truth_path}")
     truth = json.loads(role_truth_path.read_text(encoding="utf-8"))
     family = str(plan["family_id"])
-    role_of = {
-        f"{family}_{clip}": role
-        for role, clips in truth["roles"].items()
-        for clip in clips
-    }
+    # 真值文件支持多家族（`families`），也兼容单家族旧格式（`roles`）
+    per_family = truth.get("families") or {family: truth.get("roles") or {}}
+    roles = per_family.get(family) or {}
     predicted = {clip: str(item["speaker"]) for clip, item in plan["plan"].items()}
-    labeled = [clip for clip in predicted if clip in role_of]
+    role_of = {
+        f"{family}_{clip}": role for role, clips in roles.items() for clip in clips
+    }
+    # `未知N` = 用户未能确认身份 → 按「未指定」处理，不计入准确率分母
+    # （否则我们诚实的 `unknown` 会被算成错误，反而鼓励模型瞎猜）
+    unspecified = {
+        clip for clip, role in role_of.items() if str(role).startswith("未知")
+    }
+    labeled = [
+        clip for clip in predicted if clip in role_of and clip not in unspecified
+    ]
     correct = [clip for clip in labeled if predicted[clip] == role_of[clip]]
     result: dict[str, Any] = {
         "n_clips": len(predicted),
         "n_named": sum(1 for name in predicted.values() if name != "unknown"),
         "n_labeled": len(labeled),
+        "n_unspecified": len(unspecified & set(predicted)),
         "n_correct": len(correct),
         "accuracy": len(correct) / max(len(labeled), 1),
         "by_source": {},
@@ -899,14 +974,6 @@ def read_json(path: Path) -> Any:
 
 def _families_with_scripts(coverage: list[dict[str, Any]]) -> list[str]:
     return [str(row["family"]) for row in coverage if row["script_file"]]
-
-
-def _resolve_script(script_dir: Path, source: str) -> Path:
-    path, how = find_script(script_dir, source)
-    if path is None:
-        raise ScriptContextError(f"未找到剧本: {source}")
-    logger.info("剧本匹配（%s）: %s ← %s", how, path.name, source)
-    return path
 
 
 def _build_backend() -> Any:
@@ -1019,6 +1086,11 @@ def main() -> None:
 
     records = read_classification(context_root)
     coverage = build_coverage(records, script_dir)
+    script_by_family = {
+        str(row["family"]): script_dir / str(row["script_file"])
+        for row in coverage
+        if row["script_file"]
+    }
     write_json(out_root / COVERAGE_FILENAME, coverage)
 
     if args.command == "coverage":
@@ -1065,11 +1137,12 @@ def main() -> None:
             logger.warning("%s: 不在分类清单里，跳过", family_id)
             continue
         plan_path = out_root / f"plan_{family_id}.json"
-        script_path: Path | None = None
-        if args.command in ("plan", "summary") or not plan_path.is_file() or args.force:
-            script_path = _resolve_script(script_dir, str(record.get("source") or ""))
+        script_path = script_by_family.get(family_id)
+        if script_path is None:
+            logger.error("%s: 没有可用剧本（全局分配未命中），跳过", family_id)
+            skipped.append({"family": family_id, "reason": "没有可用剧本"})
+            continue
         if args.command in ("plan",) or not plan_path.is_file() or args.force:
-            assert script_path is not None
             clips = scan_clips(raw_root, family_id)
             script_lines = parse_script(script_path)
             plan = build_plan(
@@ -1139,10 +1212,6 @@ def main() -> None:
             continue
 
         if args.command == "summary":
-            if script_path is None:
-                script_path = _resolve_script(
-                    script_dir, str(record.get("source") or "")
-                )
             blocks, headers = scene_blocks(script_path)
             if args.force or not (out_root / f"summary_{family_id}.json").is_file():
                 summaries, usage = summarize_scenes(

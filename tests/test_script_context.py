@@ -88,6 +88,14 @@ def _write_script(tmp_path: Path) -> Path:
     return path
 
 
+def _merge_into_one_scene(plan: dict[str, Any]) -> None:
+    """把计划里的所有片段并到一个场次（便于按「每场一次调用」断言调用次数）。"""
+    header = plan["plan"]["f_0001"]["scene_header"]
+    for item in plan["plan"].values():
+        item["scene_id"] = 1
+        item["scene_header"] = header
+
+
 def _plan(tmp_path: Path, **kwargs: object) -> dict[str, Any]:
     script_path = _write_script(tmp_path)
     clips = [
@@ -337,6 +345,57 @@ def test_情绪标注_未知名片段才给traits(tmp_path: Path):
     assert emotions["1"]["labels"]["0001"]["traits"] == ["怯场"]
 
 
+def test_情绪标注_缺口自动重试(tmp_path: Path):
+    """⛔ 回归：模型偶尔漏键或整场返回不可解析（实测 22 家族里 4 个家族命中），
+    缺失片段要单独再要一次，而不是留空导致校验失败。"""
+    plan = _plan(tmp_path)
+    _merge_into_one_scene(plan)
+    # 第一次只返回 0002，漏了 0001；第二次（重试）补上 0001
+    backend = FakeBackend(
+        [
+            {"0002": {"current_emotion": "迟疑"}},
+            {"0001": {"current_emotion": "审视"}},
+        ]
+    )
+    emotions, usage = label_emotions(plan, {}, backend=backend)
+    labels = emotions["1"]["labels"]
+    assert labels["0001"]["current_emotion"] == "审视"
+    assert labels["0002"]["current_emotion"] == "迟疑"
+    assert len(backend.prompts) == 2  # 一次正常 + 一次补标
+    assert "补标" in backend.prompts[1]
+    assert len(usage) == 2
+
+
+def test_情绪标注_无缺口时不重试(tmp_path: Path):
+    plan = _plan(tmp_path)
+    _merge_into_one_scene(plan)
+    backend = FakeBackend(
+        [{"0001": {"current_emotion": "审视"}, "0002": {"current_emotion": "迟疑"}}]
+    )
+    label_emotions(plan, {}, backend=backend)
+    assert len(backend.prompts) == 1
+
+
+def test_情绪标注_未知名缺traits也触发重试(tmp_path: Path):
+    """⛔ 回归：`unknown` 角色若只返回情绪、没给片段级 traits，会写出过不了 QA 门的
+    `context.json`（实测 `0040_0037`）。"""
+    plan = _plan(tmp_path)
+    _merge_into_one_scene(plan)
+    plan["plan"]["f_0001"]["speaker"] = "unknown"
+    backend = FakeBackend(
+        [
+            {
+                "0001": {"current_emotion": "窘迫"},
+                "0002": {"current_emotion": "迟疑"},
+            },
+            {"0001": {"current_emotion": "窘迫", "traits": ["示弱", "急切"]}},
+        ]
+    )
+    emotions, _ = label_emotions(plan, {}, backend=backend)
+    assert emotions["1"]["labels"]["0001"]["traits"] == ["示弱", "急切"]
+    assert len(backend.prompts) == 2
+
+
 # ---------------------------------------------------------------------------
 # 组装与校验
 # ---------------------------------------------------------------------------
@@ -522,6 +581,32 @@ def test_预检_健康计划通过(tmp_path: Path):
     plan = _plan(tmp_path)
     assert plan_health_warning(plan, min_match_ratio=0.3) is None
     assert plan_health_warning({"n_clips": 0, "n_matched": 0}, min_match_ratio=0.3)
+
+
+def test_评估_多家族真值与未指定身份(tmp_path: Path):
+    """真值文件可含多个家族；`未知N` 按「未指定」处理，不计入准确率分母。"""
+    plan = _plan(tmp_path)
+    plan["family_id"] = "f"
+    truth = tmp_path / "roles.json"
+    truth.write_text(
+        json.dumps(
+            {
+                "families": {
+                    "other": {"占位": ["0001"]},
+                    "f": {"男考官": ["0001"], "未知1": ["0002"], "秦风": ["0003"]},
+                }
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    plan["plan"]["f_0002"] = dict(plan["plan"]["f_0002"], speaker="unknown")
+    result = evaluate_plan(plan, role_truth_path=truth)
+    # 0001 对、0002 未指定被排除、0003 不在计划里
+    assert result["n_labeled"] == 1
+    assert result["n_correct"] == 1
+    assert result["n_unspecified"] == 1
+    assert result["accuracy"] == pytest.approx(1.0)
 
 
 def test_计划字段完整性(tmp_path: Path):

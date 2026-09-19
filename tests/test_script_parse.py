@@ -11,6 +11,7 @@ import pytest
 
 from src.data.script_parse import (
     ScriptParseError,
+    assign_scripts,
     cast_names_from_record,
     char_bigrams,
     dialogue_counter,
@@ -207,6 +208,37 @@ def test_解析_同行格式仍走原路径(tmp_path: Path):
     assert [line.speaker for line in lines] == ["男考官", "女考官", "奶奶", "秦风"]
 
 
+def test_解析_行首动作前缀不丢台词(tmp_path: Path):
+    """⛔ 回归：`（回到病房）唐仁：台词` 曾因「左半以括号开头」被整行丢弃（丢 8 行真台词）。"""
+    text = "1 病房 内 日\n\n（回到病房）唐仁：我知道凶手是谁了。\n"
+    lines = parse_script(_write(tmp_path, text))
+    assert len(lines) == 1
+    assert lines[0].speaker == "唐仁"
+    assert lines[0].text == "我知道凶手是谁了。"
+
+
+def test_解析_台词内动作前缀与残留冒号(tmp_path: Path):
+    text = "1 教室 内 日\n\n同学 D：（东北口音）：冲动。\n\n女粉丝：：我该回家了。\n"
+    lines = parse_script(_write(tmp_path, text))
+    assert [line.text for line in lines] == ["冲动。", "我该回家了。"]
+
+
+def test_解析_无说话人的注释行保留为对白(tmp_path: Path):
+    """`（OS）：注意，车内还有人质` —— 行首括号内是注释，说话人未知，但**文本仍要保留**供对齐。"""
+    text = "1 车内 内 夜\n\n（OS）：注意，车内还有两名人质。\n"
+    lines = parse_script(_write(tmp_path, text))
+    assert len(lines) == 1
+    assert lines[0].speaker == ""
+    assert "人质" in lines[0].text
+    assert speaker_roster(lines) == []  # 空说话人不进名册
+
+
+def test_解析_整行括号的舞台提示被丢弃(tmp_path: Path):
+    text = "1 卧室 内 夜\n\n夏洛OS：（吉他弹唱《星晴》）\n\n夏洛：你好。\n"
+    lines = parse_script(_write(tmp_path, text))
+    assert [line.text for line in lines] == ["你好。"]
+
+
 def test_解析出场次说话人与序号(tmp_path: Path):
     lines = parse_script(_write(tmp_path, SCRIPT))
     assert [line.speaker for line in lines] == ["男考官", "女考官", "奶奶", "秦风"]
@@ -378,3 +410,43 @@ def test_剧本匹配_找不到(tmp_path: Path):
     _write(tmp_path, "1 客厅 内 日\n\n甲：台词\n", "别的片子.txt")
     path, how = find_script(tmp_path, "电影《银河补习班》(2019)")
     assert path is None and how == "none"
+
+
+def test_全局分配_精确优先于同名短名(tmp_path: Path):
+    """⛔ 回归：`致青春.txt`（其实是电影版）曾被「包含匹配」分给电视剧家族。
+
+    家族里同时有 电视剧《致青春》 与 电影《致我们终将逝去的青春》，
+    剧本文件名是短名 `致青春.txt` → 按标题会精确命中电视剧家族。
+    全局分配 + 人工覆盖表（`script_overrides.json`）修正这类同名不同版本。
+    """
+    _write(
+        tmp_path,
+        "1 室外 郊外 夜晚\n\n郑微：台词一\n\n陈孝正：台词二\n",
+        "致我们终将逝去的青春.txt",
+    )
+    families = {
+        "tv": "电视剧《致青春》（2016年剧版）",
+        "film": "电影《致我们终将逝去的青春》（2013，赵薇）",
+    }
+    assigned = assign_scripts(families, tmp_path)
+    assert assigned["film"][1] == "exact"
+    assert "tv" not in assigned  # 同一个剧本不能既给电视剧又给电影
+
+
+def test_全局分配_人工覆盖优先(tmp_path: Path):
+    _write(tmp_path, "1 室外 郊外 夜晚\n\n郑微：台词一\n", "致青春.txt")
+    families = {
+        "tv": "电视剧《致青春》（2016年剧版）",
+        "film": "电影《致我们终将逝去的青春》（2013，赵薇）",
+    }
+    assigned = assign_scripts(families, tmp_path, overrides={"film": "致青春.txt"})
+    assert assigned["film"][1] == "override"
+    assert assigned["film"][0].name == "致青春.txt"
+    assert "tv" not in assigned
+
+
+def test_全局分配_一个剧本只给一个家族(tmp_path: Path):
+    _write(tmp_path, "1 客厅 内 日\n\n甲：台词\n", "同名片.txt")
+    families = {"f1": "电影《同名片》(2000)", "f2": "电影《同名片》(2001)"}
+    assigned = assign_scripts(families, tmp_path)
+    assert len(assigned) == 1
