@@ -63,7 +63,7 @@ docs/
 | [video-splitter-plan.md](plans/video-splitter-plan.md) | 第二批：视频切分 | ✅ 完成 |
 | [preprocess-plan.md](plans/preprocess-plan.md) | 第二批：preprocess 编排器 | ✅ 完成 |
 | [preprocess-production-run-plan.md](plans/preprocess-production-run-plan.md) | 生产跑批方案（etk + cs2 video） | 进行中 |
-| [cs2-context-generation-plan.md](plans/cs2-context-generation-plan.md) | cs2_video 背景上下文生成（preprocess 前置） | v1.0（P0 已落地，全量待通知） |
+| [cs2-context-generation-plan.md](plans/cs2-context-generation-plan.md) | cs2_video 背景上下文生成（preprocess 前置） | v2.0：第 1 层 61/61；第 2 层剧本路线 22 家族 / 778 片段已产出（§十二 起为实验日志） |
 | [model-encoders-plan.md](plans/model-encoders-plan.md) | 第三批前半：Whisper / BERT-zh / 对齐层 | ✅ 完成 |
 | [fusion-model-plan.md](plans/fusion-model-plan.md) | 第三批后半：Fusion Transformer + 主模型 | ✅ 完成 |
 | [multimodal-dataset-plan.md](plans/multimodal-dataset-plan.md) | 第三批收尾：多模态 Dataset | ✅ 完成 |
