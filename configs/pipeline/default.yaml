@@ -127,6 +127,7 @@ script_context:
   naming_threshold: 0.45     # 给簇命名时允许的最低匹配分（比对齐更严会整簇丢名，见 §12.26）
   naming_consistency: 0.6    # 簇内多数名占比下限，低于该值该簇不命名
   prefer: "cluster"          # 角色名冲突（人脸簇名 vs 剧本直配）时听谁的；簇名是多片段聚合证据
+  min_match_ratio: 0.3       # 生成前预检：对齐率低于该比例则跳过（防「剧本其实是别的作品」静默降级）
   summary:
     max_script_chars: 3000   # 场次原文截断长度（情节概述输入）
     max_tokens: 1024

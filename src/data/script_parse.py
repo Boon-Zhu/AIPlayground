@@ -57,6 +57,15 @@ SCENE_PATTERNS: tuple[re.Pattern[str], ...] = (
         r"(内景|外景|内|外|日|夜|白天|凌晨|黄昏|傍晚|晨)\s*[，,]?\s*"
         r"(内景|外景|内|外|日|夜|白天)?\s*$"
     ),
+    # 1 海边外，日 / 1. 百鸟村 午 外景 / 4.饭厅 夜 内景
+    # （地点紧邻「内/外景」，时间在中间或末尾；`午`/`晨` 等也要认）
+    re.compile(
+        r"^\s*(\d+)[\.、]?\s*(\S{1,14}?)\s*(?:内景|外景)\s*$|"
+        r"^\s*(\d+)[\.、]?\s*(\S{1,14})(?:内|外)[，,]?\s*"
+        r"(日|夜|午|晨|凌晨|白天|傍晚|黄昏)\s*$|"
+        r"^\s*(\d+)[\.、]?\s*(\S{1,14}?)\s+"
+        r"(日|夜|午|晨|凌晨|白天|傍晚|黄昏)\s+(内景|外景)\s*$"
+    ),
     # 1-1. 电梯门口 内（子场次）
     re.compile(r"^\s*\d+-\d+[\.、]\s*(\S{1,14})\s*(内|外|日|夜)?\s*$"),
     # 1 序 / 3 尾声
@@ -80,6 +89,33 @@ CREDIT_LABELS = (
     "校对",
     "责编",
     "制作",
+)
+#: 「说话人独占一行」格式里的角色名行（如《流浪地球》定稿：`刘培强` 单独一行）
+NAME_LINE = re.compile(r"^[\u4e00-\u9fa5·]{2,4}$")
+#: 同一格式里的**非角色**短行（舞台提示），不能当成说话人
+SPEAKER_LINE_STOPWORDS = frozenset(
+    {
+        "乐起",
+        "倒带",
+        "出片名",
+        "片名",
+        "字幕",
+        "闪回",
+        "切至",
+        "淡入",
+        "淡出",
+        "画外音",
+        "旁白",
+        "结尾",
+        "开场",
+        "定格",
+        "闪白",
+        "画面切回",
+        "切回",
+        "镜头",
+        "特写",
+        "远景",
+    }
 )
 CLEAN_FOR_MATCH = re.compile(r"[\s，。？！、,.?!;；:：“”\"'（）()~—\-【】…《》]+")
 PARENTHETICAL = re.compile(r"[（(][^）)]*[）)]")
@@ -143,6 +179,39 @@ def is_noise(line: str) -> bool:
     return any(re.search(pattern, line) for pattern in NOISE_PATTERNS)
 
 
+def detect_speaker_line_labels(text: str, *, min_count: int = 3) -> set[str]:
+    """识别「说话人独占一行」格式（如《流浪地球》剧本定稿）里的角色名集合。
+
+    这种格式（业内常见的拍摄稿）把说话人单独写一行，台词在下一行，
+    中间还可能夹 `（动作提示）`。它与 `角色：台词` 同行格式**互斥**，
+    因此先做整体探测、再决定用哪套解析规则：
+
+    - 候选 = 2–4 个汉字、独占一行、且不是舞台提示词（乐起/倒带/淡入…）；
+    - 需**重复出现 ≥ ``min_count`` 次**（角色名会反复出现，孤立的短行多半是提示）；
+    - 且至少 2 个候选、候选行合计 ≥ 20 行，才认定整篇是这种格式
+      （避免在 `角色：台词` 剧本里误判，那些剧本的短行多为「乐起」类提示）；
+    - **且 `角色：台词` 行数不占优**：同行的对白行若已明显多于「名字独占行」，
+      说明这篇是同行格式（真实事故：`《西虹市首富》` 里有 109 行「画面切回」类提示，
+      曾让探测器误判、把 475 行对白解析成 231 行）。
+    """
+    counts: Counter[str] = Counter()
+    colon_dialogues = 0
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or is_noise(line) or scene_marker(line) is not None:
+            continue
+        if is_dialogue(line) is not None:
+            colon_dialogues += 1
+            continue
+        if NAME_LINE.match(line) and line not in SPEAKER_LINE_STOPWORDS:
+            counts[line] += 1
+    labels = {name for name, count in counts.items() if count >= min_count}
+    name_lines = sum(counts[name] for name in labels)
+    if len(labels) >= 2 and name_lines >= 20 and colon_dialogues * 2 < name_lines:
+        return labels
+    return set()
+
+
 def scene_marker(line: str) -> str | None:
     """若该行是场次标记则返回原行，否则 ``None``。"""
     for pattern in SCENE_PATTERNS:
@@ -194,6 +263,19 @@ def parse_script(path: Path, *, join_wrapped: bool = True) -> list[ScriptLine]:
     """
     if not path.is_file():
         raise ScriptParseError(f"剧本文件不存在: {path}")
+    text = path.read_text(encoding="utf-8")
+    speaker_labels = detect_speaker_line_labels(text)
+    if speaker_labels:
+        lines = _parse_speaker_line_script(
+            text, speaker_labels, join_wrapped=join_wrapped
+        )
+        if lines:
+            return lines
+    return _parse_colon_script(text, join_wrapped=join_wrapped)
+
+
+def _parse_colon_script(text: str, *, join_wrapped: bool) -> list[ScriptLine]:
+    """解析 ``角色：台词`` 同行格式（绝大多数第三方整理剧本）。"""
     lines: list[ScriptLine] = []
     scene_id: int | None = None
     header = ""
@@ -215,7 +297,7 @@ def parse_script(path: Path, *, join_wrapped: bool = True) -> list[ScriptLine]:
             )
             pending = None
 
-    for raw_line in path.read_text(encoding="utf-8").splitlines():
+    for raw_line in text.splitlines():
         line = raw_line.strip()
         if not line or is_noise(line):
             continue
@@ -243,7 +325,88 @@ def parse_script(path: Path, *, join_wrapped: bool = True) -> list[ScriptLine]:
     flush()
 
     if not lines:
-        raise ScriptParseError(f"未解析出任何对白行（格式不支持？）: {path}")
+        raise ScriptParseError("未解析出任何对白行（格式不支持？）")
+    return lines
+
+
+def _parse_speaker_line_script(
+    text: str, labels: set[str], *, join_wrapped: bool
+) -> list[ScriptLine]:
+    """解析「说话人独占一行」格式（如《流浪地球》剧本定稿）。
+
+    规则：角色名行开新的一句；纯括号行（`（有些兴奋的）`）与以括号开头的注释行跳过；
+    其余行作为台词，并按与同行格式相同的折行规则拼接续行；上一句已收尾时另起一句
+    （仍归当前说话人），以保留粒度便于与单句台词对齐。
+    """
+    lines: list[ScriptLine] = []
+    scene_id: int | None = None
+    header = ""
+    pending: dict[str, object] | None = None
+    current_speaker = ""
+
+    def flush() -> None:
+        nonlocal pending
+        if pending is not None:
+            lines.append(
+                ScriptLine(
+                    index=len(lines),
+                    scene_id=(
+                        pending["scene_id"]
+                        if isinstance(pending["scene_id"], int)
+                        else None
+                    ),
+                    scene_header=str(pending["scene_header"]),
+                    speaker=str(pending["speaker"]),
+                    text=str(pending["text"]),
+                )
+            )
+            pending = None
+
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or is_noise(line):
+            continue
+        if scene_marker(line) is not None:
+            flush()
+            found = SCENE_INDEX.match(line)
+            if found:
+                scene_id = int(found.group(1))
+                header = line
+            continue
+        if line in labels:
+            flush()
+            current_speaker = line
+            pending = {
+                "scene_id": scene_id,
+                "scene_header": header,
+                "speaker": line,
+                "text": "",
+            }
+            continue
+        # 行内动作前缀（`（走出帐篷）早点睡。`）只剥前缀、保留台词；
+        # 整行都是提示（`（有些兴奋的）`）才跳过——否则会连台词一起丢掉。
+        stripped = re.sub(r"^[（(][^）)]*[）)]\s*", "", line)
+        if not stripped or stripped.startswith(("：", ":")):
+            continue
+        line = stripped
+        if pending is None:
+            continue  # 首个角色名之前的内容（引子、场景描述）
+        current = str(pending["text"])
+        if not current:
+            pending["text"] = line
+        elif join_wrapped and not current.endswith(
+            ("。", "！", "？", "…", "，", "；", "：", "!")
+        ):
+            pending["text"] = f"{current}{line}"
+        else:
+            flush()
+            pending = {
+                "scene_id": scene_id,
+                "scene_header": header,
+                "speaker": current_speaker,
+                "text": line,
+            }
+    flush()
     return lines
 
 
@@ -285,8 +448,12 @@ def speaker_roster(
     卡司表常不全（如 `0015` 缺北哥/思诺），剧本自身的说话人名册是必要的补充。
     单字标签只在**重复出现 ≥ ``min_count_for_single_char`` 次**时才算名字
     （`李` 是角色名，而孤立的单字左半多半是排版噪声）。
+    名册里的标签一律**归一化**（去空格/标点）：中文剧本为排版对齐常把名字拆开写
+    （`郑 微`），归一后才能与卡司表的 `郑微` 对上。
     """
-    counts = Counter(line.speaker.strip() for line in lines if line.speaker.strip())
+    counts = Counter(
+        normalize_text(line.speaker) for line in lines if normalize_text(line.speaker)
+    )
     names = {
         label
         for label, count in counts.items()
@@ -308,9 +475,11 @@ def cast_names_from_record(record: Mapping[str, object]) -> list[str]:
         text = str(item)
         match = re.match(r"^\s*([^（(]+)[（(]([^）)]+)[）)]\s*$", text)
         if match:
-            names.extend([match.group(1).strip(), match.group(2).strip()])
+            names.extend(
+                [normalize_text(match.group(1)), normalize_text(match.group(2))]
+            )
         else:
-            names.append(text.strip())
+            names.append(normalize_text(text))
     return sorted({name for name in names if len(name) >= 2}, key=len, reverse=True)
 
 
@@ -319,11 +488,17 @@ def normalize_speaker(label: str, roster: list[str]) -> str:
 
     剧本常把动作写进标签（`秦风好奇的问`、`思诺笑着`、`北哥托着蛋糕`），
     不归一的话同一个人的标注会碎成多个身份。做**最长前缀匹配**（排除自身）。
+    ``roster`` 中的名字应已归一化（见 :func:`speaker_roster`）。
     """
     cleaned = normalize_text(label)
+    # 先做**真前缀**匹配（roster 已按长度降序）：`思诺笑着` → 思诺。
+    # 注意顺序：不能先做「精确匹配」短路，否则 `思诺笑着` 会原样返回、同级标签
+    # 碎成多个身份（2026-09-18 实测：`0015` 角色准确率 95% → 88%）。
     for name in roster:
-        if cleaned != name and cleaned.startswith(name):
+        if len(name) >= 2 and cleaned != name and cleaned.startswith(name):
             return name
+    if cleaned in roster:
+        return cleaned
     return label.strip()
 
 

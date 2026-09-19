@@ -26,6 +26,7 @@ from src.data.script_context import (
     name_clusters,
     normalize_clip_keys,
     parse_json_object,
+    plan_health_warning,
     resolve_identity,
     scan_clips,
     summarize_scenes,
@@ -453,6 +454,34 @@ def test_覆盖清单_跳过暂缓家族(tmp_path: Path):
     assert rows[1]["script_file"] is None and rows[1]["match"] == "none"
 
 
+def test_覆盖清单_带剧本体检指标(tmp_path: Path):
+    """体检指标用于发现「格式未支持」与「其实是另一部作品」。"""
+    script_dir = tmp_path / "scripts"
+    script_dir.mkdir()
+    (script_dir / "测试片.txt").write_text(SCRIPT, encoding="utf-8")
+    (script_dir / "空壳片.txt").write_text(
+        "1 客厅 内 日\n\n只有动作描述\n", encoding="utf-8"
+    )
+    records = {
+        "f1": {
+            "source": "电影《测试片》(2000)",
+            "n_clips": 3,
+            "cast": ["刘昊然（秦风）"],
+        },
+        "f2": {
+            "source": "电影《空壳片》(2001)",
+            "n_clips": 3,
+            "cast": ["某人（主角）"],
+        },
+    }
+    rows = {row["family"]: row for row in build_coverage(records, script_dir)}
+    assert rows["f1"]["n_scenes"] == 2
+    assert rows["f1"]["n_dialogues"] == 4
+    assert "秦风" in rows["f1"]["cast_overlap"]
+    # 空壳剧本：解析器抛错 → 明确记录 error，而不是静默给出空指标
+    assert rows["f2"]["error"]
+
+
 def test_评估_角色与场次边界(tmp_path: Path):
     plan = _plan(tmp_path)
     plan["family_id"] = "f"
@@ -477,6 +506,22 @@ def test_评估_缺真值文件报错(tmp_path: Path):
     plan = _plan(tmp_path)
     with pytest.raises(ScriptContextError, match="角色真值"):
         evaluate_plan(plan, role_truth_path=tmp_path / "nope.json")
+
+
+def test_预检_对齐率过低被拦截(tmp_path: Path):
+    """⛔ 回归：`0022` 的剧本是日版《解忧杂货店》，533 行对白与 22 片段一条都对不上；
+    这类家族必须在生成前拦住，而不是产出 22 个 unknown + 空情绪。"""
+    plan = _plan(tmp_path)
+    plan["n_clips"] = 20
+    plan["n_matched"] = 1
+    warning = plan_health_warning(plan, min_match_ratio=0.3)
+    assert warning is not None and "对齐率过低" in warning
+
+
+def test_预检_健康计划通过(tmp_path: Path):
+    plan = _plan(tmp_path)
+    assert plan_health_warning(plan, min_match_ratio=0.3) is None
+    assert plan_health_warning({"n_clips": 0, "n_matched": 0}, min_match_ratio=0.3)
 
 
 def test_计划字段完整性(tmp_path: Path):

@@ -49,6 +49,7 @@ from omegaconf import DictConfig, OmegaConf
 
 from src.data.script_parse import (
     ScriptLine,
+    ScriptParseError,
     cast_names_from_record,
     find_script,
     normalize_speaker,
@@ -301,13 +302,34 @@ def is_role_line(line: ScriptLine, roster_set: set[str], roster: list[str]) -> b
 def build_coverage(
     records: dict[str, dict[str, Any]], script_dir: Path
 ) -> list[dict[str, Any]]:
-    """把「可进第 2 层的家族」与剧本目录对齐，返回覆盖清单。"""
+    """把「可进第 2 层的家族」与剧本目录对齐，返回覆盖清单（含剧本体检指标）。
+
+    体检指标用于**避免静默降级**：场次/对白行太少、或剧本说话人与家族卡司**零重合**时，
+    说明剧本格式没被解析器支持、或这份剧本其实是**另一部作品**
+    （真实例子：`白鸟朝凤.txt` 被 1 字差异规则匹配到 0030《百鸟朝凤》，
+    但内容是「百鸟村/啾啾/柳绸」，与陶泽如/焦三爷毫无关系）。
+    """
     rows: list[dict[str, Any]] = []
     for family_id, record in sorted(records.items()):
         if record.get("deferred"):
             continue
         source = str(record.get("source") or "")
         path, how = find_script(script_dir, source)
+        health: dict[str, Any] = {}
+        if path is not None:
+            try:
+                lines = parse_script(path)
+                _, headers = scene_blocks(path)
+                roster = set(speaker_roster(lines))
+                cast = set(cast_names_from_record(record))
+                health = {
+                    "n_scenes": len(headers),
+                    "n_dialogues": len(lines),
+                    "n_speakers": len(roster),
+                    "cast_overlap": sorted(cast & roster),
+                }
+            except ScriptParseError as exc:  # 剧本不可解析：明确记下来
+                health = {"error": str(exc)}
         rows.append(
             {
                 "family": family_id,
@@ -316,6 +338,7 @@ def build_coverage(
                 "clips": record.get("n_clips"),
                 "script_file": path.name if path else None,
                 "match": how,
+                **health,
             }
         )
     return rows
@@ -730,6 +753,27 @@ def assemble_contexts(
     return payloads
 
 
+def plan_health_warning(plan: dict[str, Any], *, min_match_ratio: float) -> str | None:
+    """生成前的预检：计划是否健康；不健康时返回原因（健康返回 ``None``）。
+
+    为什么必须闸门：剧本可能**根本不是这部作品**（真实案例：`0022` 的剧本是日版
+    《解忧杂货店》——人物敦也/翔太/幸平，而数据集是 2017 中国版——533 行对白
+    与 22 个片段**一条都对不上**）。这类家族若照跑，会产出 22 个「unknown + 空情绪」
+    的 `context.json`，属于**静默降级**，必须在生成前拦住。
+    """
+    n_clips = int(plan.get("n_clips") or 0)
+    n_matched = int(plan.get("n_matched") or 0)
+    if n_clips == 0:
+        return "片段数为 0"
+    ratio = n_matched / n_clips
+    if ratio < min_match_ratio:
+        return (
+            f"对齐率过低（{n_matched}/{n_clips} = {ratio:.0%} < {min_match_ratio:.0%}）："
+            f"剧本可能不是这部作品，或该版本台词与成片差异过大"
+        )
+    return None
+
+
 def write_contexts(payloads: dict[str, dict[str, Any]], out_dir: Path) -> int:
     """把每个片段的 ``context.json`` 写到 ``out_dir``（按片段名分文件）。"""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -899,6 +943,12 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="冲突时听谁的（默认取配置）",
     )
+    common.add_argument(
+        "--min-match-ratio",
+        type=float,
+        default=None,
+        help="生成前预检：对齐率低于该比例则跳过该家族（默认取配置）",
+    )
     common.add_argument("--force", action="store_true", help="重算已存在的产物")
     common.add_argument("--dry-run", action="store_true", help="不调用 API")
     common.add_argument(
@@ -961,6 +1011,11 @@ def main() -> None:
         else node.naming_threshold
     )
     prefer = str(args.prefer or node.prefer)
+    min_match_ratio = float(
+        args.min_match_ratio
+        if args.min_match_ratio is not None
+        else node.get("min_match_ratio", 0.3)
+    )
 
     records = read_classification(context_root)
     coverage = build_coverage(records, script_dir)
@@ -972,15 +1027,34 @@ def main() -> None:
         print(
             f"可进第 2 层家族 {len(coverage)}；有剧本 {len(covered)}；缺剧本 {len(missing)}"
         )
+        print(
+            f"{'家族':<20}{'剧本':<34}{'场次':>5}{'对白':>6}{'说话人':>6}  卡司重合 / 警示"
+        )
         for row in covered:
+            overlap = row.get("cast_overlap") or []
+            if row.get("error"):
+                flag = f"⚠️ 解析失败：{row['error']}"
+            elif row.get("n_speakers", 0) == 0 or row.get("n_dialogues", 0) < 50:
+                flag = (
+                    "⛔ 对白过少/无说话人：该剧本格式未被支持或内容不符，**不要使用**"
+                )
+            elif row.get("n_scenes", 0) == 0:
+                flag = "⚠️ 未识别到场次标记（场次上下文/情节概述不可用）"
+            elif row.get("match") == "fuzzy":
+                flag = "⚠️ 标题为 1 字差异匹配（如「药→Y」规避写法），建议人工确认"
+            else:
+                flag = ""
             print(
-                f"  ✅ {row['family']:<20}{row['title']:<16}← {row['script_file']}（{row['match']}）"
+                f"  {row['family']:<20}{str(row['script_file'])[:32]:<34}"
+                f"{row.get('n_scenes', 0):>5}{row.get('n_dialogues', 0):>6}"
+                f"{row.get('n_speakers', 0):>6}  {', '.join(overlap[:3])} {flag}"
             )
         for row in missing:
             print(f"  ❌ {row['family']:<20}{row['title']:<16}clips {row['clips']}")
         return
 
     families = _selected_families(args, coverage)
+    skipped: list[dict[str, str]] = []
     logger.info("处理 %d 个家族", len(families))
     cluster_path = context_root / CLUSTERS_FILENAME
     backend = None if args.dry_run or args.reuse else _build_backend()
@@ -1022,6 +1096,12 @@ def main() -> None:
         plan = read_json(plan_path)
         if args.command == "plan":
             continue
+        if args.command in ("summary", "traits", "emotion"):
+            unhealthy = plan_health_warning(plan, min_match_ratio=min_match_ratio)
+            if unhealthy:
+                logger.error("%s: 预检未通过，跳过生成 —— %s", family_id, unhealthy)
+                skipped.append({"family": family_id, "reason": unhealthy})
+                continue
 
         if args.command == "validate":
             payloads = {
@@ -1112,6 +1192,13 @@ def main() -> None:
             written,
             len(bad),
             list(bad)[:3] if bad else "",
+        )
+    if skipped:
+        write_json(out_root / "generation_skipped.json", skipped)
+        logger.warning(
+            "预检跳过 %d 个家族（详见 generation_skipped.json）：%s",
+            len(skipped),
+            [item["family"] for item in skipped],
         )
 
 

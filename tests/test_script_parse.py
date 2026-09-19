@@ -14,6 +14,7 @@ from src.data.script_parse import (
     cast_names_from_record,
     char_bigrams,
     dialogue_counter,
+    detect_speaker_line_labels,
     dialogue_speaker,
     find_script,
     is_dialogue,
@@ -51,6 +52,9 @@ def _write(tmp_path: Path, text: str, name: str = "script.txt") -> Path:
         "1.重庆大厦 内",
         "1-1. 电梯门口 内",
         "1 序",
+        "1 海边外，日",
+        "1. 百鸟村 午 外景",
+        "4.饭厅 夜 内景",
     ],
 )
 def test_场次标记支持多种写法(line: str):
@@ -120,6 +124,87 @@ SCRIPT = """唐人街探案
 
 秦风：我去
 """
+
+
+SPEAKER_LINE_SCRIPT = """电影《测试星球》剧本定稿
+[第 1 稿]
+
+1. INT. 帐篷-夜
+淡入：
+(注释：蒙太奇混剪。)
+星空浩瀚，银河璀璨。
+刘培强
+(有些兴奋的)
+快快快……看，是木星……
+刘启
+爸爸，木星上有只眼睛。
+刘培强
+那不是眼睛，是木星表面的一个大风暴。
+刘启
+为什么啊……
+刘培强
+氢气就是爸爸开的大火箭的燃料。
+韩子昂
+（走出帐篷）早点睡。
+"""
+
+
+def _speaker_line_text() -> str:
+    """把示例扩到「名字独占行占优」的规模（探测器要求 ≥20 行候选）。"""
+    block = "刘培强\n台词甲。\n刘启\n台词乙。\n韩子昂\n台词丙。\n"
+    return SPEAKER_LINE_SCRIPT + block * 8
+
+
+def test_探测_说话人独占一行格式():
+    labels = detect_speaker_line_labels(_speaker_line_text())
+    assert {"刘培强", "刘启", "韩子昂"} <= labels
+
+
+def test_探测_同行格式剧本不误判():
+    text = "1 客厅 内 日\n\n乐起\n\n甲：一句台词\n\n乙：又一句\n\n倒带\n"
+    assert detect_speaker_line_labels(text) == set()
+
+
+def test_探测_同行格式占优时不切换():
+    """⛔ 回归：`《西虹市首富》` 有 109 行「画面切回」类短行，曾让探测器误判、
+    把 475 行对白解析成 231 行。同行对白行明显占优时不得切换格式。"""
+    colon = "".join(f"甲：第{i}句台词\n" for i in range(60))
+    cues = "画面切回\n" * 30
+    assert detect_speaker_line_labels(colon + cues) == set()
+
+
+def test_解析_说话人独占一行(tmp_path: Path):
+    lines = parse_script(_write(tmp_path, _speaker_line_text()))
+    speakers = [line.speaker for line in lines]
+    assert speakers[0] == "刘培强"
+    # 括号行（动作提示）被跳过，不污染台词
+    assert all("有些兴奋的" not in line.text for line in lines)
+    assert any(
+        line.speaker == "刘启" and "木星上有只眼睛" in line.text for line in lines
+    )
+    assert any(line.speaker == "韩子昂" and "早点睡" in line.text for line in lines)
+    # 场次与会出现在结果里
+    assert {line.scene_id for line in lines} <= {1, None}
+
+
+def test_解析_说话人独占行_句末标点后另起一句(tmp_path: Path):
+    lines = parse_script(
+        _write(
+            tmp_path,
+            _speaker_line_text().replace(
+                "刘启\n爸爸，木星上有只眼睛。\n",
+                "刘启\n爸爸，木星上有只眼睛。\n下一句新的台词。\n",
+            ),
+        )
+    )
+    texts = [line.text for line in lines if line.speaker == "刘启"]
+    assert "爸爸，木星上有只眼睛。" in texts
+    assert "下一句新的台词。" in texts  # 未与上一句粘连
+
+
+def test_解析_同行格式仍走原路径(tmp_path: Path):
+    lines = parse_script(_write(tmp_path, SCRIPT))
+    assert [line.speaker for line in lines] == ["男考官", "女考官", "奶奶", "秦风"]
 
 
 def test_解析出场次说话人与序号(tmp_path: Path):
@@ -204,6 +289,30 @@ def test_说话人归一化():
     assert normalize_speaker("秦风", roster) == "秦风"
     # 不在名册里 → 原样返回（由调用方决定是否丢弃）
     assert normalize_speaker("主治医生", roster) == "主治医生"
+
+
+def test_说话人归一化_动作后缀标签仍归一():
+    """⛔ 回归：名册里同时存在 `思诺` 与 `思诺笑着` 时，必须归到 `思诺`。
+
+    2026-09-18 因「先做精确匹配短路」导致 `思诺笑着` 原样返回，
+    `0015` 角色准确率 95% → 88%。
+    """
+    roster = ["思诺笑着", "秦风好奇的问", "思诺", "秦风"]
+    assert normalize_speaker("思诺笑着", roster) == "思诺"
+    assert normalize_speaker("秦风好奇的问", roster) == "秦风"
+
+
+def test_说话人归一化_去除名字内部空格():
+    """中文剧本为排版对齐会把名字拆开写（`郑 微`），需与卡司表的 `郑微` 对上。"""
+    roster = ["郑微", "刘云", "三哥"]
+    assert normalize_speaker("郑 微", roster) == "郑微"
+    assert normalize_speaker("三 哥", roster) == "三哥"
+
+
+def test_名册_名字内部空格被归一(tmp_path: Path):
+    text = "1 客厅 内 日\n\n郑 微：一\n\n郑 微：二\n"
+    lines = parse_script(_write(tmp_path, text))
+    assert speaker_roster(lines) == ["郑微"]
 
 
 def test_名册规则(tmp_path: Path):
