@@ -56,10 +56,24 @@ def _write(tmp_path: Path, text: str, name: str = "script.txt") -> Path:
         "1 海边外，日",
         "1. 百鸟村 午 外景",
         "4.饭厅 夜 内景",
+        # 拍摄定稿类：复合内外/日夜标记、未翻译的 INT./EXT.、含空格或超长的地点名
+        "1 一组蒙太奇 内/外 日/夜",
+        "2 太空/(北京三号地下城)中学教室/中学走廊 内 日出",
+        "4 (北京三号地下城)狭窄胡同 A 内 日",
+        "18 行星发动机 外 日",
     ],
 )
 def test_场次标记支持多种写法(line: str):
     assert scene_marker(line) != None  # noqa: E711  （显式强调「非 None」）
+
+
+def test_场次标记_不吞含句末标点的台词():
+    """兜底的场次模式必须只吃「像场次的短行」，不能把台词行当场次行吞掉。"""
+    assert (
+        scene_marker("64.EXT.上海冰墙/裂谷 1号运载车驾驶室 日 内王磊看了一眼后视镜。")
+        is None
+    )
+    assert scene_marker("1 他说完之后就走了。") is None
 
 
 def test_普通台词不算场次标记():

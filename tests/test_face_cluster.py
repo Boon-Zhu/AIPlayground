@@ -7,6 +7,8 @@
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
 from pathlib import Path
 from unittest import mock
 
@@ -677,3 +679,115 @@ def test_all_family_ids_去重排序(tmp_path: Path):
         "cs2_video_0001",
         "cs2_video_0002",
     ]
+
+
+# ---------------------------------------------------------------------------
+# 截图导出（无剧本家族 → 网页端 AI 路线）
+# ---------------------------------------------------------------------------
+
+
+def _make_tiny_video(path: Path, *, seconds: float = 1.0, rate: int = 10) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-nostdin",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            f"testsrc=duration={seconds}:size=64x48:rate={rate}",
+            "-pix_fmt",
+            "yuv420p",
+            "-y",
+            str(path),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+
+def test_截图导出_按主脸帧与兜底(tmp_path: Path, mocker: mock.MagicMock):
+    """有嵌入缓存的片段走「主脸帧」，没有的走「时长 90%」兜底。"""
+    raw_root = tmp_path / "raw"
+    for suffix in ("0001", "0002"):
+        folder = raw_root / f"f_{suffix}"
+        folder.mkdir(parents=True)
+        (folder / "video.mp4").write_bytes(b"")
+    out_root = tmp_path / "out"
+    family = fc.FamilyEmbeddings(
+        "f",
+        faces=(_face("f_0001", _unit(1), frame_index=7),),
+        unembedded=("f_0002",),
+    )
+    fc.save_embeddings(out_root / fc.EMBEDDINGS_DIRNAME / "f.npz", family)
+    by_index = mocker.patch.object(fc, "extract_still_by_index")
+    by_ratio = mocker.patch.object(fc, "extract_still_at_ratio")
+
+    manifest = fc.export_stills(
+        ["f"], raw_root=raw_root, out_root=out_root, into=tmp_path / "stills"
+    )
+    assert manifest["f"]["n_clips"] == 2
+    assert manifest["f"]["from_face_frame"] == 1
+    assert manifest["f"]["clips"]["f_0001"]["source"] == "face"
+    assert manifest["f"]["clips"]["f_0001"]["frame_index"] == 7
+    assert manifest["f"]["clips"]["f_0002"]["source"] == "tail"
+    by_index.assert_called_once()
+    assert by_index.call_args.args[2] == 7  # 帧号传对
+    by_ratio.assert_called_once()
+    # manifest 落盘
+    saved = json.loads(
+        (tmp_path / "stills" / fc.STILLS_MANIFEST_FILENAME).read_text(encoding="utf-8")
+    )
+    assert set(saved["f"]["clips"]) == {"f_0001", "f_0002"}
+
+
+def test_截图导出_已存在则跳过(tmp_path: Path, mocker: mock.MagicMock):
+    raw_root = tmp_path / "raw"
+    (raw_root / "f_0001").mkdir(parents=True)
+    (raw_root / "f_0001" / "video.mp4").write_bytes(b"")
+    stills = tmp_path / "stills" / "f"
+    stills.mkdir(parents=True)
+    (stills / "f_0001.jpg").write_bytes(b"x")
+    mocker.patch.object(fc, "extract_still_at_ratio")
+    manifest = fc.export_stills(
+        ["f"], raw_root=raw_root, out_root=tmp_path / "out", into=tmp_path / "stills"
+    )
+    assert manifest["f"]["clips"]["f_0001"]["cached"] is True
+    fc.extract_still_at_ratio.assert_not_called()  # type: ignore[attr-defined]
+
+
+@pytest.mark.skipif(
+    shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
+    reason="ffmpeg/ffprobe 不可用",
+)
+def test_截图导出_真实ffmpeg产出文件(tmp_path: Path):
+    """真实调用：按帧号抽帧、按比例兜底，且裁掉信箱黑边。"""
+    raw_root = tmp_path / "raw"
+    video = raw_root / "f_0001" / "video.mp4"
+    _make_tiny_video(video, seconds=1.0, rate=10)
+    stills = tmp_path / "stills"
+    manifest = fc.export_stills(
+        ["f"], raw_root=raw_root, out_root=tmp_path / "out", into=stills
+    )
+    path = Path(manifest["f"]["clips"]["f_0001"]["file"])
+    assert path.is_file() and path.stat().st_size > 0
+    cv2 = pytest.importorskip("cv2")
+    image = cv2.imread(str(path))
+    assert image is not None and image.shape[2] == 3
+
+
+def test_截图导出_裁掉信箱黑边(tmp_path: Path):
+    import cv2
+
+    frame = np.zeros((200, 600, 3), dtype=np.uint8)
+    frame[:, 250:350] = 200  # 中间一条竖屏内容，两侧黑边
+    path = tmp_path / "still.jpg"
+    cv2.imwrite(str(path), frame)
+    fc._crop_still_in_place(path)
+    cropped = cv2.imread(str(path))
+    assert cropped is not None
+    assert cropped.shape[1] < 600  # 黑边被裁掉

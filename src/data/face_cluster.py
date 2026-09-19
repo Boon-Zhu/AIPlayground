@@ -35,6 +35,7 @@ import argparse
 import json
 import logging
 import os
+import subprocess
 import sys
 from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
@@ -996,6 +997,205 @@ def run_evaluate(
 
 
 # ---------------------------------------------------------------------------
+# 截图导出（第 2 层「无剧本家族 → 网页端 AI」路线的输入素材）
+# ---------------------------------------------------------------------------
+
+STILLS_DIRNAME = "layer2_identify"
+STILLS_MANIFEST_FILENAME = "manifest.json"
+STILLS_FALLBACK_RATIO = 0.9
+VIDEO_FILENAME = "video.mp4"
+
+
+def extract_still_by_index(
+    video_path: Path,
+    out_path: Path,
+    frame_index: int,
+    *,
+    crop: bool = True,
+    timeout: float = 60.0,
+) -> Path:
+    """按**绝对帧号**抽 1 帧（`select=eq(n,idx)`，帧号与 OpenCV 解码一致）。
+
+    ``crop``：裁掉信箱/柱状黑边（cs2 大量片段内容只占宽度 12%–41%）。
+    截图要给网页端 AI 看「这张脸是谁」，裁黑边能让脸占更大比例、细节更清楚。
+    """
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-nostdin",
+            "-v",
+            "error",
+            "-i",
+            str(video_path),
+            "-vf",
+            f"select=eq(n\\,{frame_index})",
+            "-frames:v",
+            "1",
+            "-q:v",
+            "2",
+            "-y",
+            str(out_path),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=True,
+    )
+    if crop:
+        _crop_still_in_place(out_path)
+    return out_path
+
+
+def extract_still_at_ratio(
+    video_path: Path,
+    out_path: Path,
+    *,
+    at_ratio: float = STILLS_FALLBACK_RATIO,
+    crop: bool = True,
+    timeout: float = 60.0,
+) -> Path:
+    """按**时长比例**抽 1 帧（片段很短，用于「没有主脸帧」时的兜底）。"""
+    duration = probe_duration_seconds(video_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-nostdin",
+            "-v",
+            "error",
+            "-ss",
+            f"{max(0.0, duration * at_ratio):.3f}",
+            "-i",
+            str(video_path),
+            "-frames:v",
+            "1",
+            "-q:v",
+            "2",
+            "-y",
+            str(out_path),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=True,
+    )
+    if crop:
+        _crop_still_in_place(out_path)
+    return out_path
+
+
+def _crop_still_in_place(path: Path) -> None:
+    """就地把截图里的信箱黑边裁掉（判定不可信时保持原样）。"""
+    import cv2
+
+    image = cv2.imread(str(path))
+    if image is None:
+        return
+    content, cropped = crop_letterbox(image)
+    if cropped:
+        cv2.imwrite(str(path), content, [int(cv2.IMWRITE_JPEG_QUALITY), 95])
+
+
+def probe_duration_seconds(video_path: Path, *, timeout: float = 30.0) -> float:
+    """用 ffprobe 读时长（秒）。"""
+    result = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "csv=p=0",
+            str(video_path),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=True,
+    )
+    return float(result.stdout.strip() or 0.0)
+
+
+def export_stills(
+    family_ids: Sequence[str],
+    *,
+    raw_root: Path,
+    out_root: Path,
+    into: Path,
+    force: bool = False,
+    crop: bool = True,
+) -> dict[str, Any]:
+    """为「无剧本家族 → 网页端 AI」路线导出**每片段一张截图**。
+
+    取帧策略（为什么不是「片段中点」）：
+
+    1. **优先用该片段在 :mod:`face_cluster` 里被选中的「画面主脸帧」**
+       （``embeddings/{family}.npz`` 里记着帧号）——网页端 AI 的核心任务是
+       「**这张脸是谁**」，主脸帧能给出最大、最清晰的人脸；
+    2. 该片段没有被嵌入（全抽帧都检不出人脸）→ 退化为**时长 90%** 处的一帧
+       （越靠后越可能有硬字幕，便于人工核对）。
+
+    产物：``{into}/{family}/{clip_id}.jpg`` + ``{into}/manifest.json``
+    （记录每片段的文件、帧号与取帧来源，供后续回收与审计）。
+    ``crop`` 控制是否裁掉信箱黑边（默认裁，理由见 :func:`extract_still_by_index`）。
+    """
+    manifest: dict[str, Any] = {}
+    for family_id in family_ids:
+        cache = out_root / EMBEDDINGS_DIRNAME / f"{family_id}.npz"
+        frames: dict[str, int] = {}
+        if cache.is_file():
+            family = load_embeddings(cache, family_id)
+            frames = {item.clip_id: item.frame_index for item in family.faces}
+        entries: dict[str, Any] = {}
+        for clip_dir in scan_clip_dirs(raw_root, family_id):
+            video = clip_dir / VIDEO_FILENAME
+            still = into / family_id / f"{clip_dir.name}.jpg"
+            index = frames.get(clip_dir.name)
+            if still.is_file() and not force:
+                entries[clip_dir.name] = {
+                    "file": str(still),
+                    "frame_index": index,
+                    "source": "face" if index is not None else "tail",
+                    "cached": True,
+                }
+                continue
+            if index is not None and index >= 0:
+                extract_still_by_index(video, still, index, crop=crop)
+                source = "face"
+            else:
+                extract_still_at_ratio(video, still, crop=crop)
+                source = "tail"
+            entries[clip_dir.name] = {
+                "file": str(still),
+                "frame_index": index,
+                "source": source,
+                "cached": False,
+            }
+        manifest[family_id] = {
+            "n_clips": len(entries),
+            "letterbox_cropped": crop,
+            "from_face_frame": sum(
+                1 for e in entries.values() if e["source"] == "face"
+            ),
+            "clips": entries,
+        }
+        logger.info(
+            "[stills] %s: %d 张（主脸帧 %d / 兜底 %d）",
+            family_id,
+            len(entries),
+            manifest[family_id]["from_face_frame"],
+            len(entries) - manifest[family_id]["from_face_frame"],
+        )
+    into.mkdir(parents=True, exist_ok=True)
+    (into / STILLS_MANIFEST_FILENAME).write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    return manifest
+
+
+# ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
 
@@ -1024,12 +1224,20 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     common.add_argument("--labels", default=None, help="evaluate：人工标注 JSON 路径")
     common.add_argument(
+        "--into",
+        default=None,
+        help=f"stills：截图输出目录（默认 {{output_root}}/{STILLS_DIRNAME}）",
+    )
+    common.add_argument(
         "--no-strict-unknown",
         action="store_true",
         help="evaluate：把每个「未知N」当作不同身份（默认折叠为同一个）",
     )
     common.add_argument("--force", action="store_true", help="忽略缓存重算")
     common.add_argument("--no-montage", action="store_true", help="cluster：不写簇拼图")
+    common.add_argument(
+        "--no-crop", action="store_true", help="stills：不裁信箱黑边（默认裁）"
+    )
 
     parser = argparse.ArgumentParser(
         description="cs2_video 身份聚类（ArcFace 嵌入 + 平均链接层次聚类 + 拼图）",
@@ -1039,6 +1247,7 @@ def _build_parser() -> argparse.ArgumentParser:
         ("embed", "抽帧 → 检测 → 对齐 → 嵌入，落 npz 缓存"),
         ("cluster", "按余弦阈值聚类，写 character_clusters.json + 拼图"),
         ("evaluate", "用人工标注评估聚类质量"),
+        ("stills", "为「无剧本家族 → 网页端 AI」导出每片段一张截图"),
     ):
         sub.add_parser(name, parents=[common], help=help_text)
     return parser
@@ -1113,6 +1322,22 @@ def main() -> None:
             collapse_unknown=not args.no_strict_unknown,
         )
         print(json.dumps(results, ensure_ascii=False, indent=2))
+    elif args.command == "stills":
+        into = Path(args.into) if args.into else out_root / STILLS_DIRNAME
+        manifest = export_stills(
+            families,
+            raw_root=raw_root,
+            out_root=out_root,
+            into=into,
+            force=args.force,
+            crop=not args.no_crop,
+        )
+        total = sum(item["n_clips"] for item in manifest.values())
+        from_face = sum(item["from_face_frame"] for item in manifest.values())
+        print(
+            f"[stills] {len(manifest)} 家族 / {total} 张截图（主脸帧 {from_face}、"
+            f"兜底 {total - from_face}）→ {into}"
+        )
 
 
 if __name__ == "__main__":
