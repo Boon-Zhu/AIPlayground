@@ -66,6 +66,9 @@ ABORT_MARKERS = (
     "安全验证",
     "登录以解锁",
     "算力紧张",
+    "额度用完了",
+    "开通豆包订阅",
+    "恢复为你服务",
 )
 
 PLUS_ICON = "M12.0005 2.25"
@@ -547,17 +550,19 @@ def build_batches(args: argparse.Namespace) -> list[list[str]]:
     picked: list[str] = []
     if args.clips:
         picked = [c.strip() for c in args.clips.split(",") if c.strip()]
-    elif args.clips_file:
+    if args.clips_file:
         text = Path(args.clips_file).read_text(encoding="utf-8")
-        picked = [c.strip() for c in re.split(r"[,\s]+", text) if c.strip()]
+        picked += [c.strip() for c in re.split(r"[,\s]+", text) if c.strip()]
+    family_args = args.family.split(",") if args.family else []
     if picked:
         grouped: dict[str, list[str]] = {}
         for clip_id in picked:
             grouped.setdefault(clip_id.rsplit("_", 1)[0], []).append(clip_id)
-        families = list(grouped)
+        # --family 指定的家族整族跑，--clips/--clips-file 指定的家族只跑列出的片段
+        families = list(dict.fromkeys([*family_args, *grouped]))
     else:
         grouped = {}
-        families = args.family.split(",") if args.family else list(manifest)
+        families = family_args or list(manifest)
     # 按家族分别切批：跨家族的批会把两部作品的截图混在一起，
     # 「同一个影视作品」的前提和整批共用的已知信息就都不成立了。
     batches: list[list[str]] = []
