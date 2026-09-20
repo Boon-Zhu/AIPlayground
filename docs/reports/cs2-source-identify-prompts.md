@@ -93,6 +93,23 @@
 
 ## 批量版提示词（一次 3–5 个相邻片段）
 
+> **2026-09-19 更新（v2，实际在跑的就是这一版）**：批量版的最大风险是模型「偷懒」——
+> 少写几条、写「同上」或把几段合并成一条，回收侧就只能拿到残缺结果。v2 在提示词里加了
+> **输出纪律**，并在解析侧做同样的强制校验：
+>
+> 1. 提示词要求 `results` 数组长度**必须恰好等于截图数**，顺序与截图编号一致；
+>    不得合并、省略、写「同上」；判定不出来的那条**也要输出**（character/actor 写 `unknown`）；
+>    每条 `clip_id` 必须原样复制我方给的编号。
+> 2. 输出结构由「扁平的单片段字段」改为 `results: [...]`：`source` / `evidence` / `abstain`
+>    是整批共用的，逐张结果放在 `results` 里，每条形如
+>    `{clip_id, current_line, speaker{character,actor,basis,confidence}, scene{...}, character_overview{...}}`。
+> 3. 回收侧（`scripts/cs2_web_identify/drive.py::extract_answer`）**强制**：`results` 未覆盖
+>    本批全部 `clip_id` 就当作「还没跑完」继续等待，而不是把残缺结果落盘；
+>    落盘时再按 `clip_id` 拆回**与单片段同构**的 `answer`，下游不必区分模式。
+>
+> 完整提示词正文见 `scripts/cs2_web_identify/gen_prompts.py` 的 `BATCH_TEMPLATE`
+> （生成命令：`python scripts/cs2_web_identify/gen_prompts.py --mode batch --batch-size 4`）。
+
 相邻片段属**连续对白**，互相能印证角色，因此批量版通常比单片段更准；代价是模型更容易偷懒。
 
 ```text
