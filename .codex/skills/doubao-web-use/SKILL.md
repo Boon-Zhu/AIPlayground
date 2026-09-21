@@ -63,6 +63,10 @@ agent-browser --headed --profile ~/.agent-browser/profiles/doubao open https://w
 右下角模型选择器默认是 `豆包 快速`；**要联网检索就得手动切到 `豆包 2.1 Turbo`**。
 实测 2.1 Turbo 一批 4 张图会真去检索（回复里带「已完成思考，参考 33 篇资料」）。
 
+**未登录（匿名）状态下用不了 `豆包 2.1 Turbo`**（该模型要消耗额度）：点菜单项会「点不动」，
+选择器始终停在 `豆包 快速`（2026-09-21 实测；同一台机器登录后一次切换成功）。
+所以**批量前先确认已登录**，否则会在不知情的情况下用快速模型跑出低质数据。
+
 选择器**会跨新会话保持**，但仍建议每批提交前查一次（换浏览器/掉登录后会回落）。
 选择器与菜单都只认真实指针事件，`element.click()` 打不开：
 
@@ -73,6 +77,11 @@ agent-browser eval "(()=>{const b=[...document.querySelectorAll('button')].filte
 agent-browser eval "(()=>{const b=[...document.querySelectorAll('button')].filter(e=>e.offsetParent&&/(Turbo|快速|专家)/.test(e.innerText||''))[0];const r=b.getBoundingClientRect();['pointerdown','mousedown','pointerup','mouseup','click'].forEach(t=>{const E=t.startsWith('pointer')?PointerEvent:MouseEvent;b.dispatchEvent(new E(t,{bubbles:true,cancelable:true,composed:true,clientX:r.x+r.width/2,clientY:r.y+r.height/2,button:0}))});return 'opened'})()"
 # 菜单 [role=menu] 里点含 "Turbo" 的叶子节点（同样一套事件）
 ```
+
+**守卫（建议批量脚本都加）**：切不到目标模型就**中止**，不要「警告后继续」——
+快速模型不联网检索，产出会明显偏低（实测 0047 有 20 条就是这么来的，后来整批重跑）。
+另外注意：新会话刚切过去时 React 可能还没 hydrate，第一次点击常打不开菜单，
+要留 1.5 秒 + 重试 3 次；点菜单项优先点 `role=menuitem` / `[data-state]` 本体。
 
 ### 2.2 单轮流程
 
@@ -102,6 +111,11 @@ agent-browser press Enter
 # 5. 取回复——读文本，不读像素
 agent-browser eval "document.body.innerText"
 ```
+
+**发送后必查**：`document.querySelector('.ProseMirror').innerText.trim().length` 应为 0。
+若非 0，说明**这条消息只把图片发出去了、提示词没跟上**（用户 2026-09-21 反馈的网页 bug；
+额度将尽/人机验证后更容易出现），此时模型只会看到图。**开新对话即恢复**。
+注意：这条守卫不能靠「正文里找得到片段编号」代替——输入框内容也算在 `body.innerText` 里，会漏判。
 
 ### 2.3 怎么判断「跑完了」
 

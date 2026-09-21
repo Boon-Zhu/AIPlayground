@@ -106,10 +106,17 @@ return 'opened';})()"""
 CLICK_MODEL_ITEM_JS = """(()=>{
 const menu=[...document.querySelectorAll('[role=menu]')].filter(e=>e.offsetParent)[0];
 if(!menu) return 'nf';
-const items=[...menu.querySelectorAll('*')]
-  .filter(e=>e.offsetParent&&(e.textContent||'').includes('WANT')&&e.children.length===0);
-if(!items.length) return 'nf';
-const el=items[items.length-1], r=el.getBoundingClientRect();
+const has=e=>((e.textContent||'').includes('WANT'));
+// 优先点菜单项本体（role=menuitem），退而求其次点包含该文字的叶子节点
+let el=[...menu.querySelectorAll('[role=menuitem],[role=option],[data-state]')]
+  .filter(e=>e.offsetParent&&has(e))[0];
+if(!el){
+  const leaves=[...menu.querySelectorAll('*')]
+    .filter(e=>e.offsetParent&&has(e)&&e.children.length===0);
+  el=leaves[leaves.length-1];
+}
+if(!el) return 'nf';
+const r=el.getBoundingClientRect();
 ['pointerdown','mousedown','pointerup','mouseup','click'].forEach(t=>{
   const E=t.startsWith('pointer')?PointerEvent:MouseEvent;
   el.dispatchEvent(new E(t,{bubbles:true,cancelable:true,composed:true,
@@ -271,20 +278,25 @@ def start_new_conversation(browser: Browser, attempts: int = 3) -> bool:
 
 def ensure_model(browser: Browser, want: str = MODEL_WANT) -> bool:
     """确认当前会话用的是目标模型；新会话可能回落到默认模型，所以要每批都查。"""
+    time.sleep(1.5)  # 刚切到新会话时 React 可能还没 hydrate，点早了点不开菜单
     text = browser.eval_js(MODEL_TEXT_JS)
     if want in text:
         return True
-    for attempt in range(1, 3):
+    for attempt in range(1, 4):
         browser.eval_js(CLICK_MODEL_JS)
-        if wait_until(browser, HAS_MODEL_MENU, 6, poll=0.5):
-            if browser.eval_js(CLICK_MODEL_ITEM_JS.replace("WANT", want)) == "ok":
+        if wait_until(browser, HAS_MODEL_MENU, 10, poll=0.5):
+            clicked = browser.eval_js(CLICK_MODEL_ITEM_JS.replace("WANT", want))
+            if clicked == "ok":
                 time.sleep(1.5)
                 text = browser.eval_js(MODEL_TEXT_JS)
                 if want in text:
                     return True
                 log(f"  模型未切换成功（当前「{text}」）")
+            else:
+                log(f"  模型菜单里没找到「{want}」（第 {attempt} 次）")
         else:
             log(f"  模型菜单未打开（第 {attempt} 次）")
+        time.sleep(1.5)
     return False
 
 
@@ -459,7 +471,11 @@ def submit_batch(
     if not start_new_conversation(browser):
         return None, f"{label}: 无法进入全新会话，疑似复用旧会话"
     if not ensure_model(browser):
-        log(f"  {label}: 警告——模型可能不是「{MODEL_WANT}」，继续执行")
+        # 宁可停下也不再「警告后继续」：快速模型不会真去联网检索，产出质量会明显偏低
+        return (
+            None,
+            f"{label}: 无法切到「{MODEL_WANT}」模型，已停止（避免产出低质数据）",
+        )
     if not attach_images(browser, images):
         return None, f"{label}: {len(images)} 张截图未全部挂上"
 
@@ -476,6 +492,10 @@ def submit_batch(
 
     browser.run("press", "Enter")
     time.sleep(4)
+    # 图文错位守卫：发送后提示词若仍留在输入框，说明这条消息只把图片发出去了
+    # （用户 2026-09-21 反馈的网页 bug：单条消息里模型只看到图、没看到提示词）
+    if editor_len(browser) > 20:
+        return None, f"{label}: 提示词仍留在输入框（图文错位），未随图片发出"
     body = browser.body_text()
     for marker in ABORT_MARKERS:
         if marker in body:
