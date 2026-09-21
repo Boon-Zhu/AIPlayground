@@ -492,10 +492,26 @@ def submit_batch(
 
     browser.run("press", "Enter")
     time.sleep(4)
-    # 图文错位守卫：发送后提示词若仍留在输入框，说明这条消息只把图片发出去了
-    # （用户 2026-09-21 反馈的网页 bug：单条消息里模型只看到图、没看到提示词）
-    if editor_len(browser) > 20:
+    # 图文错位守卫（用户 2026-09-21 反馈的网页 bug：单条消息里模型只看到图、没看到提示词）。
+    # 两种表现都要拦：① 提示词还留在输入框；② 提示词没进消息、只落到侧栏「草稿」里
+    # （那种情况输入框是空的，所以只查输入框会漏判）。
+    check = json.loads(
+        browser.eval_js(
+            f"""(()=>{{
+            const ed=document.querySelector('.ProseMirror');
+            const edText=ed?ed.innerText:'';
+            const body=document.body.innerText;
+            const outside=(s)=>body.includes(s)&&!edText.includes(s);
+            return JSON.stringify({{
+              editorLen: edText.trim().length,
+              inMessage: outside({json.dumps(clip_ids[0])}),
+            }});}})()"""
+        )
+    )
+    if int(check.get("editorLen", 0)) > 20:
         return None, f"{label}: 提示词仍留在输入框（图文错位），未随图片发出"
+    if not check.get("inMessage"):
+        return None, f"{label}: 提示词没进入消息（只发出去图片/落到草稿），疑似图文错位"
     body = browser.body_text()
     for marker in ABORT_MARKERS:
         if marker in body:
@@ -578,8 +594,9 @@ def build_batches(args: argparse.Namespace) -> list[list[str]]:
         grouped: dict[str, list[str]] = {}
         for clip_id in picked:
             grouped.setdefault(clip_id.rsplit("_", 1)[0], []).append(clip_id)
-        # --family 指定的家族整族跑，--clips/--clips-file 指定的家族只跑列出的片段
-        families = list(dict.fromkeys([*family_args, *grouped]))
+        # --clips/--clips-file 指定的（通常是"补跑遗留"）排在前面先跑，
+        # 再由 --family 指定的家族整族跑
+        families = list(dict.fromkeys([*grouped, *family_args]))
     else:
         grouped = {}
         families = family_args or list(manifest)

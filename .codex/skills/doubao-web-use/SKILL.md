@@ -117,6 +117,18 @@ agent-browser eval "document.body.innerText"
 额度将尽/人机验证后更容易出现），此时模型只会看到图。**开新对话即恢复**。
 注意：这条守卫不能靠「正文里找得到片段编号」代替——输入框内容也算在 `body.innerText` 里，会漏判。
 
+更稳的判据是**「片段编号是否出现在输入框之外」**（也就是真的在消息里）：
+
+```bash
+agent-browser eval "(()=>{const ed=document.querySelector('.ProseMirror');const edText=ed?ed.innerText:'';const body=document.body.innerText;return JSON.stringify({editorLen:edText.trim().length,inMessage:body.includes('cs2_video_0024_0001')&&!edText.includes('cs2_video_0024_0001')})})()"
+# 期望 {editorLen:0, inMessage:true}；editorLen>0 或 inMessage=false 都按错位处理（中止 + 开新对话）
+```
+
+两种错位形态都要拦：① 提示词还留在输入框；② 提示词没进消息、只落到侧栏「草稿」
+（这种输入框是空的，只查输入框会漏判）。
+**但会话标题变成 `图片内容` / `图片信息` 不能当判据**：2026-09-21 抽查到标题是 `图片内容`
+的会话里提示词其实发出去了，只是豆包自动命名跑偏。
+
 ### 2.3 怎么判断「跑完了」
 
 对话模式**没有** `共用时` 标记。可靠的判据是两条同时成立：
