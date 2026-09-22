@@ -99,6 +99,27 @@
 
 ## 2026-09-19 补充：剧本分配与真值
 
+- **新增 `scripts/apply_context_to_raw.py`**（§12.40）：把第 2 层新产物写入
+  `data/raw/{clip}/context.json`（`preprocess` 的可选输入）。**默认先备份**旧文件到
+  `data/context/cs2_video/raw_backup_p5/`，写前逐条 `validate_context`，支持 `--dry-run` 与
+  `--prune-stale`。2026-09-22 执行：**1,459 条覆盖成功（0 条校验不过）**，残留 207 条
+  （172 条待跑 + `0055` deferred 35 条）。
+- **`web_ai_ingest` 增补**：`name_aliases.json` 第二批别名（用户复核的 4 个冲突簇）+
+  新增 `web_ai_checklist.json`（**55 条孤立名字抽检清单**，含截图路径）。
+  人工复核落地后名冲突簇 **19 → 0**。
+
+- **新增 `src/data/web_ai_ingest.py`**（§12.38）：回收网页端 AI（豆包）产物 →
+  `context.json`。**不采信模型**的三处：`current_line` 用 `transcript.txt`（修掉 8% 标点差异）、
+  `dialogue_context` 用相邻片段转写 + 说话人标签（模型给的 99.7% 为空）、`traits` 按**角色级聚合**
+  （同角色取众数，避免逐片段漂移）。名字归一化（去括号补充/间隔号）+ 可选 `name_aliases.json`。
+  产出与剧本路线**同一交付目录** `script_context/contexts/`，并写 `web_ai_report.json` /
+  `web_ai_conflicts.json`（人脸簇内名字冲突 → 人工复核 + 别名建议）。
+  实测 21 家族 / 681 片段，`validate_context` **681/681 通过**，名冲突 19 簇。
+  **§12.39 增补**：新增 `clip_overrides.json`（`{clip_id: 正确角色名}`，人工确认「这个片段标错人」时用，
+  优先级高于 `name_aliases.json` 的别名表）。落地用户复核结果后：名冲突 19 → **4**、人工覆盖 9 条、
+  校验仍 681/681。**结论：标错片段不必重跑**（覆盖表免费且确定），应改为抽检「无法交叉验证」的
+  孤立名字（56 条 / 8%）与 `unknown`（16 条）。
+
 - **`face_cluster` 新增 `stills` 子命令**：为「无剧本家族 → 网页端 AI」路线导出**每片段一张截图**
   （`layer2_identify/{family}/{clip_id}.jpg` + `manifest.json`）。取帧优先用聚类时选中的**主脸帧**
   （利于「这张脸是谁」），无嵌入则退化为时长 90% 处；**裁掉信箱黑边**（cs2 内容常只占宽度 12–41%）。
@@ -128,4 +149,4 @@
 4. ~~训练脚本~~（损失函数、评估指标、训练循环）✅
 5. **推理 API + 后处理**
 
-### 测试总计：556 项（`pytest tests/ -q` 实测 2026-09-19；增量：404 项（09-14）→ blendshape 预处理 10 项 → 414 → `face_cluster` 39 → 453（09-16）→ `script_parse`+`script_context` 68 → 521（09-17）→ 格式/闸门/分配/真值/重试回归 26 → 547 → 场次兜底模式 + 截图导出 9 项 → **556 项**）
+### 测试总计：576 项（`pytest tests/ -q` 实测 2026-09-22；增量：404（09-14）→ blendshape 预处理 10 → 414 → `face_cluster` 39 → 453（09-16）→ `script_parse`+`script_context` 68 → 521（09-17）→ 回归 26 → 547 → 场次兜底 + 截图导出 9 → 556（09-19）→ `web_ai_ingest` 18 → 574 → 逐片段覆盖表 2 项 → **576 项**）

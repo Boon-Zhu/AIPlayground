@@ -1,0 +1,448 @@
+{
+  "_note": "抽检清单：家族内只出现一次的角色名（无对照、错了看不出来），按家族排序；确认有误时写入 clip_overrides.json 后重跑",
+  "totals": {
+    "isolated_names": 55
+  },
+  "items": [
+    {
+      "clip_id": "cs2_video_0001_0014",
+      "family": "cs2_video_0001",
+      "name": "莉莉",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0001/cs2_video_0001_0014.jpg",
+      "transcript": "觉得委屈你就走呗。",
+      "current_emotion": "语气带着赌气与不在意，神情放松又略带不满"
+    },
+    {
+      "clip_id": "cs2_video_0001_0030",
+      "family": "cs2_video_0001",
+      "name": "小夕",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0001/cs2_video_0001_0030.jpg",
+      "transcript": "大渣集团的小职员？",
+      "current_emotion": "带着轻蔑的反问，语气嘲讽"
+    },
+    {
+      "clip_id": "cs2_video_0001_0031",
+      "family": "cs2_video_0001",
+      "name": "小夕男友",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0001/cs2_video_0001_0031.jpg",
+      "transcript": "不是都快破产了吗",
+      "current_emotion": "带着不屑的嘲讽，语气轻慢"
+    },
+    {
+      "clip_id": "cs2_video_0003_0001",
+      "family": "cs2_video_0003",
+      "name": "张娟",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0003/cs2_video_0003_0001.jpg",
+      "transcript": "当然，也不能说是百分之百",
+      "current_emotion": "被问及把握 / 结果时如实作答，神情克制，略带犹豫与欲言又止（画面面部神态）"
+    },
+    {
+      "clip_id": "cs2_video_0003_0006",
+      "family": "cs2_video_0003",
+      "name": "方达",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0003/cs2_video_0003_0006.jpg",
+      "transcript": "这事结婚前咱俩不是说好了？",
+      "current_emotion": "恼火地质问妻子，寸步不让，坚持按婚前约定把儿子留在元妮身边"
+    },
+    {
+      "clip_id": "cs2_video_0006_0001",
+      "family": "cs2_video_0006",
+      "name": "王根基",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0006/cs2_video_0006_0001.jpg",
+      "transcript": "嗨，大家就叫我小王吧",
+      "current_emotion": "热情开朗，带着轻松调侃的语气"
+    },
+    {
+      "clip_id": "cs2_video_0006_0003",
+      "family": "cs2_video_0006",
+      "name": "赵天龙",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0006/cs2_video_0006_0003.jpg",
+      "transcript": "在这没人惯着你们。",
+      "current_emotion": "强硬呵斥，带着仗势欺人的嚣张语气"
+    },
+    {
+      "clip_id": "cs2_video_0006_0004",
+      "family": "cs2_video_0006",
+      "name": "老潘",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0006/cs2_video_0006_0004.jpg",
+      "transcript": "现在是关键时刻，大家要团结嘛,啊！",
+      "current_emotion": "带着打圆场的缓和语气，试图平息众人的争执"
+    },
+    {
+      "clip_id": "cs2_video_0006_0010",
+      "family": "cs2_video_0006",
+      "name": "姗姗",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0006/cs2_video_0006_0010.jpg",
+      "transcript": "你哪来那么多鱼呀",
+      "current_emotion": "带着疑惑与好奇，语气轻柔地发出询问"
+    },
+    {
+      "clip_id": "cs2_video_0006_0012",
+      "family": "cs2_video_0006",
+      "name": "老余",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0006/cs2_video_0006_0012.jpg",
+      "transcript": "现在想过来了啊，是不太晚了。",
+      "current_emotion": "带着嘲讽与倨傲，语气调侃对方投靠的时机太晚"
+    },
+    {
+      "clip_id": "cs2_video_0007_0009",
+      "family": "cs2_video_0007",
+      "name": "老郑",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0007/cs2_video_0007_0009.jpg",
+      "transcript": "你吃面能不能小点声啊",
+      "current_emotion": "烦躁压抑，因好友重病而心绪难平，借吃面的事发泄内心的焦虑"
+    },
+    {
+      "clip_id": "cs2_video_0007_0011",
+      "family": "cs2_video_0007",
+      "name": "熊顿母",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0007/cs2_video_0007_0011.jpg",
+      "transcript": "穿衣服的时候别为了臭美老是穿那么少。",
+      "current_emotion": "关切中带着数落，是母亲对女儿习以为常的叮嘱语气"
+    },
+    {
+      "clip_id": "cs2_video_0010_0015",
+      "family": "cs2_video_0010",
+      "name": "潘帅",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0010/cs2_video_0010_0015.jpg",
+      "transcript": "50分一下就没了，你好歹写俩字啊",
+      "current_emotion": "又好气又好笑，带着无奈的吐槽语气"
+    },
+    {
+      "clip_id": "cs2_video_0010_0029",
+      "family": "cs2_video_0010",
+      "name": "王一笛妈妈",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0010/cs2_video_0010_0029.jpg",
+      "transcript": "亲爱的，怎么跟外星人似的",
+      "current_emotion": "略带调侃的讶异，觉得对方对高考补习行情一无所知"
+    },
+    {
+      "clip_id": "cs2_video_0010_0034",
+      "family": "cs2_video_0010",
+      "name": "季杨杨",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0010/cs2_video_0010_0034.jpg",
+      "transcript": "感情您这是带着筹码跟我谈判呢。",
+      "current_emotion": "略带嘲讽与抵触，对父亲条件式的沟通方式感到不满"
+    },
+    {
+      "clip_id": "cs2_video_0011_0005",
+      "family": "cs2_video_0011",
+      "name": "四阿哥",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0011/cs2_video_0011_0005.jpg",
+      "transcript": "儿臣与莞娘娘有缘。",
+      "current_emotion": "带着刻意讨好的亲近感，语气恳切又略带小心翼翼"
+    },
+    {
+      "clip_id": "cs2_video_0011_0013",
+      "family": "cs2_video_0011",
+      "name": "敬妃",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0011/cs2_video_0011_0013.jpg",
+      "transcript": "那日竟然难产而死，只留下四阿哥",
+      "current_emotion": "语气平淡带着感慨，带着提点甄嬛的沉稳意味"
+    },
+    {
+      "clip_id": "cs2_video_0011_0032",
+      "family": "cs2_video_0011",
+      "name": "浣碧",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0011/cs2_video_0011_0032.jpg",
+      "transcript": "小主，浣碧不是有意的。",
+      "current_emotion": "故作慌张惶恐，实则暗藏想要吸引皇帝注意的小心思"
+    },
+    {
+      "clip_id": "cs2_video_0012_0002",
+      "family": "cs2_video_0012",
+      "name": "莫雪鸢",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0012/cs2_video_0012_0002.jpg",
+      "transcript": "娘娘，你要的药熬好了",
+      "current_emotion": "恭敬平和，恪守本职的状态"
+    },
+    {
+      "clip_id": "cs2_video_0012_0009",
+      "family": "cs2_video_0012",
+      "name": "霍昕",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0012/cs2_video_0012_0009.jpg",
+      "transcript": "此时此刻最重要的是世子的安危啊！",
+      "current_emotion": "神情焦急，语气郑重地强调世子的安危优先级"
+    },
+    {
+      "clip_id": "cs2_video_0012_0016",
+      "family": "cs2_video_0012",
+      "name": "馆陶公主",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0012/cs2_video_0012_0016.jpg",
+      "transcript": "你别难过，馆陶会一直陪着你的",
+      "current_emotion": "软声安慰，带着孩童的认真与体贴"
+    },
+    {
+      "clip_id": "cs2_video_0017_0001",
+      "family": "cs2_video_0017",
+      "name": "四胞胎母亲",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0017/cs2_video_0017_0001.jpg",
+      "transcript": "B超超出来说是四胞胎，县城的医院说只能来北京生，我们那儿生不了，没这技术。",
+      "current_emotion": "带着窘迫与求助的情绪，认真地陈述自身情况"
+    },
+    {
+      "clip_id": "cs2_video_0017_0005",
+      "family": "cs2_video_0017",
+      "name": "许伯常",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0017/cs2_video_0017_0005.jpg",
+      "transcript": "你打死我吧，打死我，你每个月少三十斤粮票",
+      "current_emotion": "带着赌气的无奈，面对妻子的逼迫感到疲惫与抗拒"
+    },
+    {
+      "clip_id": "cs2_video_0017_0008",
+      "family": "cs2_video_0017",
+      "name": "吴岭澜",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0017/cs2_video_0017_0008.jpg",
+      "transcript": "胡说，哪有学生不走，老师走的道理。",
+      "current_emotion": "语气郑重坚定，秉持师者的原则，带着对学生的爱护与文人的担当"
+    },
+    {
+      "clip_id": "cs2_video_0017_0009",
+      "family": "cs2_video_0017",
+      "name": "Robert",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0017/cs2_video_0017_0009.jpg",
+      "transcript": "我对David已经忍无可忍了",
+      "current_emotion": "带着愤懑与算计的情绪，表达对竞争对手 David 的不满"
+    },
+    {
+      "clip_id": "cs2_video_0017_0017",
+      "family": "cs2_video_0017",
+      "name": "郭大林",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0017/cs2_video_0017_0017.jpg",
+      "transcript": "伯母，不是华北之大，容不下一张平静的课桌，是整个国家危亡，所以我们都要去当兵",
+      "current_emotion": "语气坚定恳切，怀揣报国热忱，对长辈保持敬重"
+    },
+    {
+      "clip_id": "cs2_video_0017_0019",
+      "family": "cs2_video_0017",
+      "name": "张果果父亲",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0017/cs2_video_0017_0019.jpg",
+      "transcript": "说什么呢你，再苦也要去，没有你李叔叔，我和你妈早死了边疆。",
+      "current_emotion": "语气严肃郑重，带着对恩人的敬重，不认可儿子的提议"
+    },
+    {
+      "clip_id": "cs2_video_0018_0001",
+      "family": "cs2_video_0018",
+      "name": "一哥",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0018/cs2_video_0018_0001.jpg",
+      "transcript": "给我弄死他",
+      "current_emotion": "被耍弄后恼羞成怒、气急败坏地喊打喊杀"
+    },
+    {
+      "clip_id": "cs2_video_0018_0004",
+      "family": "cs2_video_0018",
+      "name": "韩子昂",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0018/cs2_video_0018_0004.jpg",
+      "transcript": "闭嘴，不是来抓你的。",
+      "current_emotion": "对车内晚辈的慌张又无奈又烦躁，强作威严稳住局面"
+    },
+    {
+      "clip_id": "cs2_video_0018_0008",
+      "family": "cs2_video_0018",
+      "name": "何连科",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0018/cs2_video_0018_0008.jpg",
+      "transcript": "熟练的安装火石最起码要经过13个月的专业训练",
+      "current_emotion": "难以置信、严肃质疑"
+    },
+    {
+      "clip_id": "cs2_video_0019_0009",
+      "family": "cs2_video_0019",
+      "name": "玉兰",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0019/cs2_video_0019_0009.jpg",
+      "transcript": "春望，我被老爷侮辱，也怀过他的孩子，你还要我吗？",
+      "current_emotion": "带着不安与卑微的期盼，语气哀婉脆弱"
+    },
+    {
+      "clip_id": "cs2_video_0019_0013",
+      "family": "cs2_video_0019",
+      "name": "余老板",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0019/cs2_video_0019_0013.jpg",
+      "transcript": "不过只要你喜欢呢，人家就是拼了命也值得",
+      "current_emotion": "带着讨好的恳切，满含甘愿为对方付出的热忱"
+    },
+    {
+      "clip_id": "cs2_video_0019_0014",
+      "family": "cs2_video_0019",
+      "name": "小妻子",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0019/cs2_video_0019_0014.jpg",
+      "transcript": "沈小姐，章能才躲在哪儿？我让他替我偿命",
+      "current_emotion": "愤怒怨恨，情绪激动，带着强烈的复仇执念"
+    },
+    {
+      "clip_id": "cs2_video_0022_0013",
+      "family": "cs2_video_0022",
+      "name": "浩博母亲",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0022/cs2_video_0022_0013.jpg",
+      "transcript": "如果这次我们还还不上，你说怎么着就怎么着？我们也认了",
+      "current_emotion": "焦急又无奈，带着破罐破摔的情绪向对方做出表态"
+    },
+    {
+      "clip_id": "cs2_video_0022_0014",
+      "family": "cs2_video_0022",
+      "name": "小浩博",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0022/cs2_video_0022_0014.jpg",
+      "transcript": "你们凭什么不经过我的同意就卖我的东西",
+      "current_emotion": "愤怒又委屈，对父母未经同意处置自己物品的行为充满不满"
+    },
+    {
+      "clip_id": "cs2_video_0024_0058",
+      "family": "cs2_video_0024",
+      "name": "小吃摊主",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0024/cs2_video_0024_0058.jpg",
+      "transcript": "那得多以前啊",
+      "current_emotion": "略带调侃，平静地回应客人"
+    },
+    {
+      "clip_id": "cs2_video_0024_0061",
+      "family": "cs2_video_0024",
+      "name": "面馆老板",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0024/cs2_video_0024_0061.jpg",
+      "transcript": "可不可以直接来四碗",
+      "current_emotion": "语气直白实在，带着点调侃的意味"
+    },
+    {
+      "clip_id": "cs2_video_0024_0072",
+      "family": "cs2_video_0024",
+      "name": "吕大头",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0024/cs2_video_0024_0072.jpg",
+      "transcript": "最好咱们还是别让邻居们发现。",
+      "current_emotion": "小心翼翼，带着顾虑，担心被旁人撞见"
+    },
+    {
+      "clip_id": "cs2_video_0024_0102",
+      "family": "cs2_video_0024",
+      "name": "新闻记者",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0024/cs2_video_0024_0102.jpg",
+      "transcript": "就是在我们路过的时候，旁边的农田已经全部被冲垮掉了",
+      "current_emotion": "严肃郑重，客观报道灾区的受灾情况"
+    },
+    {
+      "clip_id": "cs2_video_0027_0002",
+      "family": "cs2_video_0027",
+      "name": "凤霞",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0027/cs2_video_0027_0002.jpg",
+      "transcript": "爹，爷爷又来骂你了。",
+      "current_emotion": "带着孩童的急切感，语气直白，只是单纯传话没有多余情绪"
+    },
+    {
+      "clip_id": "cs2_video_0027_0011",
+      "family": "cs2_video_0027",
+      "name": "老全",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0027/cs2_video_0027_0011.jpg",
+      "transcript": "别说你们想跑，我要是不为找我兄弟啊，早就不穿这身装皮了我？",
+      "current_emotion": "语气沉稳带着沧桑，有着久经沙场的麻木感，也藏着寻找兄弟的执念"
+    },
+    {
+      "clip_id": "cs2_video_0029_0004",
+      "family": "cs2_video_0029",
+      "name": "房书记",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0029/cs2_video_0029_0004.jpg",
+      "transcript": "今天晚上都将是最严峻的考验。",
+      "current_emotion": "语气凝重严肃，饱含对灾情的重视和带领大家扛过考验的决心"
+    },
+    {
+      "clip_id": "cs2_video_0029_0008",
+      "family": "cs2_video_0029",
+      "name": "王璐",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0029/cs2_video_0029_0008.jpg",
+      "transcript": "火已经逼近化学罐区了",
+      "current_emotion": "焦急紧张，急迫地通报火情逼近的危险情况"
+    },
+    {
+      "clip_id": "cs2_video_0029_0022",
+      "family": "cs2_video_0029",
+      "name": "张逸伦",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0029/cs2_video_0029_0022.jpg",
+      "transcript": "我想回家了妈妈",
+      "current_emotion": "疲惫脆弱，带着对母亲的深切思念和对死亡的恐惧"
+    },
+    {
+      "clip_id": "cs2_video_0030_0033",
+      "family": "cs2_video_0030",
+      "name": "游天鸣",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0030/cs2_video_0030_0033.jpg",
+      "transcript": "也就是长生，他是我小学同学。",
+      "current_emotion": "语气平稳，处于正常陈述的状态"
+    },
+    {
+      "clip_id": "cs2_video_0030_0041",
+      "family": "cs2_video_0030",
+      "name": "傅正",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0030/cs2_video_0030_0041.jpg",
+      "transcript": "就是民俗文化，简单点说，就是想请你们游家班吹一场唢呐",
+      "current_emotion": "语气平和恳切，带着推进文化保护工作的正式感"
+    },
+    {
+      "clip_id": "cs2_video_0038_0005",
+      "family": "cs2_video_0038",
+      "name": "袁帅",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0038/cs2_video_0038_0005.jpg",
+      "transcript": "这么优秀的男人，早就应该结婚生子了",
+      "current_emotion": "语气带着感慨，认同对方的优秀，同时略带对其单身状态的惋惜"
+    },
+    {
+      "clip_id": "cs2_video_0047_0051",
+      "family": "cs2_video_0047",
+      "name": "证人",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0047/cs2_video_0047_0051.jpg",
+      "transcript": "我不认识他",
+      "current_emotion": "语气平静，做出否认认识当事人的回答"
+    },
+    {
+      "clip_id": "cs2_video_0047_0060",
+      "family": "cs2_video_0047",
+      "name": "植物学家",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0047/cs2_video_0047_0060.jpg",
+      "transcript": "是黑色曼陀罗，也叫复仇之花",
+      "current_emotion": "语气平稳，专业地陈述植物相关的知识信息"
+    },
+    {
+      "clip_id": "cs2_video_0048_0016",
+      "family": "cs2_video_0048",
+      "name": "夏雨",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0048/cs2_video_0048_0016.jpg",
+      "transcript": "咱们除了压岁钱就没有别的资金来源吗",
+      "current_emotion": "语气带着困惑，面露发愁，对资金来源感到迷茫"
+    },
+    {
+      "clip_id": "cs2_video_0048_0017",
+      "family": "cs2_video_0048",
+      "name": "玛丽",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0048/cs2_video_0048_0017.jpg",
+      "transcript": "夏东海，你别太自私",
+      "current_emotion": "语气带着不满与指责，情绪激动，处于争执状态"
+    },
+    {
+      "clip_id": "cs2_video_0048_0021",
+      "family": "cs2_video_0048",
+      "name": "姥姥",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0048/cs2_video_0048_0021.jpg",
+      "transcript": "老了，这耳朵不好使了",
+      "current_emotion": "带着自嘲的感慨，语气平和略带无奈"
+    },
+    {
+      "clip_id": "cs2_video_0049_0018",
+      "family": "cs2_video_0049",
+      "name": "林宁",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0049/cs2_video_0049_0018.jpg",
+      "transcript": "我动不了了，你们谁来帮我一把",
+      "current_emotion": "着急慌乱，求助时带着窘迫感"
+    },
+    {
+      "clip_id": "cs2_video_0049_0022",
+      "family": "cs2_video_0049",
+      "name": "夏雪",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0049/cs2_video_0049_0022.jpg",
+      "transcript": "这能怪谁啊，要怪也只能怪你自己",
+      "current_emotion": "平静中带着不以为然，觉得对方是咎由自取"
+    },
+    {
+      "clip_id": "cs2_video_0050_0002",
+      "family": "cs2_video_0050",
+      "name": "夏雪",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0050/cs2_video_0050_0002.jpg",
+      "transcript": "您说你说那话干嘛呀",
+      "current_emotion": "略带不满与嗔怪，觉得对方的话说得不合适"
+    }
+  ]
+}
