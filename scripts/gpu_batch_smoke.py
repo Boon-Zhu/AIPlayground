@@ -234,6 +234,48 @@ def select_cncvs_sample(
     return picked, meta
 
 
+def select_cs2video_sample(
+    sample_size: int, seed: int
+) -> tuple[list[str], dict[str, dict[str, Any]]]:
+    """cs2_video 家族确定性抽样：跨家族（视频源）轮转，保证来源多样性。"""
+    dirs = sorted(
+        d.name
+        for d in RAW_ROOT.iterdir()
+        if d.is_dir() and d.name.startswith("cs2_video_")
+    )
+    if not dirs:
+        raise RuntimeError("data/raw 下未找到 cs2_video_* 目录")
+
+    families: dict[str, list[str]] = {}
+    for cid in dirs:
+        families.setdefault("_".join(cid.split("_")[:3]), []).append(cid)
+    family_ids = sorted(families)
+    cursor = {fid: 0 for fid in family_ids}
+    offset = seed % len(family_ids)
+
+    picked: list[str] = []
+    while len(picked) < sample_size:
+        progressed = False
+        for i in range(len(family_ids)):
+            if len(picked) >= sample_size:
+                break
+            fid = family_ids[(offset + i) % len(family_ids)]
+            idx = cursor[fid]
+            if idx >= len(families[fid]):
+                continue
+            picked.append(families[fid][idx])
+            cursor[fid] += 1
+            progressed = True
+        if not progressed:
+            break
+    logger.info(
+        "cs2_video 抽样 %d 条（家族 %d 个）",
+        len(picked),
+        len({"_".join(c.split("_")[:3]) for c in picked}),
+    )
+    return sorted(picked), {}
+
+
 # ---------------------------------------------------------------------------
 # Worker：单进程跑 ClipPreprocessor + 计时探针（逻辑源自评估期 eval_driver）
 # ---------------------------------------------------------------------------
@@ -539,6 +581,8 @@ def run_coordinator(
 ) -> None:
     if dataset == "cncvs":
         ids, sample_meta = select_cncvs_sample(sample_size, seed)
+    elif dataset == "cs2video":
+        ids, sample_meta = select_cs2video_sample(sample_size, seed)
     else:
         ids, sample_meta = select_sample(sample_size, seed), {}
     ids_file = out_root / "sample_ids.json"
@@ -702,8 +746,8 @@ def main() -> None:
     p_coord.add_argument(
         "--dataset",
         default="mix",
-        choices=("mix", "cncvs"),
-        help="抽样口径：mix=etk+cs2_video（默认）；cncvs=CN-CVS 分层抽样",
+        choices=("mix", "cncvs", "cs2video"),
+        help="抽样口径：mix=etk+cs2（默认）；cncvs=CN-CVS 分层；cs2video=仅 cs2_video 家族",
     )
     p_coord.add_argument(
         "--max-n", type=int, default=3, help="最大并发 worker 数（默认 3）"

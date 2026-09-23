@@ -5,7 +5,9 @@
 
 > **2026-09-23 更新（本方案待重排）**：
 > 1. **范围扩大**：CN-CVS 已导入（7,476 clip / 10.02h，yield 96.7%），生产范围应为 **29,082 clip**；全语料可用 ≈27,536 clip / **≈33.8h**（30h 下限已满足）。见 [cncvs-yield-timing-eval.md](../reports/cncvs-yield-timing-eval.md)。
-> 2. **墙钟基线已失效**：§二 的 8.60 / 4.53 / 3.41 s/clip 是 blendshape 重构后、MediaPipe 固定开销修复前的数据；该开销已于 2026-09-23 修复（惰性 IMAGE + 异步关闭），CN-CVS 端到端降至 N=1 3.08 / N=2 2.42 s/clip。etk / cs2 需按新代码重测后再重排批次。
+> 2. **墙钟基线已重测（AC 电源，2026-09-23）**：§二 的 8.60 / 4.53 / 3.41 s/clip 已作废。接通电源复测：CN-CVS N=1 3.13 / N=2 2.17；cs2_video N=1 5.21 / N=2 3.72；mix（etk 为主）N=1 11.70 / N=2 6.71 s/clip。
+>    全语料（29,082）N=2 估算 ≈ **39h**（etk ≈32.2h + cs2_video ≈2.4h + CN-CVS ≈4.5h），N=1 ≈66h；确定性摘要后无 LLM 网络阶段。
+>    优化：ASR 实例复用**已落地**（2026-09-23，同批 A/B 省 0.84s/clip → 全量 ≈39h → **≈35h**）；MediaPipe 0.5× 检测输入 ≈−15h 但有输出差异，需质量验证。
 > 3. **文本摘要改为确定性装配**（2026-09-23，`summary_mode=deterministic`）：现有三源上下文全部 ≤512 token，
 >    LLM 压缩不再需要 → 删除 API 依赖、谷段排期与 `summarize_first` 任务；cs2_video 的 `scene_summary`
 >    已迁移进 `context.json`（777 条）。全量 28,185 条确定性摘要 0 条超限。

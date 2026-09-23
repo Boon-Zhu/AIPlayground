@@ -41,7 +41,7 @@
 | `src/data/asr_align.py` | `ASRAligner` — Qwen3-ForcedAligner-0.6B → 词级时间戳 [{start, end, text, score}] |
 | `src/data/text_summarize.py` | `DeterministicSummarizer`（v0.1 默认，2026-09-23）— 由 `context.json`/台词确定性装配 {emotion, traits, context}，缺失字段「未知」占位、按优先级预算裁剪至 ≤512；`LLMTextSummarizer` — DeepSeek API（`summary_mode=llm`，保留）；`build_summarizer()` 工厂 |
 | `scripts/apply_scene_summary_to_raw.py` | `scene_summary` 幂等迁移 — `plan_*/summary_*` → 中间产物 + `data/raw` 的 `context.json`（备份只写一次、dry-run、报告 `scene_summary_apply_report.json`）；已补写 777/1,459 条 |
-| `src/data/preprocess.py` | `ClipPreprocessor` — 批量编排器，PyAV 音轨提取 + demucs 人声分离 + OpenCV 帧率重采样 + 三脚本串联 + 断点续跑 + LLM 线程池并发；可选 `audio.wav` 语音源优先（ADR-0006/E-9：存在即用，否则回退 video.mp4 音轨）；空 `transcript.txt` 片段 warn + skip（N-9，不中断整批） |
+| `src/data/preprocess.py` | `ClipPreprocessor` — 批量编排器，PyAV 音轨提取 + demucs 人声分离 + OpenCV 帧率重采样 + 三脚本串联 + 断点续跑 + 文本摘要线程池并发；可选 `audio.wav` 语音源优先（ADR-0006/E-9）；空 `transcript.txt` warn + skip（N-9）；ASRAligner 进程内复用 `_get_aligner()`（2026-09-23，省 0.84s/clip） |
 | `src/data/video_splitter.py` | `VideoSplitter` — PyAV stream copy → {clip_id}/（video.mp4 + transcript.txt + context.json），2 层源优先级（Q13），B2-12 错误隔离 + Q4 失败清理 |
 | `src/data/ch_sims_import.py` | `ChSimsImporter` — CH-SIMS v2 → data/raw 整理（C-1…C-9）：溯源复合 clip_id（ADR 0005）+ 硬链接 + ffprobe 预检 + allowlist legacy 清理 + 幂等/force/dry-run + 报告 JSON + CLI |
 | `tests/test_ch_sims_import.py` | 13 项测试（产物/硬链接 / 垃圾计数 / 幂等 / force / corrupt / 预检 fail-fast / 清理语义 / dry-run / CLI 退出码） |
@@ -151,4 +151,4 @@
 4. ~~训练脚本~~（损失函数、评估指标、训练循环）✅
 5. **推理 API + 后处理**
 
-### 测试总计：603 项（`pytest tests/ -q` 实测 2026-09-23；增量：404（09-14）→ blendshape 预处理 10 → 414 → `face_cluster` 39 → 453（09-16）→ `script_parse`+`script_context` 68 → 521（09-17）→ 回归 26 → 547 → 场次兜底 + 截图导出 9 → 556（09-19）→ `web_ai_ingest` 18 → 574 → 逐片段覆盖表 2 项 → 576（09-22）→ MediaPipe 固定开销修复 10 → 586（09-23）→ 确定性文本摘要 + scene_summary 迁移 17 → **603 项**）
+### 测试总计：605 项（`pytest tests/ -q` 实测 2026-09-23；增量：404（09-14）→ blendshape 预处理 10 → 414 → `face_cluster` 39 → 453（09-16）→ `script_parse`+`script_context` 68 → 521（09-17）→ 回归 26 → 547 → 场次兜底 + 截图导出 9 → 556（09-19）→ `web_ai_ingest` 18 → 574 → 逐片段覆盖表 2 项 → 576（09-22）→ MediaPipe 固定开销修复 10 → 586（09-23）→ 确定性文本摘要 + scene_summary 迁移 17 → 603 → ASR 复用 2 → **605 项**）

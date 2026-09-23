@@ -573,6 +573,44 @@ class TestMocked:
         )
         assert saved == result
 
+    # ---- ASR 实例复用（2026-09-23） --------------------------------------
+
+    def test_get_aligner_reuses_single_instance(self, preprocessor):
+        """_get_aligner 懒加载且进程内复用（模型只加载一次）。"""
+        cfg = OmegaConf.create({"asr_align": {"model_name": "Qwen/Test"}})
+
+        with (
+            mock.patch.object(preprocessor, "_get_pipeline_cfg", return_value=cfg),
+            mock.patch("src.data.asr_align.ASRAligner") as mock_cls,
+        ):
+            first = preprocessor._get_aligner()
+            second = preprocessor._get_aligner()
+
+        assert first is second
+        assert mock_cls.call_count == 1
+
+    def test_process_one_reuses_aligner_across_clips(self, tmp_path, preprocessor):
+        """多个 clip 串行处理时只构造一次 ASRAligner、align_to_file 每 clip 调用。"""
+        in_dir = tmp_path / "clips"
+        out_dir = tmp_path / "out"
+        _make_clip_dir(in_dir, "clip_001")
+        _make_clip_dir(in_dir, "clip_002")
+        clips = preprocessor._scan_clips(in_dir)
+        assert len(clips) == 2
+
+        stack, _, mock_asr = _pipeline_mocks(preprocessor, alignment_words=3)
+        with (
+            stack,
+            mock.patch(
+                "src.data.asr_align.ASRAligner", return_value=mock_asr
+            ) as mock_cls,
+        ):
+            for clip in clips:
+                preprocessor._process_one(clip, out_dir, force=True)
+
+        assert mock_cls.call_count == 1
+        assert mock_asr.align_to_file.call_count == 2
+
     # ---- keep_video flag ---------------------------------------------------
 
     def test_keep_video_false_deletes_intermediate(self, tmp_path, preprocessor):
