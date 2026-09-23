@@ -78,6 +78,7 @@ docs/
 |------|------|
 | [datasets-survey.md](reports/datasets-survey.md) | v0.1 训练数据候选调研与建议组合 |
 | [real-data-training-eval.md](reports/real-data-training-eval.md) | data/raw 全量盘点与训练就绪度评估 |
+| [cncvs-yield-timing-eval.md](reports/cncvs-yield-timing-eval.md) | CN-CVS yield / 计时冒烟（含 MediaPipe 固定开销定位与全语料 30h 目标更新） |
 | [cs2-context-ab-experiment.md](reports/cs2-context-ab-experiment.md) | cs2_video 来源识别 + 剧情上下文生成：策略 A/B 对照实验 |
 | [cs2-source-identify-prompts.md](reports/cs2-source-identify-prompts.md) | cs2_video 来源识别：网页端 AI（带联网搜索）提示词，供跨模型对照实验 |
 

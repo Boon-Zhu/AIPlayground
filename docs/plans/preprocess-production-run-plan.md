@@ -3,6 +3,11 @@
 > 日期：2026-09-06 ｜ 依据：[docs/reports/real-data-training-eval.md](../reports/real-data-training-eval.md)（yield/墙钟实测）与用户决策：本轮仅处理 EmotionTalk + CH-SIMS `video_*` 家族（aqgy3/4/5、csbgs2、test* 经人眼检查为影视原片直截、多人脸频发，本轮排除）。
 > 目的：23,653 → **21,606 clip** 的分批生产 preprocess 排期与执行规范。feature_extract / 训练另立任务，本方案只覆盖 preprocess（含 LLM 摘要阶段）。
 
+> **2026-09-23 更新（本方案待重排）**：
+> 1. **范围扩大**：CN-CVS 已导入（7,476 clip / 10.02h，yield 96.7%），生产范围应为 **29,082 clip**；全语料可用 ≈27,536 clip / **≈33.8h**（30h 下限已满足）。见 [cncvs-yield-timing-eval.md](../reports/cncvs-yield-timing-eval.md)。
+> 2. **墙钟基线已失效**：§二 的 8.60 / 4.53 / 3.41 s/clip 是 blendshape 重构后、MediaPipe 固定开销修复前的数据；该开销已于 2026-09-23 修复（惰性 IMAGE + 异步关闭），CN-CVS 端到端降至 N=1 3.08 / N=2 2.42 s/clip。etk / cs2 需按新代码重测后再重排批次。
+> 3. 批次划分（§二）与时间线（§七）仍按旧范围书写，待 etk/cs2 新计时与用户确认后重排。
+
 ## 一、范围与量
 
 | 数据集 | clip 数 | 原始时长 | 可用率（实测抽样） | 预计可用 clip | 预计可用时长 |

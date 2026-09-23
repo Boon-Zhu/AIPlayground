@@ -7,6 +7,8 @@
 from __future__ import annotations
 
 import os
+import threading
+import time
 from collections.abc import Sequence
 from unittest import mock
 
@@ -17,7 +19,9 @@ from omegaconf import DictConfig, OmegaConf
 from src.data.blendshape_extract import (
     BlendshapeExtractor,
     BlendshapeFrameStats,
+    _LazyImageLandmarker,
     crop_letterbox,
+    flush_landmarker_closes,
     horizontal_tiles,
 )
 
@@ -535,6 +539,233 @@ class TestFrameStats:
         np.save(str(output), np.zeros((5, 52), dtype=np.float32))
         extractor.extract_to_file("dummy.mp4", str(output), force=False)
         assert extractor.last_frame_stats is None
+
+
+# ---------------------------------------------------------------------------
+# TestLazyImageLandmarker（2026-09-23：IMAGE 回退实例惰性创建）
+# ---------------------------------------------------------------------------
+
+
+class TestLazyImageLandmarker:
+    """普通环境 landmarker 原生 close 固定 ~5s，IMAGE 回退实例须按需创建。"""
+
+    def test_process_frame_defers_creation_when_video_detects(self, extractor) -> None:
+        frame = np.full((100, 200, 3), 180, dtype=np.uint8)
+        created: list[str | None] = []
+
+        def factory(running_mode=None):
+            created.append(running_mode)
+            return _FakeLandmarker([1])
+
+        lazy = _LazyImageLandmarker(extractor)
+        with mock.patch.object(extractor, "_create_landmarker", side_effect=factory):
+            scores, count, tile_rescued, trimmed = extractor._process_frame(
+                _FakeLandmarker([1]), frame, 0, lazy
+            )
+
+        assert scores is not None and count == 1
+        assert tile_rescued is False
+        assert created == []  # 未触发回退 → 不创建 IMAGE landmarker
+        assert lazy.created is False
+
+    def test_process_frame_creates_image_landmarker_on_fallback(
+        self, extractor
+    ) -> None:
+        frame = np.zeros((120, 300, 3), dtype=np.uint8)
+        frame[:, 100:200] = 200
+        created: list[str | None] = []
+        image_lm = _FakeLandmarker([0, 1])  # 第 2 块命中
+
+        def factory(running_mode=None):
+            created.append(running_mode)
+            return image_lm
+
+        lazy = _LazyImageLandmarker(extractor)
+        with mock.patch.object(extractor, "_create_landmarker", side_effect=factory):
+            scores, count, tile_rescued, _ = extractor._process_frame(
+                _FakeLandmarker([0, 0]), frame, 0, lazy
+            )
+
+        assert count == 1 and tile_rescued is True
+        assert created == ["IMAGE"]
+        assert lazy.created is True
+
+    def test_process_frame_reuses_created_landmarker(self, extractor) -> None:
+        frame = np.zeros((120, 300, 3), dtype=np.uint8)
+        frame[:, 100:200] = 200
+        calls: list[str | None] = []
+        image_lm = _FakeLandmarker([0, 1, 0, 1])
+
+        def factory(running_mode=None):
+            calls.append(running_mode)
+            return image_lm
+
+        lazy = _LazyImageLandmarker(extractor)
+        with mock.patch.object(extractor, "_create_landmarker", side_effect=factory):
+            extractor._process_frame(_FakeLandmarker([0, 0]), frame, 0, lazy)
+            extractor._process_frame(_FakeLandmarker([0, 0]), frame, 33, lazy)
+
+        assert calls == ["IMAGE"]  # 两次回退只创建一次
+
+    def test_lazy_close_is_noop_when_never_created(self, extractor) -> None:
+        lazy = _LazyImageLandmarker(extractor)
+        lazy.close()
+        assert lazy.created is False
+
+    def test_lazy_close_closes_created_landmarker(self, extractor) -> None:
+        frame = np.zeros((120, 300, 3), dtype=np.uint8)
+        frame[:, 100:200] = 200
+        image_lm = _FakeLandmarker([0, 1])
+        lazy = _LazyImageLandmarker(extractor)
+        with mock.patch.object(extractor, "_create_landmarker", return_value=image_lm):
+            extractor._process_frame(_FakeLandmarker([0, 0]), frame, 0, lazy)
+
+        assert lazy.created is True
+        lazy.close()
+        assert image_lm.closed is True
+        assert lazy.created is False
+
+    def test_extract_skips_image_landmarker_when_all_frames_detected(
+        self, extractor
+    ) -> None:
+        n = 3
+        cap = _mock_video_capture(n)
+        results = _mock_detect_results([[0.5] * 52 for _ in range(n)])
+        created: list[str | None] = []
+        video_lm = mock.MagicMock(
+            detect_for_video=mock.MagicMock(side_effect=results),
+            close=mock.MagicMock(),
+        )
+
+        def factory(running_mode=None):
+            created.append(running_mode)
+            return video_lm
+
+        with (
+            mock.patch.object(extractor, "_open_video", return_value=(cap, 30.0, n)),
+            mock.patch.object(
+                extractor, "_make_mp_image", return_value=mock.MagicMock()
+            ),
+            mock.patch.object(extractor, "_create_landmarker", side_effect=factory),
+        ):
+            extractor.extract("dummy.mp4")
+
+        assert created == [None]  # 仅 VIDEO landmarker
+
+    def test_extract_creates_and_closes_image_landmarker_on_fallback(
+        self, extractor
+    ) -> None:
+        n = 2
+        cap = _mock_video_capture(n)
+        # frame 0：VIDEO 模式失败 → 触发分块回退；frame 1：VIDEO 模式命中
+        video_results = _mock_detect_results([None, [0.5] * 52])
+        image_results = _mock_detect_results([[0.4] * 52])
+        video_lm = mock.MagicMock(
+            detect_for_video=mock.MagicMock(side_effect=video_results),
+            close=mock.MagicMock(),
+        )
+        image_lm = mock.MagicMock(
+            detect=mock.MagicMock(side_effect=image_results),
+            close=mock.MagicMock(),
+        )
+        created: list[str | None] = []
+
+        def factory(running_mode=None):
+            created.append(running_mode)
+            return image_lm if running_mode == "IMAGE" else video_lm
+
+        with (
+            mock.patch.object(extractor, "_open_video", return_value=(cap, 30.0, n)),
+            mock.patch.object(
+                extractor, "_make_mp_image", return_value=mock.MagicMock()
+            ),
+            mock.patch.object(extractor, "_create_landmarker", side_effect=factory),
+        ):
+            out = extractor.extract("dummy.mp4")
+
+        assert created == [None, "IMAGE"]
+        assert image_lm.close.called
+        assert video_lm.close.called
+        assert out.shape == (n, 52)
+
+
+# ---------------------------------------------------------------------------
+# TestAsyncClose（2026-09-23：landmarker 后台关闭）
+# ---------------------------------------------------------------------------
+
+
+class TestAsyncClose:
+    """原生 close 固定 ~5s；async_close_workers>0 时应提交后台、不阻塞 extract。"""
+
+    @staticmethod
+    def _extractor_with_workers(workers: int, base_cfg) -> BlendshapeExtractor:
+        cfg = OmegaConf.create(
+            {
+                **OmegaConf.to_container(base_cfg, resolve=True),
+                "async_close_workers": workers,
+            }
+        )
+        return BlendshapeExtractor(cfg)
+
+    def test_async_close_does_not_block_extract(self, default_cfg) -> None:
+        extractor = self._extractor_with_workers(1, default_cfg)
+        n = 2
+        cap = _mock_video_capture(n)
+        results = _mock_detect_results([[0.5] * 52 for _ in range(n)])
+        closed = threading.Event()
+        landmarker = mock.MagicMock(
+            detect_for_video=mock.MagicMock(side_effect=results),
+        )
+
+        def slow_close() -> None:
+            time.sleep(0.3)
+            closed.set()
+
+        landmarker.close = slow_close
+
+        with (
+            mock.patch.object(extractor, "_open_video", return_value=(cap, 30.0, n)),
+            mock.patch.object(
+                extractor, "_make_mp_image", return_value=mock.MagicMock()
+            ),
+            mock.patch.object(extractor, "_create_landmarker", return_value=landmarker),
+        ):
+            t0 = time.monotonic()
+            extractor.extract("dummy.mp4")
+            elapsed = time.monotonic() - t0
+
+        assert elapsed < 0.25  # 未被 0.3s 的 close 阻塞
+        assert flush_landmarker_closes(2.0) is True
+        assert closed.is_set()
+
+    def test_negative_workers_rejected(self, default_cfg) -> None:
+        cfg = OmegaConf.create(
+            {
+                **OmegaConf.to_container(default_cfg, resolve=True),
+                "async_close_workers": -1,
+            }
+        )
+        with pytest.raises(ValueError, match="async_close_workers"):
+            BlendshapeExtractor(cfg)
+
+    def test_sync_close_default_blocks(self, extractor) -> None:
+        """未配置 async_close_workers 时保持同步关闭（默认兼容行为）。"""
+        n = 1
+        cap = _mock_video_capture(n)
+        results = _mock_detect_results([[0.5] * 52])
+        landmarker = mock.MagicMock(
+            detect_for_video=mock.MagicMock(side_effect=results),
+            close=mock.MagicMock(),
+        )
+        with (
+            mock.patch.object(extractor, "_open_video", return_value=(cap, 30.0, n)),
+            mock.patch.object(
+                extractor, "_make_mp_image", return_value=mock.MagicMock()
+            ),
+            mock.patch.object(extractor, "_create_landmarker", return_value=landmarker),
+        ):
+            extractor.extract("dummy.mp4")
+        assert landmarker.close.called
 
 
 # ---------------------------------------------------------------------------

@@ -48,6 +48,7 @@ logger = logging.getLogger("gpu_batch_smoke")
 
 ROOT = Path(__file__).resolve().parents[1]
 RAW_ROOT = ROOT / "data" / "raw"
+CNCVS_MANIFEST = ROOT / "data" / "cn-cvs" / "cncvs_speech_v1_manifest.json"
 
 # 每 clip 的乐观耗时假设（秒），仅用于启动时的预计时长提示。
 ASSUMED_CLIP_SECONDS = 10.0
@@ -152,6 +153,87 @@ def select_sample(sample_size: int, seed: int) -> list[str]:
     return picked
 
 
+def select_cncvs_sample(
+    sample_size: int, seed: int
+) -> tuple[list[str], dict[str, dict[str, Any]]]:
+    """CN-CVS 确定性抽样：按 split 配额 + 跨说话人均衡。
+
+    Returns:
+        (clip_ids, meta)：meta[clip_id] 含 spkid / split / 源时长 t。
+    """
+    if not CNCVS_MANIFEST.is_file():
+        raise FileNotFoundError(f"CN-CVS 清单不存在: {CNCVS_MANIFEST}")
+    manifest = json.loads(CNCVS_MANIFEST.read_text(encoding="utf-8"))
+
+    by_split: dict[str, dict[str, list[dict[str, Any]]]] = {
+        "train": {},
+        "val": {},
+        "test": {},
+    }
+    for spk in manifest["speakers"]:
+        split = spk["split"]
+        for clip in spk["clips"]:
+            by_split[split].setdefault(spk["spkid"], []).append(clip)
+
+    # split 配额按清单占比（train 80.9% / val 10.2% / test 8.9%），每档至少 2 条
+    n_test = max(2, round(sample_size * 0.089))
+    n_val = max(2, round(sample_size * 0.102))
+    n_train = max(0, sample_size - n_test - n_val)
+    quotas = {"train": n_train, "val": n_val, "test": n_test}
+
+    picked: list[str] = []
+    meta: dict[str, dict[str, Any]] = {}
+    for split, quota in quotas.items():
+        speakers = by_split[split]
+        speaker_ids = sorted(speakers)
+        if not speaker_ids or quota <= 0:
+            continue
+        # 每个说话人先按目录内 clip 排序，再跨说话人轮转取，保证说话人多样性
+        for sid in speaker_ids:
+            speakers[sid] = sorted(speakers[sid], key=lambda c: c["clip_id"])
+        cursor = {sid: 0 for sid in speaker_ids}
+        offset = seed % len(speaker_ids)
+        taken = 0
+        while taken < quota:
+            progressed = False
+            for i in range(len(speaker_ids)):
+                if taken >= quota:
+                    break
+                sid = speaker_ids[(offset + i) % len(speaker_ids)]
+                clips = speakers[sid]
+                idx = cursor[sid]
+                if idx >= len(clips):
+                    continue
+                clip = clips[idx]
+                cursor[sid] += 1
+                clip_id = clip["clip_id"]
+                if not (RAW_ROOT / clip_id).is_dir():
+                    continue
+                picked.append(clip_id)
+                meta[clip_id] = {
+                    "spkid": sid,
+                    "split": split,
+                    "t": float(clip.get("t") or 0.0),
+                }
+                taken += 1
+                progressed = True
+            if not progressed:
+                break
+
+    picked = sorted(set(picked))
+    logger.info(
+        "CN-CVS 抽样 %d 条（split: train %d / val %d / test %d，说话人 %d）",
+        len(picked),
+        sum(1 for c in picked if meta[c]["split"] == "train"),
+        sum(1 for c in picked if meta[c]["split"] == "val"),
+        sum(1 for c in picked if meta[c]["split"] == "test"),
+        len({meta[c]["spkid"] for c in picked}),
+    )
+    if len(picked) < min(sample_size, 12):
+        raise RuntimeError(f"CN-CVS 抽样不足: 仅 {len(picked)} 条")
+    return picked, meta
+
+
 # ---------------------------------------------------------------------------
 # Worker：单进程跑 ClipPreprocessor + 计时探针（逻辑源自评估期 eval_driver）
 # ---------------------------------------------------------------------------
@@ -162,8 +244,13 @@ def _clip_key(path_like: Any) -> str | None:
         parts = Path(str(path_like)).parts
     except Exception:
         return None
+    # 优先匹配 data/raw 下真实存在的 clip 目录，避免临时根目录（如 /tmp/cncvs_smoke）
+    # 因前缀相同而被误判为 clip。
     for part in parts:
-        if part.startswith(("cs2_", "etk_")):
+        if part.startswith(("cs2_", "etk_", "cncvs_")) and (RAW_ROOT / part).is_dir():
+            return part
+    for part in parts:
+        if part.startswith(("cs2_", "etk_", "cncvs_")):
             return part
     return None
 
@@ -193,7 +280,7 @@ def _setup(clip_ids: Sequence[str], raw_root: Path, out_root: Path) -> None:
         src = RAW_ROOT / cid
         dst = raw_root / cid
         dst.mkdir()
-        for fn in ("video.mp4", "audio.wav", "transcript.txt"):
+        for fn in ("video.mp4", "audio.wav", "transcript.txt", "context.json"):
             f = src / fn
             if f.is_file():
                 shutil.copy2(f, dst / fn)
@@ -245,33 +332,9 @@ def run_worker(
 
         setattr(ClipPreprocessor, name, make())
 
-    # 逐帧人脸统计 + blendshape/asr 阶段计时
+    # 人脸统计：blendshape 提取器已将 FrameStats 暴露为 last_frame_stats（2026-09 重构），
+    # 不再 monkeypatch 内部逐帧方法，避免与实现细节耦合。
     face_stats: dict[str, dict[str, int]] = {}
-    orig_frame = BlendshapeExtractor._process_frame
-
-    def process_frame(self: Any, landmarker: Any, frame: Any, timestamp_ms: int) -> Any:
-        arr, cnt = orig_frame(self, landmarker, frame, timestamp_ms)
-        st = face_stats.setdefault(
-            getattr(self, "_eval_clip", "?"),
-            {"frames": 0, "valid": 0, "no_face": 0, "multi_face": 0},
-        )
-        st["frames"] += 1
-        if cnt == 0:
-            st["no_face"] += 1
-        elif cnt >= 2:
-            st["multi_face"] += 1
-        else:
-            st["valid"] += 1
-        return arr, cnt
-
-    orig_extract = BlendshapeExtractor.extract
-
-    def extract(self: Any, video_path: Any) -> Any:
-        self._eval_clip = _clip_key(video_path) or "unknown"
-        return orig_extract(self, video_path)
-
-    BlendshapeExtractor._process_frame = process_frame
-    BlendshapeExtractor.extract = extract
 
     for name, cls, meth in (
         ("blendshape", BlendshapeExtractor, "extract_to_file"),
@@ -294,6 +357,21 @@ def run_worker(
                                     key, {}
                                 ).get(name, 0.0) + (time.monotonic() - t0)
                                 added = True
+                                if name == "blendshape":
+                                    stats = getattr(self, "last_frame_stats", None)
+                                    if stats is not None:
+                                        face_stats[key] = {
+                                            "frames": int(stats.total_frames),
+                                            "valid": int(stats.valid_frames),
+                                            "no_face": int(stats.no_face_frames),
+                                            "multi_face": int(stats.multi_face_frames),
+                                            "trimmed": int(
+                                                stats.letterbox_trimmed_frames
+                                            ),
+                                            "tile_rescued": int(
+                                                stats.tile_rescued_frames
+                                            ),
+                                        }
 
             return wrapped
 
@@ -418,11 +496,19 @@ def run_coordinator(
     keep: bool,
     device: str,
     seed: int,
+    dataset: str = "mix",
 ) -> None:
-    ids = select_sample(sample_size, seed)
+    if dataset == "cncvs":
+        ids, sample_meta = select_cncvs_sample(sample_size, seed)
+    else:
+        ids, sample_meta = select_sample(sample_size, seed), {}
     ids_file = out_root / "sample_ids.json"
     out_root.mkdir(parents=True, exist_ok=True)
     ids_file.write_text(json.dumps(ids, ensure_ascii=False), encoding="utf-8")
+    if sample_meta:
+        (out_root / "sample_meta.json").write_text(
+            json.dumps(sample_meta, ensure_ascii=False, indent=1), encoding="utf-8"
+        )
 
     logger.info("抽样 %d 条 -> %s", len(ids), ids_file)
     per_clip = ASSUMED_CLIP_SECONDS
@@ -433,7 +519,17 @@ def run_coordinator(
         sum_clip_runs * per_clip / 60 + max_n,
     )
 
-    summary: dict[str, Any] = {"device": device, "sample_size": len(ids), "runs": []}
+    summary: dict[str, Any] = {
+        "device": device,
+        "dataset": dataset,
+        "sample_size": len(ids),
+        "sample_source_seconds": round(
+            sum(m.get("t", 0.0) for m in sample_meta.values()), 2
+        )
+        if sample_meta
+        else None,
+        "runs": [],
+    }
     for n in range(1, max_n + 1):
         logger.info(
             "===== N=%d workers（每 worker ~%d 条）=====", n, (len(ids) + n - 1) // n
@@ -561,6 +657,12 @@ def main() -> None:
         "--sample-size", type=int, default=48, help="抽样 clip 数（默认 48）"
     )
     p_coord.add_argument(
+        "--dataset",
+        default="mix",
+        choices=("mix", "cncvs"),
+        help="抽样口径：mix=etk+cs2_video（默认）；cncvs=CN-CVS 分层抽样",
+    )
+    p_coord.add_argument(
         "--max-n", type=int, default=3, help="最大并发 worker 数（默认 3）"
     )
     p_coord.add_argument("--device", default="gpu", choices=("gpu", "cpu"))
@@ -591,6 +693,7 @@ def main() -> None:
             keep=args.keep,
             device=args.device,
             seed=args.seed,
+            dataset=args.dataset,
         )
     elif args.mode == "worker":
         os.chdir(str(ROOT))

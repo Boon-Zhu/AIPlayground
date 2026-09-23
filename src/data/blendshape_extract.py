@@ -23,6 +23,8 @@ import argparse
 import logging
 import os
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -43,6 +45,122 @@ logger = logging.getLogger(__name__)
 
 class BlendshapeExtractionError(Exception):
     """Blendshape 提取过程中不可恢复的错误。"""
+
+
+class _LazyImageLandmarker:
+    """惰性创建的 IMAGE 模式 FaceLandmarker（分块回退专用）。
+
+    2026-09-23：普通（非沙箱）环境下原生 ``close()`` 固定阻塞 ~5s，若每次
+    ``extract()`` 都预创建 IMAGE 回退实例，会让每个 clip 多付一次关闭开销。
+    实测 CN-CVS 仅 6/4,566 帧真正触发分块回退，故改为首次使用时才创建；
+    未创建时 ``close()`` 为空操作，行为与「预创建但未使用」等价。
+    """
+
+    def __init__(self, extractor: "BlendshapeExtractor") -> None:
+        """记录宿主提取器（用于按需创建）。"""
+        self._extractor = extractor
+        self._landmarker: Any | None = None
+
+    @property
+    def created(self) -> bool:
+        """IMAGE landmarker 是否已真正创建。"""
+        return self._landmarker is not None
+
+    def detect(self, image: Any) -> Any:
+        """IMAGE 模式检测；首次调用时创建底层 landmarker。"""
+        if self._landmarker is None:
+            self._landmarker = self._extractor._create_landmarker("IMAGE")
+        return self._landmarker.detect(image)
+
+    def close(self) -> None:
+        """关闭已创建的 landmarker；未创建时不做任何事。"""
+        if self._landmarker is not None:
+            self._landmarker.close()
+            self._landmarker = None
+
+
+class _LandmarkerCloseReaper:
+    """后台关闭 landmarker 的有界线程池。
+
+    2026-09-23：普通（非沙箱）环境下原生 ``MpFaceLandmarkerClose`` 固定阻塞
+    ~5s；把它放到后台线程可与下一 clip 的推理重叠（实测 5.02 → 1.67 s/clip
+     @4 线程），同时保留「每 clip 新建实例隔离追踪状态」的 G8 语义——只是把
+    销毁延后，不影响任何输出。
+
+    并发上限由信号量控制（= workers），避免待销毁的原生 graph 无界堆积。
+    """
+
+    def __init__(self, workers: int) -> None:
+        """创建固定并发度的关闭线程池。"""
+        self.workers = workers
+        self._pool = ThreadPoolExecutor(
+            max_workers=workers, thread_name_prefix="mp-close"
+        )
+        self._sem = threading.Semaphore(workers)
+
+    def schedule(self, obj: Any) -> None:
+        """提交一次关闭；并发已满时在调用线程等待（背压）。"""
+        self._sem.acquire()
+        try:
+            self._pool.submit(self._run, obj)
+        except Exception:
+            self._sem.release()
+            raise
+
+    def _run(self, obj: Any) -> None:
+        """执行关闭并释放并发额度。"""
+        try:
+            obj.close()
+        except Exception:  # pragma: no cover - 原生关闭异常不应影响主流程
+            logger.exception("landmarker 后台关闭失败")
+        finally:
+            self._sem.release()
+
+    def flush(self, timeout: float | None = None) -> bool:
+        """等待所有已提交的关闭完成（测试/退出前使用）。
+
+        Returns:
+            True 表示已全部完成；False 表示超时。
+        """
+        acquired = 0
+        try:
+            for _ in range(self.workers):
+                if not self._sem.acquire(timeout=timeout):
+                    return False
+                acquired += 1
+            return True
+        finally:
+            for _ in range(acquired):
+                self._sem.release()
+
+
+_CLOSE_REAPER: _LandmarkerCloseReaper | None = None
+_CLOSE_REAPER_LOCK = threading.Lock()
+
+
+def _get_close_reaper(workers: int) -> _LandmarkerCloseReaper:
+    """获取进程级共享的关闭线程池（按需扩容到请求的并发度）。"""
+    global _CLOSE_REAPER
+    with _CLOSE_REAPER_LOCK:
+        if _CLOSE_REAPER is None or _CLOSE_REAPER.workers < workers:
+            _CLOSE_REAPER = _LandmarkerCloseReaper(workers)
+        return _CLOSE_REAPER
+
+
+def flush_landmarker_closes(timeout: float | None = None) -> bool:
+    """等待所有待销毁的 landmarker 关闭完成。
+
+    Args:
+        timeout: 每个并发额度的等待上限（秒）；None 表示无限等待。
+
+    Returns:
+        True 表示已全部完成（或从未提交）；False 表示超时。
+    """
+    with _CLOSE_REAPER_LOCK:
+        reaper = _CLOSE_REAPER
+    if reaper is None:
+        return True
+    return reaper.flush(timeout)
 
 
 # ---------------------------------------------------------------------------
@@ -172,6 +290,13 @@ class BlendshapeExtractor:
             cfg.get("letterbox_threshold", LETTERBOX_THRESHOLD)
         )
         self._fallback_tiles: int = int(cfg.get("fallback_tiles", 3))
+        # 后台关闭并发度：>0 时把 landmarker 销毁放到线程池（普通环境原生 close
+        # 固定 ~5s，可与下一 clip 推理重叠）；0 = 同步关闭（默认，测试/调试友好）。
+        self._async_close_workers: int = int(cfg.get("async_close_workers", 0))
+        if self._async_close_workers < 0:
+            raise ValueError(
+                f"async_close_workers 必须 >= 0，当前: {self._async_close_workers}"
+            )
         # 最近一次 extract() 的逐帧统计；extract_to_file 命中已存在文件时为 None。
         self._last_frame_stats: BlendshapeFrameStats | None = None
 
@@ -185,6 +310,16 @@ class BlendshapeExtractor:
     def last_frame_stats(self) -> BlendshapeFrameStats | None:
         """最近一次 extract() 的逐帧人脸统计（未提取或跳过时为 None）。"""
         return self._last_frame_stats
+
+    def _close_landmarker(self, landmarker: Any) -> None:
+        """关闭 landmarker：按配置同步执行或提交到后台关闭线程池。"""
+        # 惰性 IMAGE 代理未真正创建时无需关闭，也不能占用后台并发额度
+        if getattr(landmarker, "created", True) is False:
+            return
+        if self._async_close_workers <= 0:
+            landmarker.close()
+            return
+        _get_close_reaper(self._async_close_workers).schedule(landmarker)
 
     # ---- 模型生命周期 -------------------------------------------------------
 
@@ -465,8 +600,9 @@ class BlendshapeExtractor:
 
         # G8: 每次 extract 创建新的 FaceLandmarker
         landmarker = self._create_landmarker()
-        image_landmarker = (
-            self._create_landmarker("IMAGE") if self._fallback_tiles > 1 else None
+        # IMAGE 回退 landmarker 惰性创建（见 _LazyImageLandmarker docstring）
+        image_landmarker: Any | None = (
+            _LazyImageLandmarker(self) if self._fallback_tiles > 1 else None
         )
 
         try:
@@ -542,9 +678,9 @@ class BlendshapeExtractor:
             return result
 
         finally:
-            landmarker.close()
+            self._close_landmarker(landmarker)
             if image_landmarker is not None:
-                image_landmarker.close()
+                self._close_landmarker(image_landmarker)
             cap.release()
 
     def extract_to_file(

@@ -15,6 +15,10 @@ blendshape_extract:
   # 0.5 依据 docs/reports/real-data-training-eval.md §6.2：etk 98.2%、cs2 可用 clip 中位 98.6%，
   # 低于 0.5 意味着多数帧靠插值/复制合成，属失败类而非「插值偏多但仍可用」。
   min_valid_frame_ratio: 0.5
+  # 后台关闭 landmarker 的并发度（2026-09-23）：普通环境下原生 close 固定
+  # 阻塞 ~5s，放入线程池可与下一 clip 的推理重叠；0 = 同步关闭（调试用）。
+  # 详见 docs/reports/cncvs-yield-timing-eval.md §三。
+  async_close_workers: 8
   fps_target: null              # null = 保持原帧率；30fps 重采样由 preprocess.py 负责
 
 asr_align:
