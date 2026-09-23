@@ -120,7 +120,7 @@ class ClipPreprocessor:
     """批量预处理编排器。
 
     接收已切好的 {clip_id}/ 目录，串行处理音视频（GPU 安全），
-    仅 LLM 摘要跨片段并发（G-P3）。
+    仅文本摘要跨片段并发（G-P3）。
 
     G-P4: 片段级 checkpoint（完成即追加）。
     G-P8: checkpoint（机读）+ report（人读）分离。
@@ -504,7 +504,7 @@ class ClipPreprocessor:
         output_dir: Path,
         force: bool,
     ) -> dict[str, Any]:
-        """处理单个片段的音视频管线（GPU 安全，不含 LLM 摘要）。
+        """处理单个片段的音视频管线（GPU 安全，不含文本摘要）。
 
         流程: 音频提取 → 人声分离 → 音频重采样 → 视频重采样 → Blendshape → ASR 对齐
 
@@ -514,7 +514,7 @@ class ClipPreprocessor:
             force: 是否覆盖已存在的输出文件。
 
         Returns:
-            片段处理报告（不含 LLM 摘要结果）。
+            片段处理报告（不含文本摘要结果）。
         """
         clip_out = output_dir / clip.clip_id
         clip_out.mkdir(parents=True, exist_ok=True)
@@ -620,7 +620,7 @@ class ClipPreprocessor:
 
         return report
 
-    # ---- LLM 摘要 -----------------------------------------------------------
+    # ---- 文本摘要 -----------------------------------------------------------
 
     def _call_summarize(
         self,
@@ -628,7 +628,7 @@ class ClipPreprocessor:
         output_dir: Path,
         force: bool,
     ) -> dict[str, Any]:
-        """带限速的 LLM 摘要调用（线程安全，G14）。
+        """生成文本摘要（deterministic 装配或 LLM API；线程安全，G14）。
 
         Args:
             clip: 片段元数据。
@@ -636,12 +636,21 @@ class ClipPreprocessor:
             force: 是否覆盖已存在的输出。
 
         Returns:
-            LLM 摘要结果。
+            {emotion, traits, context} 摘要结果。
         """
-        from src.data.text_summarize import LLMTextSummarizer
+        from src.data.text_summarize import build_summarizer
 
-        # 限速（线程安全）
-        if self._requests_per_second:
+        # B2-13: 跳过已存在
+        summary_out = output_dir / clip.clip_id / f"{clip.clip_id}_summary.json"
+        if summary_out.is_file() and not force:
+            logger.info(f"文本摘要已存在，跳过: {summary_out}")
+            return json.loads(summary_out.read_text(encoding="utf-8"))
+
+        summarize_cfg = self._get_pipeline_cfg().text_summarize
+        summary_mode = str(summarize_cfg.get("summary_mode", "llm"))
+
+        # 限速仅对真实 LLM 调用生效（deterministic 模式无 API 调用）
+        if summary_mode == "llm" and self._requests_per_second:
             with self._rate_limit_lock:
                 now = time.monotonic()
                 min_interval = 1.0 / self._requests_per_second
@@ -650,14 +659,7 @@ class ClipPreprocessor:
                     time.sleep(min_interval - elapsed)
                 self._last_request_time = time.monotonic()
 
-        # B2-13: 跳过已存在
-        summary_out = output_dir / clip.clip_id / f"{clip.clip_id}_summary.json"
-        if summary_out.is_file() and not force:
-            logger.info(f"LLM 摘要已存在，跳过: {summary_out}")
-            return json.loads(summary_out.read_text(encoding="utf-8"))
-
-        summarize_cfg = self._get_pipeline_cfg().text_summarize
-        summarizer = LLMTextSummarizer(summarize_cfg)
+        summarizer = build_summarizer(summarize_cfg)
 
         result = summarizer.summarize(
             clip.transcript,
@@ -832,10 +834,10 @@ class ClipPreprocessor:
                     self._checkpoint_save(clip.clip_id, out_dir)
                 pbar.update(1)
 
-        # ---- Phase 2: LLM 摘要（ThreadPoolExecutor 跨片段并发） ----
+        # ---- Phase 2: 文本摘要（ThreadPoolExecutor 跨片段并发） ----
         if llm_clips:
             logger.info(
-                f"开始 LLM 摘要（{len(llm_clips)} 个片段，"
+                f"开始文本摘要（{len(llm_clips)} 个片段，"
                 f"max_workers={self._max_workers}）"
             )
 
@@ -845,10 +847,10 @@ class ClipPreprocessor:
                     result = self._call_summarize(c, out_dir, force)
                     return c.clip_id, {"status": "ok", "summary": result}
                 except Exception as exc:
-                    logger.exception(f"{c.clip_id}: LLM 摘要失败")
+                    logger.exception(f"{c.clip_id}: 文本摘要失败")
                     return c.clip_id, {
                         "status": "error",
-                        "error": f"LLM 摘要失败: {exc}",
+                        "error": f"文本摘要失败: {exc}",
                     }
 
             with ThreadPoolExecutor(max_workers=self._max_workers) as executor:
@@ -859,7 +861,7 @@ class ClipPreprocessor:
 
                 with tqdm(
                     total=len(llm_clips),
-                    desc="LLM 摘要",
+                    desc="文本摘要",
                     unit="clip",
                     dynamic_ncols=True,
                 ) as pbar:
@@ -1004,7 +1006,7 @@ def main() -> None:
         "--max_workers",
         type=int,
         default=None,
-        help="LLM 摘要并发线程数",
+        help="文本摘要并发线程数",
     )
     parser.add_argument(
         "--skip_demucs",

@@ -1,0 +1,10 @@
+{
+  "scanned_raw": 777,
+  "patched_raw": 0,
+  "skipped_raw": 777,
+  "patched_source": 0,
+  "invalid": {},
+  "no_scene_summary": 682,
+  "dry_run": false,
+  "backup_root": "data/context/cs2_video/raw_backup_scene_summary"
+}

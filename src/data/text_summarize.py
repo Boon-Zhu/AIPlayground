@@ -1,7 +1,9 @@
-"""LLM 文本摘要器：DeepSeek API → 结构化 JSON。
+"""文本摘要器：确定性装配 / DeepSeek API → 结构化 JSON。
 
-将当前台词、对话上下文、角色概述打包发送到 DeepSeek API，
-返回 CONTEXT.md 标准格式: {emotion, traits, context}。
+v0.1（2026-09-23 起）默认使用**确定性装配**：现有数据源的上下文都在 512 token
+以内，LLM 压缩的原始动机（长上下文压缩）不成立，故直接由现有字段拼装
+CONTEXT.md 标准格式 {emotion, traits, context}；`LLMTextSummarizer` 保留，
+供未来长上下文数据源或对照实验使用。
 
 Usage:
     # CLI
@@ -26,6 +28,11 @@ import httpx
 from omegaconf import DictConfig, OmegaConf
 
 logger = logging.getLogger(__name__)
+
+#: 缺省占位符：表示「本次输入未提供」，而非「角色没有情感/性格」。
+DEFAULT_UNKNOWN_PLACEHOLDER = "未知"
+#: 摘要文本总长上限（中文 1 字≈1 token，与 text_encoder.max_length=512 对齐）。
+DEFAULT_MAX_SUMMARY_CHARS = 512
 
 # DeepSeek JSON 模式要求系统提示中包含 "json" 字样
 SYSTEM_PROMPT = """你是一个影视剧台词情感分析助手。请以 JSON 格式输出分析结果。
@@ -246,6 +253,179 @@ class LLMTextSummarizer:
 
         data = self._call_api_with_retry(client, user_message)
         return self._validate_response(data)
+
+
+# ---------------------------------------------------------------------------
+# 确定性摘要（v0.1 默认）
+# ---------------------------------------------------------------------------
+
+
+def _truncate_with_ellipsis(value: str, cap: int) -> str:
+    """按字符数截断；发生截断时以「…」结尾（便于审计）。"""
+    if cap <= 0:
+        return ""
+    if len(value) <= cap:
+        return value
+    if cap == 1:
+        return "…"
+    return value[: cap - 1] + "…"
+
+
+class DeterministicSummarizer:
+    """确定性文本摘要：不调用 API，按优先级装配 {emotion, traits, context}。
+
+    - 情感 ← ``character_overview.current_emotion``（缺失 → 占位符）
+    - 性格 ← ``character_overview.traits``（缺失 → 占位符）
+    - 语境 ← 当前台词 + 场次情节概述 + 对话上下文，按优先级预算裁剪
+      （优先级：当前台词 > 场次情节概述 > 对话上下文），总长 ≤ ``max_summary_chars``
+
+    占位符含义为「本次输入未提供」；不使用「未人工标注」等来源性措辞，避免模型
+    把措辞当作数据源指纹（训练/推理输入保持一致）。
+    """
+
+    def __init__(self, cfg: DictConfig) -> None:
+        """读取占位符与各字段预算。"""
+        self._unknown: str = str(
+            cfg.get("unknown_placeholder", DEFAULT_UNKNOWN_PLACEHOLDER)
+        )
+        self._max_chars: int = int(
+            cfg.get("max_summary_chars", DEFAULT_MAX_SUMMARY_CHARS)
+        )
+        self._line_cap: int = int(cfg.get("current_line_max_chars", 60))
+        self._scene_cap: int = int(cfg.get("scene_summary_max_chars", 150))
+        if self._max_chars <= 0:
+            raise ValueError(f"max_summary_chars 必须 > 0，当前: {self._max_chars}")
+        if self._line_cap <= 0 or self._scene_cap <= 0:
+            raise ValueError(
+                "current_line_max_chars / scene_summary_max_chars 必须 > 0"
+            )
+
+    # ---- 输入解析 -----------------------------------------------------------
+
+    @staticmethod
+    def _parse_overview(character_overview: object) -> dict[str, object]:
+        """解析角色概述：兼容 dict 与 JSON 字符串（preprocess 传字符串）。"""
+        if isinstance(character_overview, dict):
+            return character_overview
+        if isinstance(character_overview, str) and character_overview.strip():
+            try:
+                parsed = json.loads(character_overview)
+            except json.JSONDecodeError:
+                return {}
+            if isinstance(parsed, dict):
+                return parsed
+        return {}
+
+    def _compose_context(
+        self,
+        current_line: str,
+        scene_summary: str,
+        dialogue_context: str,
+        emotion: str,
+        traits: list[str],
+    ) -> str:
+        """按优先级装配语境字段，保证最终文本 ≤ max_summary_chars。"""
+        from src.models.text_encoder import summary_to_text
+
+        fixed = len(
+            summary_to_text({"emotion": emotion, "traits": traits, "context": ""})
+        )
+        remaining = self._max_chars - fixed
+        if remaining <= 0:
+            return ""
+
+        parts: list[str] = []
+        for value, cap in (
+            (current_line, self._line_cap),
+            (scene_summary, self._scene_cap),
+        ):
+            if not value or remaining <= 0:
+                continue
+            separator = 1 if parts else 0
+            room = remaining - separator
+            if room <= 0:
+                break
+            piece = _truncate_with_ellipsis(value, min(cap, room))
+            if not piece:
+                continue
+            parts.append(piece)
+            remaining -= len(piece) + separator
+
+        if dialogue_context and remaining > 1:
+            separator = 1 if parts else 0
+            room = remaining - separator
+            piece = _truncate_with_ellipsis(dialogue_context, room)
+            if piece:
+                parts.append(piece)
+
+        return "；".join(parts)
+
+    # ---- 主方法 -------------------------------------------------------------
+
+    def summarize(
+        self,
+        current_line: str,
+        dialogue_context: str = "",
+        character_overview: object = "",
+    ) -> dict[str, object]:
+        """确定性装配摘要（签名与 LLMTextSummarizer.summarize 对齐）。
+
+        Args:
+            current_line: 当前台词文本（必需）。
+            dialogue_context: 对话上下文（前后各 2-3 句）。
+            character_overview: 角色概述（dict 或 JSON 字符串），可含
+                ``scene_summary`` / ``current_emotion`` / ``traits``。
+
+        Returns:
+            {emotion, traits, context}
+
+        Raises:
+            ValueError: 当前台词为空。
+        """
+        if not current_line.strip():
+            raise ValueError("当前台词不能为空")
+
+        overview = self._parse_overview(character_overview)
+        emotion = str(overview.get("current_emotion") or "").strip() or self._unknown
+
+        raw_traits = overview.get("traits") or []
+        traits = (
+            [str(item).strip() for item in raw_traits if str(item).strip()]
+            if isinstance(raw_traits, list)
+            else []
+        )
+        if not traits:
+            traits = [self._unknown]
+
+        scene_summary = str(overview.get("scene_summary") or "").strip()
+        context = self._compose_context(
+            current_line.strip(),
+            scene_summary,
+            (dialogue_context or "").strip(),
+            emotion,
+            traits,
+        )
+        return {"emotion": emotion, "traits": traits, "context": context}
+
+
+def build_summarizer(cfg: DictConfig) -> LLMTextSummarizer | DeterministicSummarizer:
+    """按 ``summary_mode`` 构造摘要器（默认 ``llm``，pipeline v0.1 配 deterministic）。
+
+    Args:
+        cfg: pipeline ``text_summarize`` 配置节。
+
+    Returns:
+        DeterministicSummarizer（deterministic）或 LLMTextSummarizer（llm）。
+
+    Raises:
+        ValueError: summary_mode 非 deterministic / llm。
+    """
+    mode = str(cfg.get("summary_mode", "llm"))
+    if mode == "deterministic":
+        return DeterministicSummarizer(cfg)
+    if mode == "llm":
+        return LLMTextSummarizer(cfg)
+    raise ValueError(f"不支持的 summary_mode: {mode}，可选: deterministic, llm")
 
 
 # ---------------------------------------------------------------------------

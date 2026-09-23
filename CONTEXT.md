@@ -82,12 +82,20 @@ _Avoid_: 速度损失、velocity loss
 
 ## 数据处理
 
-**LLM 文本摘要**:
-调用 DeepSeek API 将长文本（台词 + 上下文 + 角色概述）压缩为结构化 JSON，包含 `emotion`（完整当前情感描述）、`traits`（角色性格关键词）、`context`（对话语境摘要），总长度 ≤512 tokens。输出经 BERT-zh 编码为文本嵌入。
+**文本摘要**:
+片段的结构化文本表示（`{clip_id}_summary.json`），包含 `emotion`（当前情感描述）、`traits`（角色性格关键词）、`context`（语境），总长度 ≤512 tokens；经 BERT-zh 编码为文本嵌入。v0.1 默认由**确定性装配**生成（当前台词 + 对话上下文 + 角色概述，含场次情节概述），不调用 API；长上下文数据源可用 **LLM 文本摘要**。
 _Avoid_: 摘要、文本预处理
 
+**LLM 文本摘要**:
+文本摘要的一种实现：调用 DeepSeek API 将（可能很长的）台词 + 上下文 + 角色概述压缩为结构化 JSON（emotion/traits/context）。`summary_mode=llm` 时启用，v0.1 非默认。
+_Avoid_: 语义摘要、AI 摘要
+
+**场次情节概述（scene_summary）**:
+剧本路线产出的场次级剧情梗概（3–5 句），存于 `context.json` 的 `character_overview.scene_summary`（可选字段）；确定性文本摘要按预算把它拼入 `context`，为模型提供故事梗概。
+_Avoid_: 剧情概括、故事梗概（指代该字段时）
+
 **多模态 Dataset**:
-同时提供音频特征、LLM 文本摘要、时间对齐信号与离散码目标的训练数据组织单元；按 3 秒滑动窗口切分片段，供阶段 2 训练逐码预测。
+同时提供音频特征、文本摘要、时间对齐信号与离散码目标的训练数据组织单元；按 3 秒滑动窗口切分片段，供阶段 2 训练逐码预测。
 _Avoid_: 数据集、dataset、多模态数据加载器
 
 **离线特征提取器**:

@@ -72,6 +72,8 @@ USAGE_VERIFY_FILENAME = "usage_verify.json"
 # CONTEXT.md 术语：当前台词 / 对话上下文 / 角色概述
 CONTEXT_FIELDS = ("current_line", "dialogue_context", "character_overview")
 CHARACTER_OVERVIEW_FIELDS = ("name", "traits", "current_emotion")
+#: 可选字段（2026-09-23）：场次情节概述，供确定性摘要拼入语境字段。
+CHARACTER_OVERVIEW_OPTIONAL_FIELDS = ("scene_summary",)
 
 CATEGORY_FILM_OR_TV = "film_or_tv"
 CATEGORY_VARIETY = "variety"
@@ -815,12 +817,21 @@ def validate_context(payload: Any, *, expected_line: str | None = None) -> list[
         errors.append("character_overview 必须是嵌套对象（不是 JSON 字符串）")
         return errors
 
-    extra = set(overview) - set(CHARACTER_OVERVIEW_FIELDS)
+    extra = (
+        set(overview)
+        - set(CHARACTER_OVERVIEW_FIELDS)
+        - set(CHARACTER_OVERVIEW_OPTIONAL_FIELDS)
+    )
     if extra:
         errors.append(f"character_overview 含多余字段: {sorted(extra)}")
     for field in CHARACTER_OVERVIEW_FIELDS:
         if field not in overview:
             errors.append(f"character_overview 缺少字段: {field}")
+
+    if "scene_summary" in overview:
+        scene_summary = overview["scene_summary"]
+        if not isinstance(scene_summary, str) or not scene_summary.strip():
+            errors.append("character_overview.scene_summary 若存在必须是非空字符串")
 
     name = overview.get("name")
     if not isinstance(name, str) or not name.strip():

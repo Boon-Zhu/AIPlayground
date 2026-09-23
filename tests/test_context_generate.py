@@ -279,6 +279,20 @@ def test_validate_context_rejects_missing_and_wrong_types() -> None:
     )
 
 
+def test_validate_context_accepts_optional_scene_summary() -> None:
+    """scene_summary 为可选字段（2026-09-23）：存在时须为非空字符串。"""
+    payload = _valid_payload()
+    payload["character_overview"]["scene_summary"] = "王多鱼在餐厅向金先生推销自己。"
+    assert cg.validate_context(payload, expected_line="你好") == []
+
+
+def test_validate_context_rejects_bad_scene_summary() -> None:
+    for bad in ("", None, 123):
+        payload = _valid_payload()
+        payload["character_overview"]["scene_summary"] = bad
+        assert any("scene_summary" in e for e in cg.validate_context(payload))
+
+
 def test_assemble_context_keeps_script_side_line() -> None:
     llm_out = {
         "dialogue_context": "甲：你好",

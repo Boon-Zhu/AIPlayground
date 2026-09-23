@@ -39,7 +39,8 @@
 | `src/data/utils.py` | `resolve_dtype`（bfloat16→float16→float32 降级链）+ `resolve_device`（CUDA 缺失时 RuntimeError） |
 | `src/data/blendshape_extract.py` | `BlendshapeExtractor` — MediaPipe FaceLandmarker → (T, 52) .npy，支持插值/copy_last/drop；**检测前三级回退**（整帧 → `crop_letterbox` 裁黑边 → `horizontal_tiles` 横向分块），修复信箱式/小脸片段「整段检不出人脸」；`_make_mp_image` 用 `ascontiguousarray` 修掉「切片视图导致 MediaPipe 静默失败」 |
 | `src/data/asr_align.py` | `ASRAligner` — Qwen3-ForcedAligner-0.6B → 词级时间戳 [{start, end, text, score}] |
-| `src/data/text_summarize.py` | `LLMTextSummarizer` — DeepSeek API → {emotion, traits, context}，同步 httpx + 指数退避重试 |
+| `src/data/text_summarize.py` | `DeterministicSummarizer`（v0.1 默认，2026-09-23）— 由 `context.json`/台词确定性装配 {emotion, traits, context}，缺失字段「未知」占位、按优先级预算裁剪至 ≤512；`LLMTextSummarizer` — DeepSeek API（`summary_mode=llm`，保留）；`build_summarizer()` 工厂 |
+| `scripts/apply_scene_summary_to_raw.py` | `scene_summary` 幂等迁移 — `plan_*/summary_*` → 中间产物 + `data/raw` 的 `context.json`（备份只写一次、dry-run、报告 `scene_summary_apply_report.json`）；已补写 777/1,459 条 |
 | `src/data/preprocess.py` | `ClipPreprocessor` — 批量编排器，PyAV 音轨提取 + demucs 人声分离 + OpenCV 帧率重采样 + 三脚本串联 + 断点续跑 + LLM 线程池并发；可选 `audio.wav` 语音源优先（ADR-0006/E-9：存在即用，否则回退 video.mp4 音轨）；空 `transcript.txt` 片段 warn + skip（N-9，不中断整批） |
 | `src/data/video_splitter.py` | `VideoSplitter` — PyAV stream copy → {clip_id}/（video.mp4 + transcript.txt + context.json），2 层源优先级（Q13），B2-12 错误隔离 + Q4 失败清理 |
 | `src/data/ch_sims_import.py` | `ChSimsImporter` — CH-SIMS v2 → data/raw 整理（C-1…C-9）：溯源复合 clip_id（ADR 0005）+ 硬链接 + ffprobe 预检 + allowlist legacy 清理 + 幂等/force/dry-run + 报告 JSON + CLI |
@@ -67,7 +68,7 @@
 | `configs/config.yaml` | Hydra 入口，引用 model/data/pipeline/training |
 | `configs/model/default.yaml` | VQ-VAE 超参数 + 共享 d_model（B3-22）+ audio_encoder/text_encoder/alignment/fusion 四节（B3-7/B3-22） |
 | `configs/data/default.yaml` | 数据参数（30 FPS, seq_len=90, stride=45, 合成数据配置）+ 多模态契约（max_words / audio_feature_dim / audio_feature_fps / max_cached_clips） |
-| `configs/pipeline/default.yaml` | 管线参数（blendshape_extract / asr_align / text_summarize / context_generate / face_cluster / preprocess / video_splitter / ch_sims / emotiontalk / cncvs 十节） |
+| `configs/pipeline/default.yaml` | 管线参数（blendshape_extract / asr_align / text_summarize / context_generate / face_cluster / preprocess / video_splitter / ch_sims / emotiontalk / cncvs 十节）；text_summarize 含 `summary_mode=deterministic` / `unknown_placeholder` / 字节预算键（2026-09-23）；blendshape_extract 含 `async_close_workers` |
 | `configs/training/default.yaml` | 训练参数：公共键（device/cuda、cudnn_benchmark、data_dir/checkpoint_dir/output_dir、resume、keep_last_epochs/milestone_interval）+ 阶段 1（epochs=100, lr=1e-4, AdamW, cosine）+ `transformer:` 阶段 2 子节（T-6/T-9/T-13） |
 | `src/training/losses.py` | `vqvae_loss`（L1 + velocity L1 + commitment，T-4）/ `cross_entropy_loss`（valid_codes 掩码，B3-31）/ `velocity_consistency_loss`（STE，T-2/ADR 0004） |
 | `src/training/metrics.py` | `compute_blendshape_metrics`（MSE/MAE/Velocity MAE，valid_frames 掩码，T-11）+ `code_accuracy` |
@@ -76,7 +77,8 @@
 | `tests/test_vq_vae.py` | 19 项测试（形状 / 量化 / EMA / 码本使用率 / 梯度流 / 合成数据） |
 | `tests/test_blendshape_extract.py` | 33 项测试（输出形状 / 值域 / 缺失帧 / 多人脸 / N2 间隙 / 文件 I/O / CLI / `BlendshapeFrameStats` 有效帧统计 / **检测前预处理 10 项**：黑边裁剪含暗场保护、横向分块、切片连续化回归、分块回退命中即停、无回退时按缺失、多人脸不触发回退） |
 | `tests/test_asr_align.py` | 12 项测试（输出格式 / N12 命名 / N7 score / 时间单调 / 文件 I/O / CLI） |
-| `tests/test_text_summarize.py` | 13 项测试（三字段 / G13 超长 / 401/5xx 重试 / JSON 解析 / G18 同步 / CLI） |
+| `tests/test_text_summarize.py` | 13 项 LLM 测试（三字段 / G13 超长 / 401/5xx 重试 / JSON 解析 / G18 同步 / CLI）+ 9 项确定性摘要与工厂测试（字段映射 / 占位符 / dict-JSON 等价 / 预算裁剪 / 模式选择，2026-09-23） |
+| `tests/test_apply_scene_summary.py` | 5 项测试（plan/summary 映射 / 幂等补写 / 不改入参 / 补写后通过 `validate_context`） |
 | `tests/test_preprocess.py` | 49 项测试（配置 / 片段扫描（含空转写 warn+skip，N-9）/ 处理管线 / B2-13 skip-force / B2-12 错误恢复 / checkpoint / 报告 / 限速 / keep_video / CLI / audio.wav 语音源 6 项 / 17 项质量门与 `preprocess_failures.json`） |
 | `tests/test_video_splitter.py` | 26 项测试（配置校验 / manifest 解析 / PyAV mock 切分 / 契约文件 / Q4 失败清理 / CLI） |
 | `tests/test_audio_encoder.py` | 10 项测试（extract/forward 形状 / 冻结 / 懒加载 / 梯度流 / device-dtype 传递 / 加载失败包装） |
@@ -144,9 +146,9 @@
 ## 待实现
 
 1. ~~VQ-VAE + Dataset~~ ✅
-2. ~~数据管线（MediaPipe 提取、ASR 对齐、LLM 摘要）~~ ✅
+2. ~~数据管线（MediaPipe 提取、ASR 对齐、文本摘要）~~ ✅（v0.1 默认确定性装配，LLM 备用）
 3. ~~多模态 Dataset~~（§10.5.1 次序 3）✅
 4. ~~训练脚本~~（损失函数、评估指标、训练循环）✅
 5. **推理 API + 后处理**
 
-### 测试总计：576 项（`pytest tests/ -q` 实测 2026-09-22；增量：404（09-14）→ blendshape 预处理 10 → 414 → `face_cluster` 39 → 453（09-16）→ `script_parse`+`script_context` 68 → 521（09-17）→ 回归 26 → 547 → 场次兜底 + 截图导出 9 → 556（09-19）→ `web_ai_ingest` 18 → 574 → 逐片段覆盖表 2 项 → **576 项**）
+### 测试总计：603 项（`pytest tests/ -q` 实测 2026-09-23；增量：404（09-14）→ blendshape 预处理 10 → 414 → `face_cluster` 39 → 453（09-16）→ `script_parse`+`script_context` 68 → 521（09-17）→ 回归 26 → 547 → 场次兜底 + 截图导出 9 → 556（09-19）→ `web_ai_ingest` 18 → 574 → 逐片段覆盖表 2 项 → 576（09-22）→ MediaPipe 固定开销修复 10 → 586（09-23）→ 确定性文本摘要 + scene_summary 迁移 17 → **603 项**）

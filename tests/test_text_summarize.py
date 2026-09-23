@@ -195,6 +195,121 @@ class TestMocked:
 
 
 # ---------------------------------------------------------------------------
+# TestDeterministicSummarizer（2026-09-23：v0.1 默认，无 API）
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def det_cfg() -> DictConfig:
+    return OmegaConf.create(
+        {
+            "summary_mode": "deterministic",
+            "unknown_placeholder": "未知",
+            "max_summary_chars": 512,
+            "current_line_max_chars": 60,
+            "scene_summary_max_chars": 150,
+        }
+    )
+
+
+class TestDeterministicSummarizer:
+    def test_full_context_maps_three_fields(self, det_cfg) -> None:
+        from src.data.text_summarize import DeterministicSummarizer
+        from src.models.text_encoder import summary_to_text
+
+        overview = {
+            "name": "王多鱼",
+            "traits": ["暴发户", "狂妄自大"],
+            "current_emotion": "得意中带着炫耀",
+            "scene_summary": "王多鱼向金先生推销自己，反被揭穿过往。",
+        }
+        result = DeterministicSummarizer(det_cfg).summarize(
+            "也不知道是贵球队的哪位领导看中了我",
+            "王多鱼：我三十七了。",
+            json.dumps(overview, ensure_ascii=False),
+        )
+
+        assert result["emotion"] == "得意中带着炫耀"
+        assert result["traits"] == ["暴发户", "狂妄自大"]
+        assert "也不知道" in str(result["context"])
+        assert "王多鱼向金先生推销自己" in str(result["context"])
+        assert "我三十七了" in str(result["context"])
+        assert len(summary_to_text(result)) <= 512
+
+    def test_missing_fields_use_unknown_placeholder(self, det_cfg) -> None:
+        from src.data.text_summarize import DeterministicSummarizer
+
+        result = DeterministicSummarizer(det_cfg).summarize(
+            "那那我我回家等消息", "", ""
+        )
+
+        assert result["emotion"] == "未知"
+        assert result["traits"] == ["未知"]
+        assert result["context"] == "那那我我回家等消息"
+
+    def test_json_string_and_dict_overview_equivalent(self, det_cfg) -> None:
+        from src.data.text_summarize import DeterministicSummarizer
+
+        overview = {"traits": ["爽朗"], "current_emotion": "平静"}
+        summ = DeterministicSummarizer(det_cfg)
+        assert summ.summarize("你好", "", overview) == summ.summarize(
+            "你好", "", json.dumps(overview, ensure_ascii=False)
+        )
+
+    def test_budget_keeps_priority_and_caps_total(self, det_cfg) -> None:
+        from src.data.text_summarize import DeterministicSummarizer
+        from src.models.text_encoder import summary_to_text
+
+        overview = {
+            "traits": ["标签"],
+            "current_emotion": "平静",
+            "scene_summary": "场" * 400,
+        }
+        line = "台" * 200
+        dialogue = "话" * 2000
+        result = DeterministicSummarizer(det_cfg).summarize(line, dialogue, overview)
+        text = summary_to_text(result)
+        context = str(result["context"])
+
+        assert len(text) <= 512
+        assert context.startswith("台" * 59 + "…")  # 当前台词按 60 字上限截断
+        assert "场" * 149 + "…" in context  # 场次概述按 150 字上限截断
+        assert context.endswith("…")  # 对话上下文用剩余预算并截断
+
+    def test_empty_current_line_raises(self, det_cfg) -> None:
+        from src.data.text_summarize import DeterministicSummarizer
+
+        with pytest.raises(ValueError, match="当前台词"):
+            DeterministicSummarizer(det_cfg).summarize("   ", "", "")
+
+    def test_invalid_max_chars_raises(self) -> None:
+        from src.data.text_summarize import DeterministicSummarizer
+
+        with pytest.raises(ValueError, match="max_summary_chars"):
+            DeterministicSummarizer(OmegaConf.create({"max_summary_chars": 0}))
+
+
+class TestBuildSummarizer:
+    def test_deterministic_mode(self, det_cfg) -> None:
+        from src.data.text_summarize import DeterministicSummarizer, build_summarizer
+
+        assert isinstance(build_summarizer(det_cfg), DeterministicSummarizer)
+
+    def test_llm_mode_and_missing_key_default(self, default_cfg) -> None:
+        from src.data.text_summarize import LLMTextSummarizer, build_summarizer
+
+        assert isinstance(build_summarizer(default_cfg), LLMTextSummarizer)
+        mode_cfg = OmegaConf.merge(default_cfg, {"summary_mode": "llm"})
+        assert isinstance(build_summarizer(mode_cfg), LLMTextSummarizer)
+
+    def test_invalid_mode_raises(self, default_cfg) -> None:
+        from src.data.text_summarize import build_summarizer
+
+        with pytest.raises(ValueError, match="summary_mode"):
+            build_summarizer(OmegaConf.merge(default_cfg, {"summary_mode": "auto"}))
+
+
+# ---------------------------------------------------------------------------
 # TestCLI
 # ---------------------------------------------------------------------------
 

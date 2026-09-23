@@ -85,10 +85,16 @@ python -m src.data.script_context evaluate --families cs2_video_0015         # �
   "character_overview": {
     "name": "角色名（来自剧本/人脸簇命名），否则 unknown",
     "traits": ["角色级标签 2–5 个"],
-    "current_emotion": "这一句话时的具体情绪"
+    "current_emotion": "这一句话时的具体情绪",
+    "scene_summary": "（可选，2026-09-23 起）场次情节概述 3–5 句，供确定性文本摘要拼入语境"
   }
 }
 ```
+
+> `scene_summary` 由 `script_context/summary_{family}.json` 经
+> `scripts/apply_scene_summary_to_raw.py` 幂等写入（中间产物与 `data/raw` 同步，
+> 原文件备份在 `raw_backup_scene_summary/`）；当前覆盖 777/1,459 条（剧本路线家族），
+> 其余 682 条网页端 AI 路线暂无场次概述。
 
 ### 4.2 家族级与第 2 层产物
 

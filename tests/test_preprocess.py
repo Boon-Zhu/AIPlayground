@@ -526,6 +526,53 @@ class TestMocked:
         result = preprocessor._call_summarize(clip, out_dir, force=False)
         assert result["emotion"] == "平静"
 
+    def test_call_summarize_deterministic_mode_without_api(
+        self, tmp_path, preprocessor
+    ):
+        """deterministic 模式：不读 API key、确定性装配并落盘三字段（2026-09-23）。"""
+        in_dir = tmp_path / "clips"
+        out_dir = tmp_path / "out"
+        _make_clip_dir(
+            in_dir,
+            "clip_001",
+            context_json={
+                "current_line": "这是测试台词",
+                "dialogue_context": "甲：你好",
+                "character_overview": {
+                    "name": "甲",
+                    "traits": ["沉着"],
+                    "current_emotion": "平静",
+                    "scene_summary": "甲在向乙打招呼。",
+                },
+            },
+        )
+        clip = preprocessor._scan_clips(in_dir)[0]
+        det_cfg = OmegaConf.create(
+            {
+                "text_summarize": {
+                    "summary_mode": "deterministic",
+                    "unknown_placeholder": "未知",
+                    "max_summary_chars": 512,
+                    "current_line_max_chars": 60,
+                    "scene_summary_max_chars": 150,
+                }
+            }
+        )
+
+        with (
+            mock.patch.object(preprocessor, "_get_pipeline_cfg", return_value=det_cfg),
+            mock.patch.dict("os.environ", {}, clear=True),
+        ):
+            result = preprocessor._call_summarize(clip, out_dir, force=False)
+
+        assert result["emotion"] == "平静"
+        assert result["traits"] == ["沉着"]
+        assert "甲在向乙打招呼" in str(result["context"])
+        saved = json.loads(
+            (out_dir / "clip_001" / "clip_001_summary.json").read_text(encoding="utf-8")
+        )
+        assert saved == result
+
     # ---- keep_video flag ---------------------------------------------------
 
     def test_keep_video_false_deletes_intermediate(self, tmp_path, preprocessor):

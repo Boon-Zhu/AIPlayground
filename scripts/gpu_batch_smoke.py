@@ -452,9 +452,21 @@ def _sample_resources_loop(
     with csv_path.open("w", newline="") as f:
         w = csv.writer(f)
         w.writerow(
-            ["epoch", "gpu_mem_mib", "gpu_util_pct", "ram_total_mib", "ram_used_mib"]
+            [
+                "epoch",
+                "gpu_mem_mib",
+                "gpu_util_pct",
+                "ram_total_mib",
+                "ram_used_mib",
+                "ac_online",
+                "bat_status",
+                "bat_capacity_pct",
+            ]
         )
         while not stop_file.exists():
+            ac_online = _read_sysfs_int("/sys/class/power_supply/AC1/online")
+            bat_status = _read_sysfs_text("/sys/class/power_supply/BAT1/status")
+            bat_capacity = _read_sysfs_int("/sys/class/power_supply/BAT1/capacity")
             gpu = (
                 subprocess.run(
                     [
@@ -484,9 +496,36 @@ def _sample_resources_loop(
             parts = mem[1].split() if len(mem) > 1 else []
             total = int(parts[1]) if len(parts) > 1 else -1
             used = int(parts[2]) if len(parts) > 2 else -1
-            w.writerow([time.time(), gpu_mem, gpu_util, total, used])
+            w.writerow(
+                [
+                    time.time(),
+                    gpu_mem,
+                    gpu_util,
+                    total,
+                    used,
+                    ac_online,
+                    bat_status,
+                    bat_capacity,
+                ]
+            )
             f.flush()
             time.sleep(interval)
+
+
+def _read_sysfs_int(path: str) -> int:
+    """读取 sysfs 整数值；不可用（如非 Linux/无电池）返回 -1。"""
+    try:
+        return int(Path(path).read_text().strip())
+    except Exception:
+        return -1
+
+
+def _read_sysfs_text(path: str) -> str:
+    """读取 sysfs 文本值；不可用返回空串。"""
+    try:
+        return Path(path).read_text().strip()
+    except Exception:
+        return ""
 
 
 def run_coordinator(
@@ -599,12 +638,15 @@ def run_coordinator(
             if rep.get("status") == "ok"
         )
         peak_gpu = -1
+        ac_values: set[str] = set()
         if res_csv.is_file():
             with res_csv.open() as f:
                 for row in csv.DictReader(f):
                     v = int(row["gpu_mem_mib"])
                     if v > peak_gpu:
                         peak_gpu = v
+                    if row.get("ac_online") is not None:
+                        ac_values.add(row["ac_online"])
         run_summary = {
             "n": n,
             "wall_seconds": round(wall_n, 1),
@@ -612,6 +654,7 @@ def run_coordinator(
             "ok": ok_total,
             "worker_walls": [w["wall_seconds"] for w in worker_results],
             "peak_gpu_mem_mib": peak_gpu,
+            "ac_online_seen": sorted(ac_values),
             "per_clip_seconds": round(wall_n / len(ids), 2),
             "products": [_verify_products(w) for w in worker_results],
         }

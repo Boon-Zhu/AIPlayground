@@ -1,12 +1,15 @@
 # Preprocess 生产跑批方案（etk + cs2 video 家族）
 
 > 日期：2026-09-06 ｜ 依据：[docs/reports/real-data-training-eval.md](../reports/real-data-training-eval.md)（yield/墙钟实测）与用户决策：本轮仅处理 EmotionTalk + CH-SIMS `video_*` 家族（aqgy3/4/5、csbgs2、test* 经人眼检查为影视原片直截、多人脸频发，本轮排除）。
-> 目的：23,653 → **21,606 clip** 的分批生产 preprocess 排期与执行规范。feature_extract / 训练另立任务，本方案只覆盖 preprocess（含 LLM 摘要阶段）。
+> 目的：23,653 → **21,606 clip** 的分批生产 preprocess 排期与执行规范。feature_extract / 训练另立任务，本方案只覆盖 preprocess（含文本摘要阶段）。
 
 > **2026-09-23 更新（本方案待重排）**：
 > 1. **范围扩大**：CN-CVS 已导入（7,476 clip / 10.02h，yield 96.7%），生产范围应为 **29,082 clip**；全语料可用 ≈27,536 clip / **≈33.8h**（30h 下限已满足）。见 [cncvs-yield-timing-eval.md](../reports/cncvs-yield-timing-eval.md)。
 > 2. **墙钟基线已失效**：§二 的 8.60 / 4.53 / 3.41 s/clip 是 blendshape 重构后、MediaPipe 固定开销修复前的数据；该开销已于 2026-09-23 修复（惰性 IMAGE + 异步关闭），CN-CVS 端到端降至 N=1 3.08 / N=2 2.42 s/clip。etk / cs2 需按新代码重测后再重排批次。
-> 3. 批次划分（§二）与时间线（§七）仍按旧范围书写，待 etk/cs2 新计时与用户确认后重排。
+> 3. **文本摘要改为确定性装配**（2026-09-23，`summary_mode=deterministic`）：现有三源上下文全部 ≤512 token，
+>    LLM 压缩不再需要 → 删除 API 依赖、谷段排期与 `summarize_first` 任务；cs2_video 的 `scene_summary`
+>    已迁移进 `context.json`（777 条）。全量 28,185 条确定性摘要 0 条超限。
+> 4. 批次划分（§二）与时间线（§七）仍按旧范围书写，待 etk/cs2 新计时与用户确认后重排。
 
 ## 一、范围与量
 
@@ -90,9 +93,11 @@ N=1/2/3 并发冒烟实测（48 条、46 ok）：8.60s / 4.53s / 3.41s per clip�
 
    两个 worker 各占 ~4GB 显存（实测峰值合计 9.9GB/12GB）；不同时开第 3 个 preprocess worker。
 
-4. LLM 文本摘要：默认配置 5 rps + 3 次指数退避；可用 ≈20.3k 次调用 ≥1.13h（网络上限）。执行前需确认 API 放行与配额（§六）。
-
-5. **执行顺序与谷段计价控制（2026-09-07 确认）**：当前 `ClipPreprocessor.process()` 的顺序是 **先跑完整批音视频（Phase 1），批末才执行 LLM 文本摘要（Phase 2）**——冒烟时摘要因预写 mock 被 B2-13 秒跳过，并非脚本前置。若要控制摘要落在 DeepSeek 谷段计价窗口，需**解耦为独立前置任务**：摘要仅依赖当前台词 + 对话上下文 + 角色概述（不含媒体产物），可先于媒体批在谷段执行并写入各批输出目录；媒体批随后运行，Phase 2 命中「摘要已存在」自动跳过。前置代价：媒体阶段最终失败 clip（本范围 ≈6%）也会先消耗调用，flash 档成本极低，可接受。落地形态：新增 `scripts/summarize_first.py` 或 preprocess 增加 `--summarize-first`（待 §六 决策后实现；cs2_video 摘要须等背景上下文就绪）。
+4. 文本摘要（2026-09-23 起）：`summary_mode=deterministic`，由 `context.json` / `transcript.txt` 确定性装配
+   `{emotion, traits, context}`，**不调用 API、无谷段排期、无需前置任务**；Phase 2 只做本地写盘（秒级）。
+   cs2_video 走 `current_emotion + traits + 场次情节概述 + 对话上下文`，CN-CVS 走 `当前台词 + ±2 邻句`，
+   etk 只喂当前台词，缺失字段以「未知」占位；总长 ≤512 token（实测 0 条超限）。
+   `summary_mode=llm`（DeepSeek）保留给未来长上下文数据源。
 
 ## 四、断点续跑与失败处理
 
@@ -110,18 +115,22 @@ N=1/2/3 并发冒烟实测（48 条、46 ok）：8.60s / 4.53s / 3.41s per clip�
 
 ## 六、待用户决策/确认项
 
-1. **API 放行与配额**：生产批的 DeepSeek 摘要是否放行网络？配额/费用确认（≈20.3k 次、总量约 15–25M tokens）。
+1. ~~**API 放行与配额**~~ ✅（2026-09-23 取消）：文本摘要已改确定性装配，生产批不再调用 DeepSeek API。
 2. ~~**质量门小改**~~ ✅（2026-09-08 落地）：preprocess 已增加时间对齐信号词数 = 0 → error、Blendshape 有效帧占比 < `min_valid_frame_ratio`（默认 0.5）→ error，并输出 `preprocess_failures.json`（`av_failures` / `llm_failures` 分列）。
 3. **分片清单脚本落地**：上表"生成批清单/建农场"目前为方案草图；确认后实现为 `scripts/make_preprocess_batches.py`（生成 3 批清单 + 硬链接农场 + 打印两条运行命令），附幂等/清理选项与测试。
-4. **摘要前置任务落地**：实现 `scripts/summarize_first.py`（或 preprocess `--summarize-first`），使谷段窗口先跑摘要、媒体批后跑自动跳过。
-5. **起跑时机（2026-09-09 更新）**：**等待 cs2_video 背景上下文（context.json：对话上下文 / 角色概述）就绪后再开始全量处理**；生成方案见 [cs2-context-generation-plan.md](cs2-context-generation-plan.md)（草案 v0.3，待 `deepseek-v4.1-flash` 文档/通知后执行）。就绪后顺序为：落地批次/摘要脚本 → 谷段执行摘要前置 → B1/B2/B3 媒体批。**范围说明**：综艺、短剧品牌多桥段（如陈翔六点半）、来源 unknown/低置信家族止步第 1 层、不产 `context.json`；preprocess 对缺失 `context.json` 的 clip 使用空上下文（既有可选契约），属预期而非故障。CN-CVS 申请结果与训练量缺口（可用 ≈24.5h < 30h）并行跟进，不阻塞 preprocess。
+4. ~~**摘要前置任务落地**~~ ✅（2026-09-23 取消）：确定性摘要无需前置任务（无 API、无谷段窗口）。
+5. **起跑时机（2026-09-23 更新）**：cs2_video 背景上下文已就绪（1,459 条 context.json，其中 777 条带
+   `scene_summary`）；后续顺序为：落地批次脚本 → B1/B2/B3 媒体批。**范围说明**：综艺、短剧品牌多桥段
+   （如陈翔六点半）、来源 unknown/低置信家族止步第 1 层、不产 `context.json`；preprocess 对缺失
+   `context.json` 的 clip 使用空上下文（既有可选契约），属预期而非故障。训练量：CN-CVS 导入后可用
+   ≈33.8h（30h 下限已满足）。
 
 ## 七、时间线建议（示例）
 
 | 日 | 动作 | 产出 |
 |----|------|------|
-| D0（前置） | cs2_video 背景上下文就绪 → 批次/摘要脚本落地 → 谷段窗口执行摘要前置 | 全部 clip 的 summary（含对话上下文/角色概述） |
-| D1 | 启动 B1（≈9.3h，摘要已就绪则 Phase 2 秒过） | data/processed/B1（≈6.9k 可用估算） |
+| D0（前置） | 批次脚本落地（`scripts/make_preprocess_batches.py`）；摘要已确定性化，无需前置跑批 | 批次清单 + 硬链接农场 |
+| D1 | 启动 B1（≈9.3h，Phase 2 为本地确定性装配） | data/processed/B1（≈6.9k 可用估算） |
 | D2 | B1 QA + 启动 B2（≈9.1h） | B2 产物 + B1 QA 报告 |
 | D3 | B2 QA + 启动 B3（≈8.8h） | B3 产物 |
 | D4 | 三批 QA/合并 → feature_extract 决策 | 全量可用产物 + 失败清单 |
