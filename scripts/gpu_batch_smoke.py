@@ -491,6 +491,16 @@ def _sample_resources_loop(
     csv_path: Path, stop_file: Path, interval: float = 1.0
 ) -> None:
     """后台线程/进程采样 nvidia-smi 与 free，写入 CSV。"""
+
+    def _cpu_snapshot() -> dict[str, tuple[int, int]]:
+        snap: dict[str, tuple[int, int]] = {}
+        with open("/proc/stat") as f:
+            for line in f:
+                if line.startswith("cpu") and line[3].isdigit():
+                    parts = [int(x) for x in line.split()[1:]]
+                    snap[line.split()[0]] = (sum(parts), parts[3] + parts[4])
+        return snap
+
     with csv_path.open("w", newline="") as f:
         w = csv.writer(f)
         w.writerow(
@@ -500,15 +510,28 @@ def _sample_resources_loop(
                 "gpu_util_pct",
                 "ram_total_mib",
                 "ram_used_mib",
+                "busy_cores",
                 "ac_online",
                 "bat_status",
                 "bat_capacity_pct",
             ]
         )
+        prev_cpu = _cpu_snapshot()
         while not stop_file.exists():
             ac_online = _read_sysfs_int("/sys/class/power_supply/AC1/online")
             bat_status = _read_sysfs_text("/sys/class/power_supply/BAT1/status")
             bat_capacity = _read_sysfs_int("/sys/class/power_supply/BAT1/capacity")
+            cur_cpu = _cpu_snapshot()
+            busy_cores = 0.0
+            for key, (total, idle) in cur_cpu.items():
+                prev = prev_cpu.get(key)
+                if prev is None:
+                    continue
+                d_total = total - prev[0]
+                d_idle = idle - prev[1]
+                if d_total > 0:
+                    busy_cores += max(0.0, 1.0 - d_idle / d_total)
+            prev_cpu = cur_cpu
             gpu = (
                 subprocess.run(
                     [
@@ -545,6 +568,7 @@ def _sample_resources_loop(
                     gpu_util,
                     total,
                     used,
+                    round(busy_cores, 2),
                     ac_online,
                     bat_status,
                     bat_capacity,
@@ -687,24 +711,14 @@ def run_coordinator(
             for rep in r["reports"]
             if rep.get("status") == "ok"
         )
-        peak_gpu = -1
-        ac_values: set[str] = set()
-        if res_csv.is_file():
-            with res_csv.open() as f:
-                for row in csv.DictReader(f):
-                    v = int(row["gpu_mem_mib"])
-                    if v > peak_gpu:
-                        peak_gpu = v
-                    if row.get("ac_online") is not None:
-                        ac_values.add(row["ac_online"])
+        resource_stats = _resource_stats(res_csv)
         run_summary = {
             "n": n,
             "wall_seconds": round(wall_n, 1),
             "clips": len(ids),
             "ok": ok_total,
             "worker_walls": [w["wall_seconds"] for w in worker_results],
-            "peak_gpu_mem_mib": peak_gpu,
-            "ac_online_seen": sorted(ac_values),
+            **resource_stats,
             "per_clip_seconds": round(wall_n / len(ids), 2),
             "products": [_verify_products(w) for w in worker_results],
         }
@@ -716,7 +730,7 @@ def run_coordinator(
             ok_total,
             len(ids),
             run_summary["per_clip_seconds"],
-            peak_gpu,
+            resource_stats["peak_gpu_mem_mib"],
         )
         # 每轮结束清理大产物目录（除非 --keep）
         if not keep:
@@ -771,6 +785,34 @@ def _peak_gpu_and_ac(csv_path: Path) -> tuple[int, list[str]]:
                 if row.get("ac_online") is not None:
                     ac_values.add(row["ac_online"])
     return peak_gpu, sorted(ac_values)
+
+
+def _resource_stats(csv_path: Path) -> dict[str, Any]:
+    """从资源采样 CSV 读取显存/RAM 峰值与 CPU 忙碌核数统计。"""
+    peak_gpu = -1
+    peak_ram = -1
+    busy: list[float] = []
+    ac_values: set[str] = set()
+    if csv_path.is_file():
+        with csv_path.open() as f:
+            for row in csv.DictReader(f):
+                value = int(row["gpu_mem_mib"])
+                if value > peak_gpu:
+                    peak_gpu = value
+                ram = int(row.get("ram_used_mib", -1))
+                if ram > peak_ram:
+                    peak_ram = ram
+                if row.get("busy_cores") not in (None, ""):
+                    busy.append(float(row["busy_cores"]))
+                if row.get("ac_online") is not None:
+                    ac_values.add(row["ac_online"])
+    return {
+        "peak_gpu_mem_mib": peak_gpu,
+        "peak_ram_mib": peak_ram,
+        "mean_busy_cores": round(sum(busy) / len(busy), 2) if busy else None,
+        "max_busy_cores": max(busy) if busy else None,
+        "ac_online_seen": sorted(ac_values),
+    }
 
 
 def _run_split_rounds(
@@ -838,15 +880,14 @@ def _run_split_rounds(
         split_report_path = proc_root / "preprocess_split_run.json"
         if split_report_path.is_file():
             run_report = json.loads(split_report_path.read_text(encoding="utf-8"))
-        peak_gpu, ac_values = _peak_gpu_and_ac(res_csv)
+        resource_stats = _resource_stats(res_csv)
         run_summary = {
             "n": video_workers,
             "wall_seconds": round(wall, 1),
             "clips": len(ids),
             "ok": run_report.get("succeeded", 0),
             "per_clip_seconds": round(wall / len(ids), 2),
-            "peak_gpu_mem_mib": peak_gpu,
-            "ac_online_seen": ac_values,
+            **resource_stats,
             "restarts": run_report.get("restarts"),
             "unfinished": run_report.get("unfinished", []),
             "returncode": result.returncode,
@@ -859,7 +900,7 @@ def _run_split_rounds(
             run_summary["ok"],
             len(ids),
             run_summary["per_clip_seconds"],
-            peak_gpu,
+            resource_stats["peak_gpu_mem_mib"],
             run_summary["restarts"],
             len(run_summary["unfinished"]),
         )

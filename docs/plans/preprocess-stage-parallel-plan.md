@@ -2,8 +2,8 @@
 
 > 日期：2026-09-24 ｜ 状态：**已实现**（标定待接电后执行）｜ 依赖：[preprocess-production-run-plan.md](preprocess-production-run-plan.md)、[reports/cncvs-yield-timing-eval.md](../reports/cncvs-yield-timing-eval.md)
 > 结论摘要：串行全管线受 MediaPipe 逐帧推理主导（etk 单 clip ≈ 视频 9.2s / 音频 0.4s，CPU 实际只用 ~1.7/20 核），
-> 改为「V 个纯 CPU 视频 worker + A 个 GPU 音频 worker 并发」后，全语料（29,082 clip）墙钟预计
-> 由 **39h → 9–13h**（V=4–6，待 AC 标定确认）。
+> 改为「V 个纯 CPU 视频 worker + A 个 GPU 音频 worker 并发」后，AC 标定确认单 clip 提速 **2.3–2.5×**，
+> 全语料（29,082 clip）墙钟 **39h → ≈13–19h**（V=6，生产默认已设为 6）。
 
 ## 一、决策（2026-09-24 定稿）
 
@@ -53,12 +53,22 @@ python -m src.data.preprocess data/raw_shards/B1 -o data/processed/B1 \
   `_summary.json`、报告状态、失败清单、checkpoint **完全一致**。`_vocals.wav` / `_alignment.json`
   存在微小差异（词数一致、`max|Δt| ≤ 0.08s`）——**serial 连跑两次同样出现**（vocals `max|Δ|=5.8e-3`），
   属 demucs/ASR 的既有 GPU 非确定性，与 split 无关，训练窗口按 3s 切分不受影响。
-- **待接电后执行（标定）**：
-  1. `scripts/gpu_batch_smoke.py coordinator --dataset cncvs --sample-size 24 --max-n 6 --mode split`（V=1..6）；
-  2. `--dataset cs2video --sample-size 12`、`--dataset mix --sample-size 36` 各跑一轮；
-  3. 记录每档 wall / 单 clip / 峰值显存 / RAM / AC 状态 / 重启数；目标 ≥2.5× 串行 N=2 基线、显存 ≤6GB、RAM ≤12GB；
-  4. `kill -9` 一个视频 worker 验证自动重启补跑；同 shard 重跑验证近零工作；
-  5. 用实测结果决定生产 `video_workers`（RAM 允许则 6）并回填本节与生产方案墙钟。
+- **AC 标定结果（2026-09-24，`ac_online=1` 全程记录）**，单位 s/clip：
+
+  | 样本 | V=1 | V=2 | V=3 | V=4 | V=5 | V=6 | 串行 N=2 基线 | V=6 提速 |
+  |---|---|---|---|---|---|---|---|---|
+  | CN-CVS（24 条） | 1.80 | 1.21 | 0.96 | 0.88 | 0.88 | **0.88** | 2.17 | **2.5×** |
+  | cs2_video（12 条） | 3.76 | 2.59 | 2.09 | 1.92 | 1.92 | **1.59** | 3.72 | **2.3×** |
+  | mix（36 条：30 etk + 6 cs2） | 10.31 | 5.76 | 4.37 | 3.87 | 3.09 | **2.92** | 6.71 | **2.3×** |
+
+  V=6 资源：峰值显存 4.2–4.7GB、峰值 RAM 6.2–8.7GB、平均忙碌核数 6.8–8.8/20、重启 0、未完成 0。
+  CN-CVS 在 V=4 即饱和（小视频被启动开销主导）；mix 在 V=6 仍略优。**生产默认 `video_workers: 6`**。
+
+  **全语料估算**：小样本口径（启动开销未摊销）≈19h；按 7k clip/分片摊销后 ≈13h → 取 **≈13–19h**
+  （串行 N=2 的 39h → 2.1–3×）。建议首个生产分片跑完后用 `preprocess_split_run.json` 复核实际摊销值。
+
+- **长跑容错与续跑验收**：8 条 etk、V=1，运行 25s 时 `kill -9` 视频 worker（已完成 2/8）→ 监督日志
+  「重启补跑 6 个 clip」，最终 **8 成功 / 0 失败 / 0 未完成（重启 1 次）**；同 shard 重跑 → 全部跳过（0 成功 / 0 失败）。
 
 ## 四、假设
 
