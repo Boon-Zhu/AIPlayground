@@ -234,6 +234,23 @@ class TestMocked:
             loaded = json.load(f)
         assert len(loaded) == len(result)
 
+    def test_align_to_file_writes_atomically(self, aligner, tmp_path) -> None:
+        """原子写（2026-09-24）：阶段级并行/续跑以「文件存在 = 完整」为前提。"""
+        mock_model = _make_mock_aligner()
+        output = tmp_path / "atomic.json"
+        with mock.patch("os.path.isfile", side_effect=lambda p: p == "test.wav"):
+            with mock.patch(
+                "soundfile.info",
+                return_value=mock.MagicMock(samplerate=16000, duration=2.0),
+            ):
+                p1, p2 = self._patch_with_model(aligner, mock_model)
+                with p1, p2:
+                    aligner.align_to_file("test.wav", "测试", str(output))
+
+        assert output.is_file()
+        assert list(tmp_path.glob("*.tmp")) == []
+        assert json.loads(output.read_text(encoding="utf-8"))
+
     # ---- 错误处理 -------------------------------------------------------
 
     def test_empty_reference_text_raises(self, aligner) -> None:

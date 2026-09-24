@@ -12,6 +12,10 @@
 >    LLM 压缩不再需要 → 删除 API 依赖、谷段排期与 `summarize_first` 任务；cs2_video 的 `scene_summary`
 >    已迁移进 `context.json`（777 条）。全量 28,185 条确定性摘要 0 条超限。
 > 4. 批次划分（§二）与时间线（§七）仍按旧范围书写，待 etk/cs2 新计时与用户确认后重排。
+>
+> **2026-09-24 更新**：新增**阶段级并行模式**（`--mode split`，双角色并发池），执行方式见 §三.3；
+> 全语料墙钟预计由 39h 降至 **9–13h**（V=4–6，待 AC 标定确认）。决策与实现详见
+> [preprocess-stage-parallel-plan.md](preprocess-stage-parallel-plan.md)。
 
 ## 一、范围与量
 
@@ -84,16 +88,17 @@ N=1/2/3 并发冒烟实测（48 条、46 ok）：8.60s / 4.53s / 3.41s per clip�
    # 中间产物（*_raw.wav 等）只落在农场目录，绝不污染 data/raw
    ```
 
-3. 每批内按 N=2 拆两个 worker（clip 清单轮询均分），独立输出与 checkpoint：
+3. **每批一条命令**（阶段级并行：V 个纯 CPU 视频 worker + 1 个 GPU 音频 worker 并发；
+   见 [preprocess-stage-parallel-plan.md](preprocess-stage-parallel-plan.md)）：
 
    ```bash
-   # 终端 A
-   python -m src.data.preprocess data/raw_shards/B1/w0 -o data/processed/B1/w0
-   # 终端 B
-   python -m src.data.preprocess data/raw_shards/B1/w1 -o data/processed/B1/w1
+   python -m src.data.preprocess data/raw_shards/B1 -o data/processed/B1 \
+     --mode split --video-workers 4 --audio-workers 1
    ```
 
-   两个 worker 各占 ~4GB 显存（实测峰值合计 9.9GB/12GB）；不同时开第 3 个 preprocess worker。
+   显存由音频 worker 独占（demucs + ASR ≈4–5GB），视频 worker 纯 CPU；`--video-workers`
+   待 AC 标定后调整（默认 4，RAM 允许则 6）。中断后同命令重跑即续跑；`preprocess_split_run.json`
+   记录 restarts/unfinished/wall_seconds。
 
 4. 文本摘要（2026-09-23 起）：`summary_mode=deterministic`，由 `context.json` / `transcript.txt` 确定性装配
    `{emotion, traits, context}`，**不调用 API、无谷段排期、无需前置任务**；Phase 2 只做本地写盘（秒级）。

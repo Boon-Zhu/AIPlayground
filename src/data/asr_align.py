@@ -185,8 +185,11 @@ class ASRAligner:
 
         result = self.align(audio_path, reference_text)
         os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
-        with open(output_path, "w", encoding="utf-8") as f:
+        # 原子写（2026-09-23）：阶段级并行/断点续跑以「文件存在 = 完整」为前提。
+        tmp_path = f"{output_path}.tmp"
+        with open(tmp_path, "w", encoding="utf-8") as f:
             json.dump(result, f, ensure_ascii=False, indent=2)
+        os.replace(tmp_path, output_path)
         logger.info(f"已保存: {output_path}")
         return result
 

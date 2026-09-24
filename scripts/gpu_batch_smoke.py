@@ -578,6 +578,8 @@ def run_coordinator(
     device: str,
     seed: int,
     dataset: str = "mix",
+    mode: str = "serial",
+    audio_workers: int = 1,
 ) -> None:
     if dataset == "cncvs":
         ids, sample_meta = select_cncvs_sample(sample_size, seed)
@@ -605,6 +607,7 @@ def run_coordinator(
     summary: dict[str, Any] = {
         "device": device,
         "dataset": dataset,
+        "mode": mode,
         "sample_size": len(ids),
         "sample_source_seconds": round(
             sum(m.get("t", 0.0) for m in sample_meta.values()), 2
@@ -613,6 +616,9 @@ def run_coordinator(
         else None,
         "runs": [],
     }
+    if mode == "split":
+        _run_split_rounds(ids, out_root, keep, max_n, audio_workers, summary)
+        return
     for n in range(1, max_n + 1):
         logger.info(
             "===== N=%d workers（每 worker ~%d 条）=====", n, (len(ids) + n - 1) // n
@@ -735,9 +741,141 @@ def run_coordinator(
 # ---------------------------------------------------------------------------
 
 
+def _prepare_raw_farm(clip_ids: Sequence[str], raw_root: Path) -> None:
+    """split 标定用输入农场：复制样本 clip（不写 mock 摘要，走真实确定性摘要）。"""
+    if raw_root.exists():
+        shutil.rmtree(raw_root)
+    raw_root.mkdir(parents=True)
+    for cid in clip_ids:
+        src = RAW_ROOT / cid
+        dst = raw_root / cid
+        dst.mkdir()
+        for fn in ("video.mp4", "audio.wav", "transcript.txt", "context.json"):
+            f = src / fn
+            if f.is_file():
+                shutil.copy2(f, dst / fn)
+        if not (dst / "video.mp4").is_file():
+            raise RuntimeError(f"{cid}: 缺少 video.mp4")
+
+
+def _peak_gpu_and_ac(csv_path: Path) -> tuple[int, list[str]]:
+    """从资源采样 CSV 读取显存峰值与 AC 状态取值。"""
+    peak_gpu = -1
+    ac_values: set[str] = set()
+    if csv_path.is_file():
+        with csv_path.open() as f:
+            for row in csv.DictReader(f):
+                value = int(row["gpu_mem_mib"])
+                if value > peak_gpu:
+                    peak_gpu = value
+                if row.get("ac_online") is not None:
+                    ac_values.add(row["ac_online"])
+    return peak_gpu, sorted(ac_values)
+
+
+def _run_split_rounds(
+    ids: list[str],
+    out_root: Path,
+    keep: bool,
+    max_n: int,
+    audio_workers: int,
+    summary: dict[str, Any],
+) -> None:
+    """split 标定：对 V=1..max_n 各跑一轮阶段级并行（同一批样本、独立输出根）。"""
+    raw_root = out_root / "split_raw"
+    _prepare_raw_farm(ids, raw_root)
+
+    for video_workers in range(1, max_n + 1):
+        logger.info(
+            "===== split：video_workers=%d / audio_workers=%d =====",
+            video_workers,
+            audio_workers,
+        )
+        proc_root = out_root / f"split_proc_v{video_workers}"
+        if proc_root.exists():
+            shutil.rmtree(proc_root)
+        stop_file = out_root / f"stop_split_v{video_workers}"
+        res_csv = out_root / f"resources_split_v{video_workers}.csv"
+        if stop_file.exists():
+            stop_file.unlink()
+        sampler = subprocess.Popen(
+            [
+                sys.executable,
+                str(Path(__file__).resolve()),
+                "sampler",
+                str(res_csv),
+                str(stop_file),
+            ],
+            cwd=str(ROOT),
+        )
+        cmd = [
+            sys.executable,
+            "-m",
+            "src.data.preprocess",
+            str(raw_root),
+            "-o",
+            str(proc_root),
+            "--cfg",
+            str(ROOT / "configs/pipeline/default.yaml"),
+            "--mode",
+            "split",
+            "--video-workers",
+            str(video_workers),
+            "--audio-workers",
+            str(audio_workers),
+        ]
+        t_run0 = time.monotonic()
+        result = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True)
+        wall = time.monotonic() - t_run0
+        stop_file.touch()
+        sampler.wait(timeout=15)
+        if result.returncode != 0:
+            logger.error(
+                "split 运行返回码 %s：%s", result.returncode, result.stderr[-500:]
+            )
+
+        run_report: dict[str, Any] = {}
+        split_report_path = proc_root / "preprocess_split_run.json"
+        if split_report_path.is_file():
+            run_report = json.loads(split_report_path.read_text(encoding="utf-8"))
+        peak_gpu, ac_values = _peak_gpu_and_ac(res_csv)
+        run_summary = {
+            "n": video_workers,
+            "wall_seconds": round(wall, 1),
+            "clips": len(ids),
+            "ok": run_report.get("succeeded", 0),
+            "per_clip_seconds": round(wall / len(ids), 2),
+            "peak_gpu_mem_mib": peak_gpu,
+            "ac_online_seen": ac_values,
+            "restarts": run_report.get("restarts"),
+            "unfinished": run_report.get("unfinished", []),
+            "returncode": result.returncode,
+        }
+        summary["runs"].append(run_summary)
+        logger.info(
+            "split V=%d wall=%.0fs ok=%s/%d per_clip≈%.2fs peak_gpu=%dMiB restarts=%s unfinished=%d",
+            video_workers,
+            wall,
+            run_summary["ok"],
+            len(ids),
+            run_summary["per_clip_seconds"],
+            peak_gpu,
+            run_summary["restarts"],
+            len(run_summary["unfinished"]),
+        )
+        if not keep:
+            shutil.rmtree(proc_root, ignore_errors=True)
+
+    (out_root / "summary.json").write_text(
+        json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8"
+    )
+    print(f"\n汇总报告: {out_root / 'summary.json'}")
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="GPU/CPU 分片并发冒烟")
-    sub = parser.add_subparsers(dest="mode", required=True)
+    sub = parser.add_subparsers(dest="command", required=True)
 
     p_coord = sub.add_parser("coordinator", help="抽样并按 N=1..max_n 跑并发对比")
     p_coord.add_argument(
@@ -748,6 +886,18 @@ def main() -> None:
         default="mix",
         choices=("mix", "cncvs", "cs2video"),
         help="抽样口径：mix=etk+cs2（默认）；cncvs=CN-CVS 分层；cs2video=仅 cs2_video 家族",
+    )
+    p_coord.add_argument(
+        "--mode",
+        default="serial",
+        choices=("serial", "split"),
+        help="执行模式：serial=逐 clip 全管线（默认，现有口径）；split=阶段级并行池",
+    )
+    p_coord.add_argument(
+        "--audio-workers",
+        type=int,
+        default=1,
+        help="split 模式的音频（GPU）worker 数（默认 1）",
     )
     p_coord.add_argument(
         "--max-n", type=int, default=3, help="最大并发 worker 数（默认 3）"
@@ -772,7 +922,7 @@ def main() -> None:
     p_sampler.add_argument("stop_file")
 
     args = parser.parse_args()
-    if args.mode == "coordinator":
+    if args.command == "coordinator":
         run_coordinator(
             sample_size=args.sample_size,
             max_n=args.max_n,
@@ -781,15 +931,17 @@ def main() -> None:
             device=args.device,
             seed=args.seed,
             dataset=args.dataset,
+            mode=args.mode,
+            audio_workers=args.audio_workers,
         )
-    elif args.mode == "worker":
+    elif args.command == "worker":
         os.chdir(str(ROOT))
         sys.path.insert(0, str(ROOT))
         ids = json.loads(Path(args.ids_file).read_text(encoding="utf-8"))
         result = run_worker(ids, args.tag, Path(args.out_root), args.device)
         counts = _verify_products(result)
         print(f"[worker {args.tag}] products={counts}")
-    elif args.mode == "sampler":
+    elif args.command == "sampler":
         _sample_resources_loop(Path(args.csv_path), Path(args.stop_file))
 
 

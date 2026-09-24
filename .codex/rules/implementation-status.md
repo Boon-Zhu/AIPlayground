@@ -42,6 +42,8 @@
 | `src/data/text_summarize.py` | `DeterministicSummarizer`（v0.1 默认，2026-09-23）— 由 `context.json`/台词确定性装配 {emotion, traits, context}，缺失字段「未知」占位、按优先级预算裁剪至 ≤512；`LLMTextSummarizer` — DeepSeek API（`summary_mode=llm`，保留）；`build_summarizer()` 工厂 |
 | `scripts/apply_scene_summary_to_raw.py` | `scene_summary` 幂等迁移 — `plan_*/summary_*` → 中间产物 + `data/raw` 的 `context.json`（备份只写一次、dry-run、报告 `scene_summary_apply_report.json`）；已补写 777/1,459 条 |
 | `src/data/preprocess.py` | `ClipPreprocessor` — 批量编排器，PyAV 音轨提取 + demucs 人声分离 + OpenCV 帧率重采样 + 三脚本串联 + 断点续跑 + 文本摘要线程池并发；可选 `audio.wav` 语音源优先（ADR-0006/E-9）；空 `transcript.txt` warn + skip（N-9）；ASRAligner 进程内复用 `_get_aligner()`（2026-09-23，省 0.84s/clip） |
+| `src/data/preprocess_split.py` | `run_split()` — **阶段级并行编排器**（2026-09-24）：V 个纯 CPU 视频 worker + A 个 GPU 音频 worker 并发（`spawn`），父进程监督重启（`worker_restart_limit`）、按状态 sidecar 续跑、finalize 集中判定门禁并写同 schema 报告/失败清单/checkpoint；`preprocess_split_run.json` 记录 restarts/unfinished/wall |
+| `ClipPreprocessor` 新阶段方法 | `prepare_vocals` / `extract_blendshape` / `align_transcript`（不含质量门，serial 与 split 共用）；Blendshape 与 Alignment 产物改**原子写**（tmp + `os.replace`）；`torch`/`torchaudio` 改懒加载（视频 worker 不加载 torch） |
 | `src/data/video_splitter.py` | `VideoSplitter` — PyAV stream copy → {clip_id}/（video.mp4 + transcript.txt + context.json），2 层源优先级（Q13），B2-12 错误隔离 + Q4 失败清理 |
 | `src/data/ch_sims_import.py` | `ChSimsImporter` — CH-SIMS v2 → data/raw 整理（C-1…C-9）：溯源复合 clip_id（ADR 0005）+ 硬链接 + ffprobe 预检 + allowlist legacy 清理 + 幂等/force/dry-run + 报告 JSON + CLI |
 | `tests/test_ch_sims_import.py` | 13 项测试（产物/硬链接 / 垃圾计数 / 幂等 / force / corrupt / 预检 fail-fast / 清理语义 / dry-run / CLI 退出码） |
@@ -151,4 +153,4 @@
 4. ~~训练脚本~~（损失函数、评估指标、训练循环）✅
 5. **推理 API + 后处理**
 
-### 测试总计：605 项（`pytest tests/ -q` 实测 2026-09-23；增量：404（09-14）→ blendshape 预处理 10 → 414 → `face_cluster` 39 → 453（09-16）→ `script_parse`+`script_context` 68 → 521（09-17）→ 回归 26 → 547 → 场次兜底 + 截图导出 9 → 556（09-19）→ `web_ai_ingest` 18 → 574 → 逐片段覆盖表 2 项 → 576（09-22）→ MediaPipe 固定开销修复 10 → 586（09-23）→ 确定性文本摘要 + scene_summary 迁移 17 → 603 → ASR 复用 2 → **605 项**）
+### 测试总计：624 项（`pytest tests/ -q` 实测 2026-09-24；增量：404（09-14）→ blendshape 预处理 10 → 414 → `face_cluster` 39 → 453（09-16）→ `script_parse`+`script_context` 68 → 521（09-17）→ 回归 26 → 547 → 场次兜底 + 截图导出 9 → 556（09-19）→ `web_ai_ingest` 18 → 574 → 逐片段覆盖表 2 项 → 576（09-22）→ MediaPipe 固定开销修复 10 → 586（09-23）→ 确定性文本摘要 + scene_summary 迁移 17 → 603 → ASR 复用 2 → 605 → 阶段级并行 17 + 原子写 2 → **624 项**）

@@ -32,8 +32,6 @@ from threading import Lock
 from typing import Any, cast
 
 import numpy as np
-import torch
-import torchaudio
 from omegaconf import DictConfig, OmegaConf
 from tqdm import tqdm
 
@@ -207,6 +205,8 @@ class ClipPreprocessor:
             ValueError: 视频中无音频流。
         """
         import av
+        import torch
+        import torchaudio
 
         video_str = str(video_path)
         if not os.path.isfile(video_str):
@@ -260,6 +260,8 @@ class ClipPreprocessor:
             FileNotFoundError: WAV 文件不存在。
             RuntimeError: WAV 无法解码/为空。
         """
+        import torchaudio
+
         if not os.path.isfile(str(wav_path)):
             raise FileNotFoundError(f"音频文件不存在: {wav_path}")
 
@@ -311,6 +313,8 @@ class ClipPreprocessor:
         Returns:
             人声 WAV 文件路径（保存在同目录）。
         """
+        import torchaudio
+
         output_path = audio_path.parent / f"{audio_path.stem}_vocals.wav"
 
         separator = self._get_separator()
@@ -335,6 +339,8 @@ class ClipPreprocessor:
         Returns:
             output_path。
         """
+        import torchaudio
+
         waveform, sr = torchaudio.load(str(audio_path))
 
         if waveform.shape[0] > 1:
@@ -512,6 +518,150 @@ class ClipPreprocessor:
             return len(data)
         return None
 
+    # ---- 质量门阈值与统计序列化 ---------------------------------------------
+
+    def _min_valid_frame_ratio(self) -> float:
+        """读取并校验 blendshape_extract.min_valid_frame_ratio（须在 [0, 1]）。"""
+        blendshape_cfg = self._get_pipeline_cfg().blendshape_extract
+        min_valid_frame_ratio = float(blendshape_cfg.get("min_valid_frame_ratio", 0.5))
+        if not 0.0 <= min_valid_frame_ratio <= 1.0:
+            raise ValueError(
+                f"blendshape_extract.min_valid_frame_ratio 必须在 [0, 1]，"
+                f"当前: {min_valid_frame_ratio}"
+            )
+        return min_valid_frame_ratio
+
+    @staticmethod
+    def _stats_to_dict(stats: Any) -> dict[str, Any] | None:
+        """把 BlendshapeFrameStats 转成可序列化 dict；None 原样返回。"""
+        if stats is None:
+            return None
+        total = int(stats.total_frames)
+        valid = int(stats.valid_frames)
+        return {
+            "total_frames": total,
+            "valid_frames": valid,
+            "no_face_frames": int(stats.no_face_frames),
+            "multi_face_frames": int(stats.multi_face_frames),
+            "letterbox_trimmed_frames": int(
+                getattr(stats, "letterbox_trimmed_frames", 0)
+            ),
+            "tile_rescued_frames": int(getattr(stats, "tile_rescued_frames", 0)),
+            "valid_frame_ratio": (valid / total) if total else 0.0,
+        }
+
+    # ---- 阶段方法（串行与阶段级并行共用，均不含质量门） --------------------
+
+    def prepare_vocals(
+        self,
+        clip: ClipInfo,
+        output_dir: Path,
+        force: bool,
+    ) -> Path:
+        """音频阶段：提取音轨 → demucs 人声分离 → 16k 单声道 `_vocals.wav`。
+
+        Args:
+            clip: 片段元数据。
+            output_dir: 输出根目录。
+            force: 保留参数以与阶段方法签名一致（本阶段产物恒定覆盖）。
+
+        Returns:
+            `{output_dir}/{clip_id}/{clip_id}_vocals.wav` 路径。
+        """
+        del force  # 音频阶段无"跳过已存在"语义：vocals 恒定重算
+        clip_out = output_dir / clip.clip_id
+        clip_out.mkdir(parents=True, exist_ok=True)
+
+        audio_source = (
+            clip.audio_path if clip.audio_path is not None else clip.video_path
+        )
+        raw_audio = self._extract_audio(audio_source)
+        vocals_out: Path | None = None
+
+        try:
+            if self._skip_demucs:
+                logger.info(f"{clip.clip_id}: 跳过人声分离（skip_demucs=true）")
+                vocals_path = raw_audio
+            else:
+                vocals_path = self._separate_vocals(raw_audio)
+
+            vocals_out = clip_out / f"{clip.clip_id}_vocals.wav"
+            self._resample_audio(vocals_path, vocals_out)
+        finally:
+            # 清理中间文件
+            if raw_audio.exists():
+                raw_audio.unlink()
+            if not self._skip_demucs:
+                vocals_raw = raw_audio.parent / f"{raw_audio.stem}_vocals.wav"
+                if (
+                    vocals_raw.exists()
+                    and vocals_out is not None
+                    and vocals_raw != vocals_out
+                ):
+                    vocals_raw.unlink()
+
+        assert vocals_out is not None, "audio pipeline must produce vocals_out"
+        return vocals_out
+
+    def extract_blendshape(
+        self,
+        clip: ClipInfo,
+        output_dir: Path,
+        force: bool,
+    ) -> dict[str, Any]:
+        """视频阶段：帧率重采样 → Blendshape → `_blendshape.npy`。
+
+        不判定质量阈值（有效帧占比门由调用方按配置判定）。
+
+        Returns:
+            ``{"steps": {"blendshape": path}, "stats": dict | None}``；
+            命中已存在产物时 ``stats`` 为 None（与既有语义一致：门禁无法判定则跳过）。
+        """
+        clip_out = output_dir / clip.clip_id
+        clip_out.mkdir(parents=True, exist_ok=True)
+
+        video_30fps = self._resample_video(clip.video_path)
+        try:
+            from src.data.blendshape_extract import BlendshapeExtractor
+
+            blendshape_cfg = self._get_pipeline_cfg().blendshape_extract
+            blend_out = clip_out / f"{clip.clip_id}_blendshape.npy"
+            extractor = BlendshapeExtractor(blendshape_cfg)
+            extractor.extract_to_file(str(video_30fps), str(blend_out), force=force)
+            return {
+                "steps": {"blendshape": str(blend_out)},
+                "stats": self._stats_to_dict(extractor.last_frame_stats),
+            }
+        finally:
+            # G-P6: 默认删除重采样视频
+            if not self._keep_video and video_30fps.exists():
+                video_30fps.unlink()
+
+    def align_transcript(
+        self,
+        clip: ClipInfo,
+        vocals_path: Path,
+        output_dir: Path,
+        force: bool,
+    ) -> dict[str, Any]:
+        """ASR 阶段：词级时间对齐 → `_alignment.json`（不判定空值门）。
+
+        Returns:
+            ``{"steps": {"alignment": path}, "word_count": int | None}``
+        """
+        clip_out = output_dir / clip.clip_id
+        clip_out.mkdir(parents=True, exist_ok=True)
+
+        alignment_out = clip_out / f"{clip.clip_id}_alignment.json"
+        aligner = self._get_aligner()
+        aligner.align_to_file(
+            str(vocals_path), clip.transcript, str(alignment_out), force=force
+        )
+        return {
+            "steps": {"alignment": str(alignment_out)},
+            "word_count": self._alignment_word_count(alignment_out),
+        }
+
     def _process_one(
         self,
         clip: ClipInfo,
@@ -530,103 +680,43 @@ class ClipPreprocessor:
         Returns:
             片段处理报告（不含文本摘要结果）。
         """
-        clip_out = output_dir / clip.clip_id
-        clip_out.mkdir(parents=True, exist_ok=True)
-
         report: dict[str, Any] = {"clip_id": clip.clip_id, "steps": {}}
 
-        # ---- 音频管线 ----
-        audio_source = (
-            clip.audio_path if clip.audio_path is not None else clip.video_path
-        )
-        raw_audio = self._extract_audio(audio_source)
-        vocals_out: Path | None = None
+        # ---- 音频准备 ----
+        vocals_out = self.prepare_vocals(clip, output_dir, force)
+        report["steps"]["audio"] = str(vocals_out)
 
-        try:
-            if self._skip_demucs:
-                logger.info(f"{clip.clip_id}: 跳过人声分离（skip_demucs=true）")
-                vocals_path = raw_audio
-            else:
-                vocals_path = self._separate_vocals(raw_audio)
+        # ---- 视频（Blendshape） ----
+        video = self.extract_blendshape(clip, output_dir, force)
+        report["steps"].update(video["steps"])
 
-            vocals_out = clip_out / f"{clip.clip_id}_vocals.wav"
-            self._resample_audio(vocals_path, vocals_out)
-            report["steps"]["audio"] = str(vocals_out)
-        finally:
-            # 清理中间文件
-            if raw_audio.exists():
-                raw_audio.unlink()
-            if not self._skip_demucs:
-                vocals_raw = raw_audio.parent / f"{raw_audio.stem}_vocals.wav"
-                if (
-                    vocals_raw.exists()
-                    and vocals_out is not None
-                    and vocals_raw != vocals_out
-                ):
-                    vocals_raw.unlink()
-
-        # vocals_out 在此处一定非 None（异常已在 process() 中捕获）
-        assert vocals_out is not None, "audio pipeline must produce vocals_out"
-
-        # ---- 视频管线 ----
-        video_30fps = self._resample_video(clip.video_path)
-
-        try:
-            # Blendshape 提取
-            from src.data.blendshape_extract import (
-                BlendshapeExtractor,
-                BlendshapeFrameStats,
+        # 有效帧占比质量门（阈值来自 configs/pipeline/default.yaml；先校验配置合法性）
+        min_valid_frame_ratio = self._min_valid_frame_ratio()
+        stats = video["stats"]
+        if stats is not None and stats["valid_frame_ratio"] < min_valid_frame_ratio:
+            raise PreprocessQualityError(
+                step="blendshape",
+                category="有效帧占比不足",
+                message=(
+                    f"有效帧占比 {stats['valid_frame_ratio']:.1%} 低于阈值 "
+                    f"{min_valid_frame_ratio:.1%}"
+                    f"（有效 {stats['valid_frames']}/{stats['total_frames']} 帧，"
+                    f"无脸 {stats['no_face_frames']}，"
+                    f"多人脸 {stats['multi_face_frames']}）"
+                ),
             )
-
-            blendshape_cfg = self._get_pipeline_cfg().blendshape_extract
-            blend_out = clip_out / f"{clip.clip_id}_blendshape.npy"
-            extractor = BlendshapeExtractor(blendshape_cfg)
-            extractor.extract_to_file(str(video_30fps), str(blend_out), force=force)
-            report["steps"]["blendshape"] = str(blend_out)
-
-            # 有效帧占比质量门（阈值来自 configs/pipeline/default.yaml）
-            min_valid_frame_ratio = float(
-                blendshape_cfg.get("min_valid_frame_ratio", 0.5)
-            )
-            if not 0.0 <= min_valid_frame_ratio <= 1.0:
-                raise ValueError(
-                    f"blendshape_extract.min_valid_frame_ratio 必须在 [0, 1]，"
-                    f"当前: {min_valid_frame_ratio}"
-                )
-            stats = extractor.last_frame_stats
-            if isinstance(stats, BlendshapeFrameStats) and (
-                stats.valid_frame_ratio < min_valid_frame_ratio
-            ):
-                raise PreprocessQualityError(
-                    step="blendshape",
-                    category="有效帧占比不足",
-                    message=(
-                        f"有效帧占比 {stats.valid_frame_ratio:.1%} 低于阈值 "
-                        f"{min_valid_frame_ratio:.1%}"
-                        f"（有效 {stats.valid_frames}/{stats.total_frames} 帧，"
-                        f"无脸 {stats.no_face_frames}，"
-                        f"多人脸 {stats.multi_face_frames}）"
-                    ),
-                )
-        finally:
-            # G-P6: 默认删除重采样视频
-            if not self._keep_video and video_30fps.exists():
-                video_30fps.unlink()
 
         # ---- ASR 对齐 ----
-        alignment_out = clip_out / f"{clip.clip_id}_alignment.json"
-        aligner = self._get_aligner()
-        aligner.align_to_file(
-            str(vocals_out), clip.transcript, str(alignment_out), force=force
-        )
-        report["steps"]["alignment"] = str(alignment_out)
+        asr = self.align_transcript(clip, vocals_out, output_dir, force)
+        report["steps"].update(asr["steps"])
 
         # 时间对齐信号空值门：词数 = 0 视为该 clip 失败
-        if self._alignment_word_count(alignment_out) == 0:
+        if asr["word_count"] == 0:
+            alignment_path = Path(str(asr["steps"]["alignment"]))
             raise PreprocessQualityError(
                 step="asr_align",
                 category="时间对齐信号为空",
-                message=f"时间对齐信号为空: {alignment_out.name} 词数为 0",
+                message=f"时间对齐信号为空: {alignment_path.name} 词数为 0",
             )
 
         return report
@@ -1030,6 +1120,30 @@ def main() -> None:
         default=None,
         help="segments.json 路径。提供时先调用 video_splitter 切分视频，再执行预处理。",
     )
+    parser.add_argument(
+        "--mode",
+        default=None,
+        choices=("serial", "split"),
+        help="执行模式：serial=逐 clip 串行全管线（默认）；split=视频/音频双角色并发池",
+    )
+    parser.add_argument(
+        "--video-workers",
+        type=int,
+        default=None,
+        help="阶段级并行：视频 worker 数（默认取配置 video_workers，缺省 4）",
+    )
+    parser.add_argument(
+        "--audio-workers",
+        type=int,
+        default=None,
+        help="阶段级并行：音频 worker 数（默认取配置 audio_workers，缺省 1）",
+    )
+    parser.add_argument(
+        "--restart-limit",
+        type=int,
+        default=None,
+        help="阶段级并行：单个 worker 重启上限（默认取配置 worker_restart_limit，缺省 2）",
+    )
 
     args = parser.parse_args()
 
@@ -1055,6 +1169,10 @@ def main() -> None:
         "keep_video": args.keep_video,
         "max_workers": args.max_workers,
         "skip_demucs": args.skip_demucs,
+        "mode": args.mode,
+        "video_workers": args.video_workers,
+        "audio_workers": args.audio_workers,
+        "worker_restart_limit": args.restart_limit,
     }
     cfg_dict.update({k: v for k, v in cli_overrides.items() if v is not None})
     final_cfg = cast(DictConfig, OmegaConf.create(cfg_dict))
@@ -1087,17 +1205,44 @@ def main() -> None:
         if split_err > 0:
             logger.warning(f"{split_err} 个片段切分失败，将继续处理成功的片段")
 
-    # 执行
-    preprocessor = ClipPreprocessor(final_cfg)
-    reports = preprocessor.process(
-        input_dir,
-        args.output_dir,
-        force=args.force,
-    )
+    # 执行：serial（默认）或阶段级并行 split
+    mode = str(final_cfg.get("mode", "serial"))
+    if mode == "split":
+        from src.data.preprocess_split import run_split
 
-    succeeded = sum(1 for r in reports if r.get("status") == "ok")
-    failed = len(reports) - succeeded
-    print(f"\n完成: {succeeded} 成功, {failed} 失败")
+        unfinished: list[str] = []
+        reports = run_split(
+            input_dir,
+            args.output_dir,
+            final_cfg,
+            video_workers=args.video_workers,
+            audio_workers=args.audio_workers,
+            restart_limit=args.restart_limit,
+            force=args.force,
+            unfinished_sink=unfinished,
+        )
+        succeeded = sum(1 for r in reports if r.get("status") == "ok")
+        failed = len(reports) - succeeded
+        print(f"\n完成（阶段级并行）: {succeeded} 成功, {failed} 失败")
+        if unfinished:
+            print(
+                f"未完成 {len(unfinished)} 个 clip（worker 重启超限），"
+                f"重跑同一命令可续跑；样例: {', '.join(unfinished[:10])}"
+            )
+            sys.exit(1)
+    elif mode == "serial":
+        preprocessor = ClipPreprocessor(final_cfg)
+        reports = preprocessor.process(
+            input_dir,
+            args.output_dir,
+            force=args.force,
+        )
+        succeeded = sum(1 for r in reports if r.get("status") == "ok")
+        failed = len(reports) - succeeded
+        print(f"\n完成: {succeeded} 成功, {failed} 失败")
+    else:
+        print(f"错误: 不支持的 mode: {mode}（可选 serial / split）", file=sys.stderr)
+        sys.exit(2)
 
 
 if __name__ == "__main__":

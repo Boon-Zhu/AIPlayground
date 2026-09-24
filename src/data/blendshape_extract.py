@@ -707,7 +707,12 @@ class BlendshapeExtractor:
 
         result = self.extract(video_path)
         os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
-        np.save(output_path, result)
+        # 原子写（2026-09-23）：阶段级并行/断点续跑以「文件存在 = 完整」为前提，
+        # 直接 np.save 在进程被杀时会留下半截文件；临时文件 + os.replace 消除该竞态。
+        tmp_path = f"{output_path}.tmp"
+        with open(tmp_path, "wb") as f:
+            np.save(f, result)
+        os.replace(tmp_path, output_path)
         logger.info(f"已保存: {output_path}")
         return result
 

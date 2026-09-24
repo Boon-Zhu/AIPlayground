@@ -325,6 +325,21 @@ class TestMocked:
         assert os.path.isfile(str(output))
         np.testing.assert_array_equal(out, np.load(str(output)))
 
+    def test_extract_to_file_writes_atomically(self, extractor, tmp_path) -> None:
+        """原子写（2026-09-24）：产物以「文件存在 = 完整」为前提，不留 .tmp。"""
+        n = 4
+        cap = _mock_video_capture(n)
+        results = _mock_detect_results([[0.5] * 52 for _ in range(n)])
+        output = tmp_path / "atomic.npy"
+
+        p1, p2, p3 = self._patch_extract(extractor, cap, results, n)
+        with p1, p2, p3:
+            extractor.extract_to_file("dummy.mp4", str(output))
+
+        assert output.is_file()
+        assert list(tmp_path.glob("*.tmp")) == []
+        assert np.load(str(output)).shape == (n, 52)
+
     def test_extract_to_file_skip_existing(self, extractor, tmp_path) -> None:
         output = tmp_path / "existing.npy"
         old = np.random.rand(10, 52).astype(np.float32)

@@ -164,6 +164,12 @@ preprocess:
   max_workers: 4                  # ThreadPoolExecutor 线程数（N8）
   requests_per_second: 5          # DeepSeek API 限速（G14）
   checkpoint_file: "preprocess_checkpoint.json"  # 断点续跑（G-P4）
+  # 阶段级并行（2026-09-24，docs/plans/preprocess-stage-parallel-plan.md）
+  mode: "serial"                  # serial=逐 clip 串行（默认）；split=视频/音频双角色并发池
+  video_workers: 4                # split：纯 CPU 视频 worker 数（MediaPipe；待 AC 标定后调整）
+  audio_workers: 1                # split：GPU 音频 worker 数（demucs + ASR）
+  worker_restart_limit: 2         # split：单个 worker 异常退出的重启上限（超限则留待续跑）
+  progress_poll_seconds: 2        # split：父进程轮询状态 sidecar 的间隔
 
 video_splitter:
   output_dir: "data/raw"               # {clip_id}/ 的父目录
