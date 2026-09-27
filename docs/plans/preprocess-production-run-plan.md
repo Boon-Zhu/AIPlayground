@@ -37,39 +37,15 @@
 从 `data/raw` 读取。中间产物（`*_raw.wav`、`*_30fps.mp4`）只落在农场目录并在阶段结束时清理，`data/raw` 始终只读。
 
 ```bash
-python - <<'PY'
-import os
-from pathlib import Path
-
-raw, shards = Path("data/raw"), Path("data/raw_shards")
-etk = sorted(d.name for d in raw.iterdir() if d.name.startswith("etk_"))
-cs2v = sorted(d.name for d in raw.iterdir() if d.name.startswith("cs2_video_"))
-cncvs = sorted(d.name for d in raw.iterdir() if d.name.startswith("cncvs_"))
-
-def etk_groups(nums):
-    want = {f"G{n:05d}" for n in nums}
-    return [c for c in etk if c.split("_")[1] in want]
-
-batches = {
-    "B1": etk_groups([2, 4, 5, 6]),
-    "B2": etk_groups([7, 8, 9]),
-    "B3": etk_groups([10, 11, 13, 14]),
-    "B4": etk_groups([1, 3, 12, 15]) + cs2v,
-    "B5": cncvs,
-}
-for name, ids in batches.items():
-    root = shards / name
-    for cid in ids:
-        dst = root / cid
-        dst.mkdir(parents=True, exist_ok=True)
-        for fn in ("video.mp4", "transcript.txt", "audio.wav", "context.json"):
-            src = raw / cid / fn
-            target = dst / fn
-            if src.is_file() and not target.exists():
-                os.link(src, target)  # 同盘硬链接；跨盘时改用 shutil.copy2
-    print(f"{name}: {len(ids)} clip")
-PY
+python scripts/make_preprocess_batches.py             # 建 5 批农场 + 写 clip_ids.json/manifest + 打印命令
+python scripts/make_preprocess_batches.py --dry-run   # 只看计划（2026-09-27 实测：5 批 29,082 clip）
+python scripts/make_preprocess_batches.py --clean --batches B1   # 该批跑完/QA 后清理农场
 ```
+
+脚本要点：批次定义与 §三一致（etk 整组不拆；cs2_video 归 B4、CN-CVS 归 B5）；同盘硬链接、跨盘自动回退
+`shutil.copy2`；幂等（重跑只补缺失文件，因此**补齐 cs2_video 剩余 context 后重跑即可补链**）；产出
+`data/raw_shards/{B}/clip_ids.json` 与 `data/raw_shards/batches_manifest.json`；构建后校验每 clip 的
+`video.mp4`/`transcript.txt` 是否齐备，缺失则退出码 1。
 
 ### 2.2 每批一条命令（阶段级并行）
 
@@ -131,7 +107,7 @@ python -m src.data.preprocess data/raw_shards/B1 -o data/processed/B1 \
 
 | 项 | 状态 / 动作 |
 |---|---|
-| 批次农场脚本 | 目前用 §2.1 内联片段生成；如需复用/幂等清理，可落地 `scripts/make_preprocess_batches.py`（另立小任务） |
+| 批次农场脚本 | ✅ 已落地 `scripts/make_preprocess_batches.py`（幂等/清理/必备文件校验；2026-09-27 dry-run 实测 5 批 29,082 clip 与 §三一致） |
 | MediaPipe 逐帧优化（0.5× 检测输入，≈−15h） | 未做：Blendshape 输出有 mean&#124;Δ&#124; 0.02–0.10、部分帧最大 0.26 的漂移，需先做质量验证；CN-CVS 不适用 |
 | cs2_video 上下文覆盖 | 1,459/2,356 有 `context.json`（其中 777 条含 `scene_summary`）；172 条待补（下一轮网页端 AI），缺失时按空上下文处理（契约允许） |
 | 排除的 cs2 家族 | 2,047 clip 保留在 data/raw；如后续做多人脸策略/裁剪，可追加批次 |

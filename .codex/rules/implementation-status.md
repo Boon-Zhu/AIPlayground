@@ -41,6 +41,7 @@
 | `src/data/asr_align.py` | `ASRAligner` — Qwen3-ForcedAligner-0.6B → 词级时间戳 [{start, end, text, score}] |
 | `src/data/text_summarize.py` | `DeterministicSummarizer`（v0.1 默认，2026-09-23）— 由 `context.json`/台词确定性装配 {emotion, traits, context}，缺失字段「未知」占位、按优先级预算裁剪至 ≤512；`LLMTextSummarizer` — DeepSeek API（`summary_mode=llm`，保留）；`build_summarizer()` 工厂 |
 | `scripts/apply_scene_summary_to_raw.py` | `scene_summary` 幂等迁移 — `plan_*/summary_*` → 中间产物 + `data/raw` 的 `context.json`（备份只写一次、dry-run、报告 `scene_summary_apply_report.json`）；已补写 777/1,459 条 |
+| `scripts/make_preprocess_batches.py` | 生产批次农场（2026-09-27）：5 批 ID 清单 + 同盘硬链接农场（跨盘回退 copy2）+ `clip_ids.json`/`batches_manifest.json` + 命令打印；幂等（重跑只补缺失文件，便于补齐 context 后补链）、`--dry-run`/`--force`/`--clean`、必备文件校验（缺 video/transcript → 退出码 1） |
 | `src/data/preprocess.py` | `ClipPreprocessor` — 批量编排器，PyAV 音轨提取 + demucs 人声分离 + OpenCV 帧率重采样 + 三脚本串联 + 断点续跑 + 文本摘要线程池并发；可选 `audio.wav` 语音源优先（ADR-0006/E-9）；空 `transcript.txt` warn + skip（N-9）；ASRAligner 进程内复用 `_get_aligner()`（2026-09-23，省 0.84s/clip） |
 | `src/data/preprocess_split.py` | `run_split()` — **阶段级并行编排器**（2026-09-24）：V 个纯 CPU 视频 worker + A 个 GPU 音频 worker 并发（`spawn`），父进程监督重启（`worker_restart_limit`）、按状态 sidecar 续跑、finalize 集中判定门禁并写同 schema 报告/失败清单/checkpoint；`preprocess_split_run.json` 记录 restarts/unfinished/wall |
 | `ClipPreprocessor` 新阶段方法 | `prepare_vocals` / `extract_blendshape` / `align_transcript`（不含质量门，serial 与 split 共用）；Blendshape 与 Alignment 产物改**原子写**（tmp + `os.replace`）；`torch`/`torchaudio` 改懒加载（视频 worker 不加载 torch） |
@@ -81,6 +82,7 @@
 | `tests/test_asr_align.py` | 12 项测试（输出格式 / N12 命名 / N7 score / 时间单调 / 文件 I/O / CLI） |
 | `tests/test_text_summarize.py` | 13 项 LLM 测试（三字段 / G13 超长 / 401/5xx 重试 / JSON 解析 / G18 同步 / CLI）+ 9 项确定性摘要与工厂测试（字段映射 / 占位符 / dict-JSON 等价 / 预算裁剪 / 模式选择，2026-09-23） |
 | `tests/test_apply_scene_summary.py` | 5 项测试（plan/summary 映射 / 幂等补写 / 不改入参 / 补写后通过 `validate_context`） |
+| `tests/test_make_preprocess_batches.py` | 9 项测试（批次映射与组全覆盖校验 / 硬链接与幂等 / 新增文件补链 / dry-run 不落盘 / 必备文件校验 / CLI 构建与清理 / 未知批次退出码） |
 | `tests/test_preprocess.py` | 49 项测试（配置 / 片段扫描（含空转写 warn+skip，N-9）/ 处理管线 / B2-13 skip-force / B2-12 错误恢复 / checkpoint / 报告 / 限速 / keep_video / CLI / audio.wav 语音源 6 项 / 17 项质量门与 `preprocess_failures.json`） |
 | `tests/test_video_splitter.py` | 26 项测试（配置校验 / manifest 解析 / PyAV mock 切分 / 契约文件 / Q4 失败清理 / CLI） |
 | `tests/test_audio_encoder.py` | 10 项测试（extract/forward 形状 / 冻结 / 懒加载 / 梯度流 / device-dtype 传递 / 加载失败包装） |
@@ -153,4 +155,4 @@
 4. ~~训练脚本~~（损失函数、评估指标、训练循环）✅
 5. **推理 API + 后处理**
 
-### 测试总计：624 项（`pytest tests/ -q` 实测 2026-09-24；增量：404（09-14）→ blendshape 预处理 10 → 414 → `face_cluster` 39 → 453（09-16）→ `script_parse`+`script_context` 68 → 521（09-17）→ 回归 26 → 547 → 场次兜底 + 截图导出 9 → 556（09-19）→ `web_ai_ingest` 18 → 574 → 逐片段覆盖表 2 项 → 576（09-22）→ MediaPipe 固定开销修复 10 → 586（09-23）→ 确定性文本摘要 + scene_summary 迁移 17 → 603 → ASR 复用 2 → 605 → 阶段级并行 17 + 原子写 2 → **624 项**）
+### 测试总计：633 项（`pytest tests/ -q` 实测 2026-09-27；增量：404（09-14）→ blendshape 预处理 10 → 414 → `face_cluster` 39 → 453（09-16）→ `script_parse`+`script_context` 68 → 521（09-17）→ 回归 26 → 547 → 场次兜底 + 截图导出 9 → 556（09-19）→ `web_ai_ingest` 18 → 574 → 逐片段覆盖表 2 项 → 576（09-22）→ MediaPipe 固定开销修复 10 → 586（09-23）→ 确定性文本摘要 + scene_summary 迁移 17 → 603 → ASR 复用 2 → 605 → 阶段级并行 17 + 原子写 2 → 624（09-24）→ 批次农场 9 → **633 项**）
