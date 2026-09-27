@@ -1,7 +1,7 @@
 {
   "_note": "抽检清单：家族内只出现一次的角色名（无对照、错了看不出来），按家族排序；确认有误时写入 clip_overrides.json 后重跑",
   "totals": {
-    "isolated_names": 55
+    "isolated_names": 65
   },
   "items": [
     {
@@ -29,12 +29,28 @@
       "current_emotion": "带着不屑的嘲讽，语气轻慢"
     },
     {
-      "clip_id": "cs2_video_0003_0001",
+      "clip_id": "cs2_video_0003_0002",
       "family": "cs2_video_0003",
-      "name": "张娟",
-      "still": "data/context/cs2_video/layer2_identify/cs2_video_0003/cs2_video_0003_0001.jpg",
-      "transcript": "当然，也不能说是百分之百",
-      "current_emotion": "被问及把握 / 结果时如实作答，神情克制，略带犹豫与欲言又止（画面面部神态）"
+      "name": "方登方达的奶奶",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0003/cs2_video_0003_0002.jpg",
+      "transcript": "你看都这个样了，那什么时候才能见好啊！",
+      "current_emotion": "情绪激动带着哭腔，满是焦急、难过与对现状的无力感"
+    },
+    {
+      "clip_id": "cs2_video_0003_0004",
+      "family": "cs2_video_0003",
+      "name": "方登",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0003/cs2_video_0003_0004.jpg",
+      "transcript": "我真不想看电影了。",
+      "current_emotion": "带着明显的不情愿与抵触情绪，态度坚决地拒绝看电影的提议"
+    },
+    {
+      "clip_id": "cs2_video_0003_0005",
+      "family": "cs2_video_0003",
+      "name": "小河",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0003/cs2_video_0003_0005.jpg",
+      "transcript": "我什么都可以不要，我不去欧洲了，我不要LV了，我也不换车了。",
+      "current_emotion": "带着委屈与恳求，急切地向丈夫表达愿意放弃物质需求、只求儿子留在身边的心情"
     },
     {
       "clip_id": "cs2_video_0003_0006",
@@ -42,7 +58,7 @@
       "name": "方达",
       "still": "data/context/cs2_video/layer2_identify/cs2_video_0003/cs2_video_0003_0006.jpg",
       "transcript": "这事结婚前咱俩不是说好了？",
-      "current_emotion": "恼火地质问妻子，寸步不让，坚持按婚前约定把儿子留在元妮身边"
+      "current_emotion": "带着激动与固执，强调婚前约定，坚持要把儿子留给母亲的想法"
     },
     {
       "clip_id": "cs2_video_0006_0001",
@@ -101,6 +117,38 @@
       "current_emotion": "关切中带着数落，是母亲对女儿习以为常的叮嘱语气"
     },
     {
+      "clip_id": "cs2_video_0009_0010",
+      "family": "cs2_video_0009",
+      "name": "时恩",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0009/cs2_video_0009_0010.jpg",
+      "transcript": "是赵良娣去了承恩殿，待了有小半日。",
+      "current_emotion": "神色认真恭敬，平稳地向上级汇报情况"
+    },
+    {
+      "clip_id": "cs2_video_0009_0012",
+      "family": "cs2_video_0009",
+      "name": "裴照",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0009/cs2_video_0009_0012.jpg",
+      "transcript": "但是他手脚不利索，偷听了两次就被我的人发现了。",
+      "current_emotion": "神色沉稳严肃，平静地汇报事件的相关情况"
+    },
+    {
+      "clip_id": "cs2_video_0009_0028",
+      "family": "cs2_video_0009",
+      "name": "张参",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0009/cs2_video_0009_0028.jpg",
+      "transcript": "你们等着，给我等着",
+      "current_emotion": "愤怒又狼狈，心有不甘地放狠话威胁对方"
+    },
+    {
+      "clip_id": "cs2_video_0009_0035",
+      "family": "cs2_video_0009",
+      "name": "豊朝皇帝",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0009/cs2_video_0009_0035.jpg",
+      "transcript": "到底是谁给朕唱的这一出好戏？",
+      "current_emotion": "面色沉郁，语气带着震怒与质疑，不满被人设计欺瞒"
+    },
+    {
       "clip_id": "cs2_video_0010_0015",
       "family": "cs2_video_0010",
       "name": "潘帅",
@@ -157,20 +205,44 @@
       "current_emotion": "恭敬平和，恪守本职的状态"
     },
     {
-      "clip_id": "cs2_video_0012_0009",
+      "clip_id": "cs2_video_0012_0024",
       "family": "cs2_video_0012",
-      "name": "霍昕",
-      "still": "data/context/cs2_video/layer2_identify/cs2_video_0012/cs2_video_0012_0009.jpg",
-      "transcript": "此时此刻最重要的是世子的安危啊！",
-      "current_emotion": "神情焦急，语气郑重地强调世子的安危优先级"
+      "name": "吕鱼",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0012/cs2_video_0012_0024.jpg",
+      "transcript": "恭喜侯爷，凯旋归来。",
+      "current_emotion": "平静恭谨，带着疏离感向对方道贺"
     },
     {
-      "clip_id": "cs2_video_0012_0016",
+      "clip_id": "cs2_video_0012_0026",
       "family": "cs2_video_0012",
-      "name": "馆陶公主",
-      "still": "data/context/cs2_video/layer2_identify/cs2_video_0012/cs2_video_0012_0016.jpg",
-      "transcript": "你别难过，馆陶会一直陪着你的",
-      "current_emotion": "软声安慰，带着孩童的认真与体贴"
+      "name": "金枝",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0012/cs2_video_0012_0026.jpg",
+      "transcript": "你说我怎么就生了你这样一个笨女儿呢我。",
+      "current_emotion": "嗔怪又无奈，对女儿的单纯感到又气又心疼"
+    },
+    {
+      "clip_id": "cs2_video_0012_0045",
+      "family": "cs2_video_0012",
+      "name": "栗妙人",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0012/cs2_video_0012_0045.jpg",
+      "transcript": "姐姐不是进宫以来一直都过着轻松的日子吗？",
+      "current_emotion": "表面温和关切，实则暗藏试探与挑拨的心思"
+    },
+    {
+      "clip_id": "cs2_video_0013_0018",
+      "family": "cs2_video_0013",
+      "name": "黎维娟",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0013/cs2_video_0013_0018.jpg",
+      "transcript": "人没目标死了算了，他的意思就是让你放任自流。",
+      "current_emotion": "语气直白，带着不以为然的吐槽情绪"
+    },
+    {
+      "clip_id": "cs2_video_0013_0031",
+      "family": "cs2_video_0013",
+      "name": "施洁",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0013/cs2_video_0013_0031.jpg",
+      "transcript": "我就要这么作践自己",
+      "current_emotion": "情绪激动失控，带着自暴自弃的偏执与难过"
     },
     {
       "clip_id": "cs2_video_0017_0001",
@@ -371,6 +443,14 @@
       "still": "data/context/cs2_video/layer2_identify/cs2_video_0030/cs2_video_0030_0041.jpg",
       "transcript": "就是民俗文化，简单点说，就是想请你们游家班吹一场唢呐",
       "current_emotion": "语气平和恳切，带着推进文化保护工作的正式感"
+    },
+    {
+      "clip_id": "cs2_video_0031_0003",
+      "family": "cs2_video_0031",
+      "name": "花弧",
+      "still": "data/context/cs2_video/layer2_identify/cs2_video_0031/cs2_video_0031_0003.jpg",
+      "transcript": "有一天你发现天上多了一颗星星，那就是我找你娘去了",
+      "current_emotion": "语气平静却藏着伤感，是临行前对女儿的深情嘱托"
     },
     {
       "clip_id": "cs2_video_0038_0005",

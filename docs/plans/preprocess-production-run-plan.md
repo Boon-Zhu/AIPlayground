@@ -124,7 +124,7 @@ python -m src.data.preprocess data/raw_shards/B1 -o data/processed/B1 \
 |---|---|
 | 批次农场脚本 | ✅ 已落地 `scripts/make_preprocess_batches.py`（幂等/清理/必备文件校验；2026-09-27 dry-run 实测 5 批 29,082 clip 与 §三一致） |
 | MediaPipe 逐帧优化（0.5× 检测输入，≈−15h） | 未做：Blendshape 输出有 mean&#124;Δ&#124; 0.02–0.10、部分帧最大 0.26 的漂移，需先做质量验证；CN-CVS 不适用 |
-| cs2_video 上下文覆盖 | 1,459/2,356 有 `context.json`（其中 777 条含 `scene_summary`）；172 条待补（下一轮网页端 AI），缺失时按空上下文处理（契约允许） |
+| cs2_video 上下文覆盖 | **1,631/2,356 有 `context.json`（第 2 层池 1,631 条 100% 覆盖，含 777 条 `scene_summary`）**；其余 725 条属第 1 层 deferred（variety / short_drama / 人工判定不可标注），按空上下文处理（契约允许）。2026-09-27 网页端 AI 补齐最后 172 条后全量 `validate_context` 通过 |
 | 排除的 cs2 家族 | 2,047 clip 保留在 data/raw；如后续做多人脸策略/裁剪，可追加批次 |
 | 长跑中断 | worker 级自动重启 + checkpoint/sidecar 续跑已验收（kill -9 → 重启补跑 → 0 未完成） |
 | 并发上限 | 本机 12GB 显存 / 15GB RAM 下不要并行跑两个批次；如需进一步缩短总时长，优先 MediaPipe 质量验证 → 24GB 租机 |
