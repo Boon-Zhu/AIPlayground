@@ -84,23 +84,28 @@ HAS_PLUS = (
 HAS_MENU_ITEM = "(()=>String(document.body.innerText.includes('上传文件或图片')))()"
 # 模型选择器 / 模型菜单（普通对话模式右下角；工作模式是「豆包 快速/自动 高」）
 MODEL_WANT = "Turbo"
-MODEL_TEXT_JS = (
-    "(()=>{const b=[...document.querySelectorAll('button')]"
-    ".filter(e=>e.offsetParent&&/(Turbo|快速|专家|自动)/.test(e.innerText||''));"
-    "return b.length? b[0].innerText.trim():'';})()"
-)
+# 模型选择器/菜单项的文字是「豆包 快速」「豆包 2.1 Turbo」「专家」这类**短标签**；
+# 早期用 /(Turbo|快速|专家|自动)/ 模糊匹配，会命中首页「为你推荐」卡片
+# （例如「…自动化任务？」「快速记忆技巧」），一点就凭空多出一个会话，模型也没切成。
+MODEL_TEXT_JS = """(()=>{
+const re=/^(豆包\\s*)?(快速|2\\.1\\s*Turbo|Turbo|专家)$/;
+const b=[...document.querySelectorAll('button')]
+  .filter(e=>e.offsetParent&&re.test((e.innerText||'').trim()));
+return b.length? b[b.length-1].innerText.trim():'';})()"""
 HAS_MODEL_MENU = (
     "(()=>String([...document.querySelectorAll('[role=menu]')]"
     ".filter(e=>e.offsetParent).length>0))()"
 )
 CLICK_MODEL_JS = """(()=>{
+const re=/^(豆包\\s*)?(快速|2\\.1\\s*Turbo|Turbo|专家)$/;
 const b=[...document.querySelectorAll('button')]
-  .filter(e=>e.offsetParent&&/(Turbo|快速|专家|自动)/.test(e.innerText||''))[0];
-if(!b) return 'nf';
-const r=b.getBoundingClientRect();
+  .filter(e=>e.offsetParent&&re.test((e.innerText||'').trim()));
+const el=b[b.length-1];
+if(!el) return 'nf';
+const r=el.getBoundingClientRect();
 ['pointerdown','mousedown','pointerup','mouseup','click'].forEach(t=>{
   const E=t.startsWith('pointer')?PointerEvent:MouseEvent;
-  b.dispatchEvent(new E(t,{bubbles:true,cancelable:true,composed:true,
+  el.dispatchEvent(new E(t,{bubbles:true,cancelable:true,composed:true,
     clientX:r.x+r.width/2,clientY:r.y+r.height/2,button:0}));});
 return 'opened';})()"""
 CLICK_MODEL_ITEM_JS = """(()=>{

@@ -79,6 +79,21 @@ python -m src.data.preprocess data/raw_shards/B1 -o data/processed/B1 \
 
 口径说明：稳态估算用标定样本扣除启动摊销后的速率（etk ≈2.3 / cs2_video ≈0.58 / CN-CVS ≈0.375 s/clip @V=6）；保守上界直接用标定实测（etk 2.92 / cs2_video 1.59 / CN-CVS 0.88 s/clip，小样本启动开销未摊销）。**建议 B1 跑完后用 `preprocess_split_run.json` 的 wall_seconds 复核并回填本表**；若稳态接近上界，可把 B1/B2 再各拆两半。
 
+**B1 实测回填（2026-09-27，AC、`--mode split --video-workers 6 --audio-workers 1`）**：
+
+| 指标 | 实测 | 对照 |
+|---|---|---|
+| 墙钟 | **2.63h**（9,462.7s） | 稳态估算 3.2h / 保守上界 4.1h |
+| 单 clip | **1.91s** | 标定小样本 2.92s（启动摊销后更低） |
+| 成功 / 失败 | **4,942 / 18**（yield **99.64%**） | etk 抽样期望 96.7% |
+| 失败分类 | 连续缺失超限 17 + 全帧无人脸 1 | 均在既有 category 内 |
+| 重启 / 未完成 | 0 / 0 | — |
+| 产物磁盘 | 928MB（≈190KB/clip） | — |
+| 农场中间件残留 / data/raw 污染 | 0 / 0 | — |
+
+按 B1 的 1.91 s/clip 重估：B2 ≈2.7h、B3 ≈2.9h、B4（etk+cs2 混合）≈3.1h、B5 ≈1h（CN-CVS 更快），
+**全量预计 ≈12–13h**（原估算 13.4h/18.8h），等 B2/B5 实测后再次回填。
+
 分批理由：单批 3–4.5h 可在工作日内跑完并当场 QA；B4 把 etk 的 val/test 组与 cs2_video 放在一起，避免与 train 组混跑；B5（CN-CVS）特征差异大（224×224、mp4 无音轨、yield 结构不同）单独成批，便于独立验收。
 
 ## 四、质量门与逐批 QA
