@@ -23,9 +23,10 @@
 | cs2_video | meta.csv `mode` | 1,424 | 461 | 471 |
 | CN-CVS | 清单 `split`（`data/cn-cvs/cncvs_speech_v1_manifest.json`） | 6,051（98 说话人） | 763（12） | 662（12） |
 
-**起跑前置条件（已满足）**：cs2_video 背景上下文已就绪——`data/raw` 中 1,459 条 `context.json`
-（全部经 `validate_context` 校验，其中 777 条含场次情节概述 `scene_summary`）；其余 897 条按既有可选契约
-使用空上下文（含 35 条人工判定 deferred 的 `0055`）。文本摘要为确定性装配，无需 API 放行与谷段排期。
+**起跑前置条件（已满足）**：cs2_video 背景上下文已就绪——`data/raw` 中 **1,631 条 `context.json`**
+（2026-09-27 网页端 AI 补齐最后 172 条后全量 `validate_context` 通过，其中 777 条含场次情节概述
+`scene_summary`）；其余 725 条按既有可选契约使用空上下文（第 1 层 deferred 的 14 个家族，含人工判定
+不可标注的 `0055`）。文本摘要为确定性装配，无需 API 放行与谷段排期。
 
 ## 二、执行方式
 
@@ -91,8 +92,21 @@ python -m src.data.preprocess data/raw_shards/B1 -o data/processed/B1 \
 | 产物磁盘 | 928MB（≈190KB/clip） | — |
 | 农场中间件残留 / data/raw 污染 | 0 / 0 | — |
 
-按 B1 的 1.91 s/clip 重估：B2 ≈2.7h、B3 ≈2.9h、B4（etk+cs2 混合）≈3.1h、B5 ≈1h（CN-CVS 更快），
-**全量预计 ≈12–13h**（原估算 13.4h/18.8h），等 B2/B5 实测后再次回填。
+**B2 实测回填（2026-09-28，同一口径）**：
+
+| 指标 | 实测 | 对照 |
+|---|---|---|
+| 墙钟 | **2.58h**（9,299.2s） | 稳态估算 3.2h / 保守上界 4.2h |
+| 单 clip | **1.84s** | B1 实测 1.91s |
+| 成功 / 失败 | **5,059 / 10**（yield **99.80%**） | etk 抽样期望 96.7% |
+| 失败分类 | 连续缺失超限 9 + 全帧无人脸 1 | 均在既有 category 内，全部落在 blendshape 步 |
+| 重启 / 未完成 | 0 / 0 | — |
+| 产物磁盘 | 916MB（≈181KB/clip） | B1 928MB |
+| 农场中间件残留 / data/raw 污染 | 0 / 0 | — |
+| 抽查（10 条） | vocals 16k 单声道、blendshape (T,52) float32、对齐词数 8–35、summary 三字段齐备 | 失败片段无 blendshape 残留 |
+
+按 B1/B2 的 1.84–1.91 s/clip 重估：B3 ≈2.8h、B4（etk+cs2 混合）≈3.0h、B5 ≈1h（CN-CVS 更快），
+**全量预计 ≈11.9h**（原估算 13.4h/18.8h）；B1+B2 实际用时 5.21h，等 B5/B4 实测后再次回填。
 
 分批理由：单批 3–4.5h 可在工作日内跑完并当场 QA；B4 把 etk 的 val/test 组与 cs2_video 放在一起，避免与 train 组混跑；B5（CN-CVS）特征差异大（224×224、mp4 无音轨、yield 结构不同）单独成批，便于独立验收。
 
