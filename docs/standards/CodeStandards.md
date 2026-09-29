@@ -182,32 +182,48 @@ class WhisperAudioEncoder(nn.Module):
 
 ## 九、依赖管理
 
+> `requirements.txt` / `requirements-dev.txt` 是依赖的**唯一权威来源**，本节仅作速查索引；改动依赖时必须同步本节。
+
 ### requirements.txt（核心依赖）
 ```
-torch>=2.6
-torchaudio>=2.6
-transformers>=4.50
-mediapipe>=0.10
+torch==2.13.0
 hydra-core>=1.3
 omegaconf
 numpy
-scipy
-librosa
-soundfile
-opencv-python
-demucs
-tqdm
+transformers>=4.50
+mediapipe==1.0.1
+opencv-python>=4.10
+httpx>=0.27
+qwen-asr>=0.0.6
+openai==2.46.0
+torchaudio>=2.6
+soundfile>=0.12
+librosa>=0.10
+demucs>=4.0
+tqdm>=4.65
+scipy>=1.10
+av
+torchcodec==0.16.0
+onnxruntime>=1.20
 tensorboard
-httpx
 ```
 
 ### requirements-dev.txt（开发依赖）
 ```
-ruff
+ruff==0.15.21
+pyright[nodejs]
 pytest
 pytest-cov
-pre-commit
+pytest-mock
 ```
+
+### 系统依赖（非 pip，Linux 环境）
+```
+ffmpeg                                        # torchcodec / av / demucs 的音视频编解码后端
+libegl1 libgl1 libgles2 libglib2.0-0 libsm6 libxext6 libxrender1   # mediapipe / opencv 运行所需
+```
+安装：`apt-get install -y ffmpeg libegl1 libgl1 libgles2 libglib2.0-0 libsm6 libxext6 libxrender1`
+（精简容器镜像常缺 `libEGL.so.1`，表现为 mediapipe 初始化直接 `OSError`。）
 
 ---
 
