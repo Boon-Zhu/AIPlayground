@@ -105,8 +105,26 @@ python -m src.data.preprocess data/raw_shards/B1 -o data/processed/B1 \
 | 农场中间件残留 / data/raw 污染 | 0 / 0 | — |
 | 抽查（10 条） | vocals 16k 单声道、blendshape (T,52) float32、对齐词数 8–35、summary 三字段齐备 | 失败片段无 blendshape 残留 |
 
-按 B1/B2 的 1.84–1.91 s/clip 重估：B3 ≈2.8h、B4（etk+cs2 混合）≈3.0h、B5 ≈1h（CN-CVS 更快），
-**全量预计 ≈11.9h**（原估算 13.4h/18.8h）；B1+B2 实际用时 5.21h，等 B5/B4 实测后再次回填。
+**B5 实测回填（2026-09-29，同一口径）**：
+
+| 指标 | 实测 | 对照 |
+|---|---|---|
+| 墙钟 | **1.10h**（3,971.4s） | 稳态估算 0.8h / 保守上界 1.8h |
+| 单 clip | **0.53s** | 标定 0.88s；**瓶颈是音频角色（≈1.03 s/clip @1 worker），不是视频** |
+| 成功 / 失败 | **7,285 / 191**（yield **97.45%**） | CN-CVS 抽样期望 96.7%（实测更优） |
+| 失败分类 | 连续缺失超限 178 + 有效帧占比不足 12 + 全帧无人脸 1 | 全部落在 blendshape 步 |
+| 重启 / 未完成 | 0 / 0 | — |
+| 产物磁盘 | 1.5GB（≈210KB/clip） | — |
+| 农场中间件残留 / data/raw 污染 | 0 / 0 | — |
+| 抽查（500 条） | vocals 16k 单声道、**静音 0 条**（`audio.wav` 分支生效）、blendshape (T,52) float32、对齐词数 ≥1 | — |
+
+角色耗时实测（B5 运行中抽样 2 分钟）：视频 230 clip/min（≈1.6 s/clip/worker，V=6 合计 0.26 s/clip 墙钟）；
+音频 58.5 clip/min（**≈1.03 s/clip**，A=1）。视频约 25 分钟即全部做完，之后只有音频 worker 在跑，
+因此 CN-CVS 是**音频长杆**——A=1 时 B5 下界约 2.1h（受视频提前完成后 CPU 释放加速，实测 1.10h）。
+若后续要压 CN-CVS 时长，优先把 `--audio-workers` 提到 2（需先确认显存余量），而非加视频 worker。
+
+累计与重估：B1+B2+B5 实际用时 6.31h（17,505 clip，占 60%），成功 17,286 / 失败 219（yield 98.75%）；
+按实测 1.84–1.91 s/clip 重估剩余 B3 ≈2.8h、B4（etk+cs2 混合）≈3.0h，**全量预计 ≈12h**（原估算 13.4h/18.8h）。
 
 分批理由：单批 3–4.5h 可在工作日内跑完并当场 QA；B4 把 etk 的 val/test 组与 cs2_video 放在一起，避免与 train 组混跑；B5（CN-CVS）特征差异大（224×224、mp4 无音轨、yield 结构不同）单独成批，便于独立验收。
 
@@ -128,6 +146,10 @@ python -m src.data.preprocess data/raw_shards/B1 -o data/processed/B1 \
 ## 五、下游衔接
 
 1. **合并**：各批产物保留在 `data/processed/{B1..B5}`（批次间 clip 目录互不重叠）；feature_extract 可按批执行，或把可用 clip 目录硬链接合并到统一根目录。
+   **必须排除失败 clip**：合并/feature_extract 的输入清单取自每批 `preprocess_report.json`（`status=ok`），并减去
+   `preprocess_failures.json` 的 `av_failures`。原因：`有效帧占比不足` 属 finalize 门禁，视频阶段产物已原子写入，
+   失败 clip 仍会留下 `_blendshape.npy`（B5 有 12 条，B1/B2 为 0）；它们缺 `_summary.json`，`MultimodalDataset`
+   的 `_REQUIRED_FILES` 会拒绝加载，但 `feature_extract` 只校验 vocals+blendshape，**会**白跑这些 clip。
 2. **feature_extract**：GPU ≈0.8s/clip，可用 ≈27.5k clip ≈ **6.1h（单进程）/ 1.5–2h（N=3–4）**；无 MediaPipe，显存需求低；产物 `.pt`(1500,1280) + `codes.npy`（bf16 约 82GB）。
 3. **划分文件**：按 §一 的 split 映射（etk 组级 / cs2_video mode / CN-CVS 清单）生成阶段 2 训练所需 splits，仅纳入 `status=ok` 的 clip。
 4. **文本输入**：`summary_mode=deterministic`——cs2_video 使用 `current_emotion + traits + 场次情节概述 + 对话上下文`，CN-CVS 使用当前台词 + ±2 邻句，etk 仅当前台词；缺失字段以「未知」占位。
