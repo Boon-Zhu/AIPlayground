@@ -6,14 +6,16 @@
 
 ## 一、范围与量
 
-| 数据集 | clip 数 | 原始时长 | 可用率（抽样实测） | 预计可用 clip | 预计可用时长 |
+| 数据集 | clip 数 | 原始时长 | 可用率（抽样估 → **生产实测**） | 预计可用 clip | 预计可用时长 |
 |---|---|---|---|---|---|
-| EmotionTalk（etk_*，15 组） | 19,250 | 23.60h | 96.7%（clip）/ 96.4%（时长） | ≈18,608 | ≈22.75h |
-| CH-SIMS video 家族（cs2_video_*） | 2,356 | 2.38h | 72.2%（26/36，CI ±14.5pp） | ≈1,701 | ≈1.72h |
-| CN-CVS（cncvs_*，122 说话人） | 7,476 | 10.02h | 96.7%（clip）/ 92.8%（时长） | ≈7,227 | ≈9.30h |
-| **合计** | **29,082** | **36.00h** | 加权 ≈94.7% | **≈27,536** | **≈33.8h** |
+| EmotionTalk（etk_*，15 组） | 19,250 | 23.60h | 96.7% → **99.39%**（B1+B2+B4 共 13,781/13,866） | ≈19,133 | ≈23.46h |
+| CH-SIMS video 家族（cs2_video_*） | 2,356 | 2.38h | 72.2%（26/36，CI ±14.5pp）→ **95.46%**（B4 实测 2,249/2,356） | ≈2,249 | ≈2.27h |
+| CN-CVS（cncvs_*，122 说话人） | 7,476 | 10.02h | 96.7% → **97.45%**（B5 实测 7,285/7,476） | ≈7,285 | ≈9.76h |
+| **合计** | **29,082** | **36.00h** | 加权 **98.6%** | **≈28,667** | **≈35.5h** |
 
-训练量对照：v0.1 目标 30–50h，**33.8h 已过下限**；进一步增量由后续数据源（CN-CVS 扩容 / CHEAVD 等）另行评估。
+训练量对照：v0.1 目标 30–50h，**35.5h 已过下限**；进一步增量由后续数据源（CN-CVS 扩容 / CHEAVD 等）另行评估。
+> cs2_video 的抽样可用率（72.2%，36 条样本）明显低估：B4 全量 2,356 条实测失败率仅 4.5%，
+> 说明「多人脸/检不到脸」主要集中在被排除的 aqgy 家族，cs2_video 本身质量好得多。
 
 **split 映射（供下游训练划分，preprocess 阶段不消费）**
 
@@ -123,8 +125,22 @@ python -m src.data.preprocess data/raw_shards/B1 -o data/processed/B1 \
 因此 CN-CVS 是**音频长杆**——A=1 时 B5 下界约 2.1h（受视频提前完成后 CPU 释放加速，实测 1.10h）。
 若后续要压 CN-CVS 时长，优先把 `--audio-workers` 提到 2（需先确认显存余量），而非加视频 worker。
 
-累计与重估：B1+B2+B5 实际用时 6.31h（17,505 clip，占 60%），成功 17,286 / 失败 219（yield 98.75%）；
-按实测 1.84–1.91 s/clip 重估剩余 B3 ≈2.8h、B4（etk+cs2 混合）≈3.0h，**全量预计 ≈12h**（原估算 13.4h/18.8h）。
+**B4 实测回填（2026-09-30，同一口径）**：
+
+| 指标 | 实测 | 对照 |
+|---|---|---|
+| 墙钟 | **2.70h**（9,718.8s） | 稳态估算 2.8h / 保守上界 4.2h |
+| 单 clip | **1.57s** | cs2_video 段 ≈1.08s、etk 段 ≈1.84s 的加权 |
+| 成功 / 失败 | **6,029 / 164**（yield **97.35%**） | 分层看：**cs2_video 95.46%**（2,249/2,356）、**etk 98.51%**（3,780/3,837） |
+| 失败分类 | 连续缺失超限 125（cs2 91 + etk 34）+ 全帧无人脸 35（etk 23 + cs2 12）+ 有效帧占比不足 4（cs2） | 全部落在 blendshape 步 |
+| 重启 / 未完成 | 0 / 0 | — |
+| 产物磁盘 | 1.1GB（≈180KB/clip） | — |
+| 农场中间件残留 / data/raw 污染 | 0 / 0 | — |
+| **mp4 音轨回退分支** | cs2_video 音频 2,356/2,356 全成功；抽查 40 条 vocals 静音 0 条（RMS 0.007–0.126），时长 1.26–8.85s | 该分支首次在生产量级验证通过 |
+| 抽查（10 条混合） | vocals 16k 单声道、blendshape (T,52) float32、对齐 6–48 词、summary 三字段齐备；有 `context.json` 的 cs2 clip 产出「情感/性格/剧情语境」装配摘要 | — |
+
+累计与重估：B1+B2+B5+B4 实际用时 9.01h（23,698 clip，占 81.5%），成功 23,315 / 失败 383（yield 98.38%）；
+仅剩 B3（etk 5,384，按 1.84 s/clip）≈2.75h，**全量预计 ≈11.8h**（原估算 13.4h/18.8h）。
 
 分批理由：单批 3–4.5h 可在工作日内跑完并当场 QA；B4 把 etk 的 val/test 组与 cs2_video 放在一起，避免与 train 组混跑；B5（CN-CVS）特征差异大（224×224、mp4 无音轨、yield 结构不同）单独成批，便于独立验收。
 
@@ -138,7 +154,7 @@ python -m src.data.preprocess data/raw_shards/B1 -o data/processed/B1 \
 
 每批完成后：
 
-- 核对 `preprocess_report.json` 的 `total / succeeded / failed` 与抽样 yield 是否吻合（etk ≈96.7%、cs2_video ≈72%、CN-CVS ≈96.7%）；
+- 核对 `preprocess_report.json` 的 `total / succeeded / failed` 与**生产实测** yield 是否吻合（etk ≈99.4%、cs2_video ≈95.5%、CN-CVS ≈97.5%）；
 - 查看 `preprocess_failures.json` 的 category 分布（预期集中在 blendshape 类；出现「其他」需排查环境）；
 - 抽查 10 条（听 vocals、看 blendshape 幅度、读 alignment 词数与 summary）；
 - 记录本批 `wall_seconds / restarts / unfinished`（写入批次日志）。
@@ -148,7 +164,7 @@ python -m src.data.preprocess data/raw_shards/B1 -o data/processed/B1 \
 1. **合并**：各批产物保留在 `data/processed/{B1..B5}`（批次间 clip 目录互不重叠）；feature_extract 可按批执行，或把可用 clip 目录硬链接合并到统一根目录。
    **必须排除失败 clip**：合并/feature_extract 的输入清单取自每批 `preprocess_report.json`（`status=ok`），并减去
    `preprocess_failures.json` 的 `av_failures`。原因：`有效帧占比不足` 属 finalize 门禁，视频阶段产物已原子写入，
-   失败 clip 仍会留下 `_blendshape.npy`（B5 有 12 条，B1/B2 为 0）；它们缺 `_summary.json`，`MultimodalDataset`
+   失败 clip 仍会留下 `_blendshape.npy`（已跑批次合计 **16 条**：B5 12 + B4 4，B1/B2 为 0）；它们缺 `_summary.json`，`MultimodalDataset`
    的 `_REQUIRED_FILES` 会拒绝加载，但 `feature_extract` 只校验 vocals+blendshape，**会**白跑这些 clip。
 2. **feature_extract**：GPU ≈0.8s/clip，可用 ≈27.5k clip ≈ **6.1h（单进程）/ 1.5–2h（N=3–4）**；无 MediaPipe，显存需求低；产物 `.pt`(1500,1280) + `codes.npy`（bf16 约 82GB）。
 3. **划分文件**：按 §一 的 split 映射（etk 组级 / cs2_video mode / CN-CVS 清单）生成阶段 2 训练所需 splits，仅纳入 `status=ok` 的 clip。
