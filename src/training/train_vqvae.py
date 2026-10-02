@@ -31,6 +31,9 @@ from src.training.metrics import compute_blendshape_metrics
 
 logger = logging.getLogger(__name__)
 
+#: 本进程注册过的文件日志 handler（按解析后的路径去重/替换，避免重复写与句柄泄漏）
+_LOG_FILE_HANDLERS: dict[Path, logging.FileHandler] = {}
+
 # 阶段 1 数据源：真实 BlendshapeDataset 或合成数据的 Subset 包装
 BlendshapeSource = BlendshapeDataset | Subset[torch.Tensor]
 
@@ -265,19 +268,39 @@ def _cleanup_old_checkpoints(
 
 
 def _setup_logging(log_path: Path) -> None:
-    """stdout + 文件日志（CodeStandards §八）。"""
+    """stdout + 文件日志（CodeStandards §八）。
+
+    训练脚本以 ``python -m src.training.train_vqvae`` 运行时，模块 logger 名为
+    ``__main__``，不在 ``src`` 层级下；因此文件 handler 挂到 root logger，保证训练
+    过程（epoch / val / 保存）完整落盘。控制台输出复用 root 既有 handler（Hydra 已
+    配置），没有时才补一个，避免重复打印。
+    """
     log_path.parent.mkdir(parents=True, exist_ok=True)
-    log = logging.getLogger("src")
-    log.setLevel(logging.INFO)
-    fmt = logging.Formatter("%(asctime)s %(levelname)s %(message)s")
-    if not any(isinstance(h, logging.FileHandler) for h in log.handlers):
+    root = logging.getLogger()
+    root.setLevel(logging.INFO)
+    fmt = logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s")
+
+    resolved = log_path.resolve()
+    for old_path, handler in list(_LOG_FILE_HANDLERS.items()):
+        if old_path == resolved:
+            continue
+        root.removeHandler(handler)
+        handler.close()
+        del _LOG_FILE_HANDLERS[old_path]
+    if resolved not in _LOG_FILE_HANDLERS:
         file_handler = logging.FileHandler(log_path, encoding="utf-8")
         file_handler.setFormatter(fmt)
-        log.addHandler(file_handler)
-    if not any(isinstance(h, logging.StreamHandler) for h in log.handlers):
+        root.addHandler(file_handler)
+        _LOG_FILE_HANDLERS[resolved] = file_handler
+
+    has_console = any(
+        isinstance(h, logging.StreamHandler) and not isinstance(h, logging.FileHandler)
+        for h in root.handlers
+    )
+    if not has_console:
         stream_handler = logging.StreamHandler()
         stream_handler.setFormatter(fmt)
-        log.addHandler(stream_handler)
+        root.addHandler(stream_handler)
 
 
 def run(cfg: DictConfig) -> None:
