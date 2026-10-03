@@ -223,25 +223,33 @@ class _VQVAEQuantizer(nn.Module):
         return self.codebook[indices]
 
     def _ema_update(self, z_flat: torch.Tensor, one_hot: torch.Tensor) -> None:
-        """EMA 更新码本权重（仅训练时调用）。"""
-        # cluster_size: 每个码被分配的样本数
-        cluster_size = one_hot.sum(dim=0)  # (K,)
-        self._ema_cluster_size.mul_(self.ema_decay).add_(
-            cluster_size, alpha=1 - self.ema_decay
-        )
+        """EMA 更新码本权重（仅训练时调用）。
 
-        # embed_sum: 分配到每个码的潜变量之和
-        embed_sum = one_hot.T @ z_flat  # (K, D)
-        self._ema_embed_avg.mul_(self.ema_decay).add_(
-            embed_sum, alpha=1 - self.ema_decay
-        )
+        整个更新必须在 ``torch.no_grad()`` 下执行：EMA 只写缓冲区、不参与反向传播，
+        而 ``_ema_cluster_size`` / ``_ema_embed_avg`` 是**持久 buffer**。若在其上做
+        涉及 ``z_flat``（需要梯度）的 in-place 运算，buffer 会被挂上 grad_fn，autograd
+        图随训练步数累积——实测每步泄漏一张 (B*T, K) 的 one-hot（batch 32 / T_latent 30 /
+        K 512 ≈ 2 MiB/step），约 1 万步即撑爆 24GB 显存。
+        """
+        with torch.no_grad():
+            # cluster_size: 每个码被分配的样本数
+            cluster_size = one_hot.sum(dim=0)  # (K,)
+            self._ema_cluster_size.mul_(self.ema_decay).add_(
+                cluster_size, alpha=1 - self.ema_decay
+            )
 
-        # Laplace 平滑
-        n = cluster_size.sum()
-        smoothed_size = self._ema_cluster_size + self.ema_epsilon * n
+            # embed_sum: 分配到每个码的潜变量之和
+            embed_sum = one_hot.T @ z_flat  # (K, D)
+            self._ema_embed_avg.mul_(self.ema_decay).add_(
+                embed_sum, alpha=1 - self.ema_decay
+            )
 
-        # 更新码本
-        self.codebook.data = self._ema_embed_avg / smoothed_size.unsqueeze(1)
+            # Laplace 平滑
+            n = cluster_size.sum()
+            smoothed_size = self._ema_cluster_size + self.ema_epsilon * n
+
+            # 就地更新码本 buffer（保持同一张量对象，避免 .data 替换写法）
+            self.codebook.copy_(self._ema_embed_avg / smoothed_size.unsqueeze(1))
 
 
 class _VQVAEDecoder(nn.Module):

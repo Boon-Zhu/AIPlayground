@@ -133,6 +133,51 @@ class TestQuantizer:
         z_q = model.quantizer.decode_from_codes(indices)
         assert z_q.shape == (BATCH, LATENT_LEN, CFG.latent_dim)
 
+    def test_ema_update_does_not_build_autograd_graph(self):
+        """回归：EMA 更新不得给持久 buffer 挂 grad_fn。
+
+        buffer 被挂上 grad_fn 会让 autograd 图随训练步数累积，每步泄漏一张
+        (B*T, K) 的 one-hot（batch 32 / T_latent 30 / K 512 ≈ 2 MiB/step），
+        约 1 万步即撑爆 24GB 显存（见 docs/reports/training-smoke-validation.md 之后的
+        全量训练复现）。
+        """
+        model = _make_model()
+        model.train()
+        x = _make_input()
+
+        out = model(x)
+        (out["reconstructed"].sum() + out["commitment_loss"]).backward()
+
+        quantizer = model.quantizer
+        assert quantizer.codebook.grad_fn is None
+        assert quantizer._ema_cluster_size.grad_fn is None
+        assert quantizer._ema_embed_avg.grad_fn is None
+
+    def test_ema_update_keeps_live_tensors_stable(self):
+        """回归：多步前向后存活张量数不增长（无逐步骤累积）。"""
+        import gc
+
+        model = _make_model()
+        model.train()
+        x = _make_input()
+
+        def _cuda_or_cpu_tensors() -> int:
+            gc.collect()
+            return sum(1 for obj in gc.get_objects() if isinstance(obj, torch.Tensor))
+
+        for _ in range(3):  # 预热，排除首次分配
+            out = model(x)
+            (out["reconstructed"].sum() + out["commitment_loss"]).backward()
+            model.zero_grad()
+        baseline = _cuda_or_cpu_tensors()
+
+        for _ in range(5):
+            out = model(x)
+            (out["reconstructed"].sum() + out["commitment_loss"]).backward()
+            model.zero_grad()
+
+        assert _cuda_or_cpu_tensors() <= baseline, "EMA 更新存在逐步骤张量累积"
+
 
 # ---------------------------------------------------------------------------
 # Decoder 测试
