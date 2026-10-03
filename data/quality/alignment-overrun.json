@@ -1,0 +1,192 @@
+{
+  "rule": "alignment 末尾越界：max(word.end) > _vocals.wav 时长 + 0.2s（check_processed.py 判据）",
+  "scope": "data/processed 中四件套齐全的 28676 条片段（2026-10-03 本地扫描，与 training-smoke-validation.md §5.2 一致）",
+  "usage": "python scripts/make_dataset_splits.py --out data/full --exclude-file data/quality/alignment-overrun.json",
+  "count": 26,
+  "clip_ids": [
+    "cncvs_s00076_001_00087",
+    "cncvs_s00079_001_00015",
+    "cncvs_s00343_001_00047",
+    "cncvs_s00564_001_00015",
+    "cncvs_s00627_001_00001",
+    "cncvs_s00701_001_00048",
+    "cncvs_s00748_001_00002",
+    "cs2_video_0007_0009",
+    "cs2_video_0024_0092",
+    "cs2_video_0031_0009",
+    "cs2_video_0034_0002",
+    "cs2_video_0034_0011",
+    "cs2_video_0040_0010",
+    "cs2_video_0040_0038",
+    "cs2_video_0045_0049",
+    "cs2_video_0049_0018",
+    "cs2_video_0054_0022",
+    "cs2_video_0057_0005",
+    "cs2_video_0057_0024",
+    "cs2_video_xjzw_00017",
+    "etk_G00004_16_09_033",
+    "etk_G00005_37_06_018",
+    "etk_G00007_63_14_009",
+    "etk_G00009_42_14_018",
+    "etk_G00009_51_12_009",
+    "etk_G00015_39_21_031"
+  ],
+  "details": [
+    {
+      "clip_id": "cncvs_s00701_001_00048",
+      "vocals_seconds": 0.48,
+      "alignment_end": 1.2,
+      "overrun_seconds": 0.72
+    },
+    {
+      "clip_id": "etk_G00009_42_14_018",
+      "vocals_seconds": 0.504,
+      "alignment_end": 1.12,
+      "overrun_seconds": 0.616
+    },
+    {
+      "clip_id": "cs2_video_0040_0010",
+      "vocals_seconds": 1.472,
+      "alignment_end": 2.0,
+      "overrun_seconds": 0.528
+    },
+    {
+      "clip_id": "cs2_video_0057_0024",
+      "vocals_seconds": 1.472,
+      "alignment_end": 2.0,
+      "overrun_seconds": 0.528
+    },
+    {
+      "clip_id": "cncvs_s00748_001_00002",
+      "vocals_seconds": 0.4,
+      "alignment_end": 0.88,
+      "overrun_seconds": 0.48
+    },
+    {
+      "clip_id": "cs2_video_xjzw_00017",
+      "vocals_seconds": 1.92,
+      "alignment_end": 2.4,
+      "overrun_seconds": 0.48
+    },
+    {
+      "clip_id": "cs2_video_0040_0038",
+      "vocals_seconds": 1.472,
+      "alignment_end": 1.92,
+      "overrun_seconds": 0.448
+    },
+    {
+      "clip_id": "cs2_video_0007_0009",
+      "vocals_seconds": 1.557,
+      "alignment_end": 2.0,
+      "overrun_seconds": 0.443
+    },
+    {
+      "clip_id": "etk_G00009_51_12_009",
+      "vocals_seconds": 1.565,
+      "alignment_end": 2.0,
+      "overrun_seconds": 0.435
+    },
+    {
+      "clip_id": "cs2_video_0054_0022",
+      "vocals_seconds": 2.645,
+      "alignment_end": 3.04,
+      "overrun_seconds": 0.395
+    },
+    {
+      "clip_id": "etk_G00015_39_21_031",
+      "vocals_seconds": 1.542,
+      "alignment_end": 1.92,
+      "overrun_seconds": 0.377
+    },
+    {
+      "clip_id": "cncvs_s00079_001_00015",
+      "vocals_seconds": 3.64,
+      "alignment_end": 4.0,
+      "overrun_seconds": 0.36
+    },
+    {
+      "clip_id": "cs2_video_0057_0005",
+      "vocals_seconds": 1.643,
+      "alignment_end": 2.0,
+      "overrun_seconds": 0.357
+    },
+    {
+      "clip_id": "cs2_video_0049_0018",
+      "vocals_seconds": 2.688,
+      "alignment_end": 3.04,
+      "overrun_seconds": 0.352
+    },
+    {
+      "clip_id": "cncvs_s00343_001_00047",
+      "vocals_seconds": 2.72,
+      "alignment_end": 3.04,
+      "overrun_seconds": 0.32
+    },
+    {
+      "clip_id": "etk_G00004_16_09_033",
+      "vocals_seconds": 0.641,
+      "alignment_end": 0.96,
+      "overrun_seconds": 0.319
+    },
+    {
+      "clip_id": "cs2_video_0045_0049",
+      "vocals_seconds": 3.691,
+      "alignment_end": 4.0,
+      "overrun_seconds": 0.309
+    },
+    {
+      "clip_id": "etk_G00005_37_06_018",
+      "vocals_seconds": 1.724,
+      "alignment_end": 2.0,
+      "overrun_seconds": 0.276
+    },
+    {
+      "clip_id": "etk_G00007_63_14_009",
+      "vocals_seconds": 2.765,
+      "alignment_end": 3.04,
+      "overrun_seconds": 0.275
+    },
+    {
+      "clip_id": "cs2_video_0034_0002",
+      "vocals_seconds": 3.264,
+      "alignment_end": 3.52,
+      "overrun_seconds": 0.256
+    },
+    {
+      "clip_id": "cncvs_s00076_001_00087",
+      "vocals_seconds": 0.56,
+      "alignment_end": 0.8,
+      "overrun_seconds": 0.24
+    },
+    {
+      "clip_id": "cncvs_s00564_001_00015",
+      "vocals_seconds": 0.4,
+      "alignment_end": 0.64,
+      "overrun_seconds": 0.24
+    },
+    {
+      "clip_id": "cncvs_s00627_001_00001",
+      "vocals_seconds": 0.4,
+      "alignment_end": 0.64,
+      "overrun_seconds": 0.24
+    },
+    {
+      "clip_id": "cs2_video_0031_0009",
+      "vocals_seconds": 3.776,
+      "alignment_end": 4.0,
+      "overrun_seconds": 0.224
+    },
+    {
+      "clip_id": "cs2_video_0024_0092",
+      "vocals_seconds": 1.792,
+      "alignment_end": 2.0,
+      "overrun_seconds": 0.208
+    },
+    {
+      "clip_id": "cs2_video_0034_0011",
+      "vocals_seconds": 2.837,
+      "alignment_end": 3.04,
+      "overrun_seconds": 0.203
+    }
+  ]
+}
