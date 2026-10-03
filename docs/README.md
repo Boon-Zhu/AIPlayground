@@ -37,6 +37,7 @@ docs/
 | 选型训练数据集 | [reports/datasets-survey.md](reports/datasets-survey.md) |
 | 评估真实数据就绪度 | [reports/real-data-training-eval.md](reports/real-data-training-eval.md) |
 | 做训练脚本冒烟验证 / 查需排除的片段名单 | [reports/training-smoke-validation.md](reports/training-smoke-validation.md) |
+| 查云端全量训练结果 / GPU 利用率与过拟合诊断 | [reports/cloud-full-training-run.md](reports/cloud-full-training-run.md) |
 | 查 cs2_video 来源识别 A/B 实验结论 | [reports/cs2-context-ab-experiment.md](reports/cs2-context-ab-experiment.md) |
 | 给网页端 AI 做来源识别取提示词 | [reports/cs2-source-identify-prompts.md](reports/cs2-source-identify-prompts.md) |
 
@@ -81,6 +82,7 @@ docs/
 | [datasets-survey.md](reports/datasets-survey.md) | v0.1 训练数据候选调研与建议组合 |
 | [real-data-training-eval.md](reports/real-data-training-eval.md) | data/raw 全量盘点与训练就绪度评估 |
 | [training-smoke-validation.md](reports/training-smoke-validation.md) | 本地训练脚本冒烟验证（L0–L3）：抽样、耗时、排除名单、训练注意事项与全量存储估算 |
+| [cloud-full-training-run.md](reports/cloud-full-training-run.md) | AutoDL 4090 全量训练（四阶段）：VQ-VAE EMA 显存泄漏修复、GPU 利用率/过拟合瓶颈诊断、码序列近乎随机的基线分析、交付权重选择 |
 | [cncvs-yield-timing-eval.md](reports/cncvs-yield-timing-eval.md) | CN-CVS yield / 计时冒烟（含 MediaPipe 固定开销定位与全语料 30h 目标更新） |
 | [cs2-context-ab-experiment.md](reports/cs2-context-ab-experiment.md) | cs2_video 来源识别 + 剧情上下文生成：策略 A/B 对照实验 |
 | [cs2-source-identify-prompts.md](reports/cs2-source-identify-prompts.md) | cs2_video 来源识别：网页端 AI（带联网搜索）提示词，供跨模型对照实验 |
