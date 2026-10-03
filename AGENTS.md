@@ -58,6 +58,7 @@ CONTEXT.md 定义本项目**标准术语映射**。所有变量名、类名、�
 - **命名**：涉及领域术语前先读 CONTEXT.md；术语有歧义时按 domain-modeling 技能处理
 - **设计压力测试**：方案/计划需要推敲时使用 `grilling` 或 `grill-with-docs` 技能（逐个提问、给出推荐答案）
 - **领域建模**：维护 CONTEXT.md 与 docs/adr/ 时使用 `domain-modeling` 技能
+- **云端跑批**：在 AutoDL 实例上验环境、传数据、跑训练或推理、收尾（取回产物/保存镜像/关机释放）时使用 `autodl-cloud-run` 技能；版本、速度、费用等实测事实见 [.codex/rules/development-environment.md](.codex/rules/development-environment.md)
 - **权限**：执行策略见 [.codex/execpolicy.rules](.codex/execpolicy.rules)，审批与沙箱设置见 [.codex/config.toml](.codex/config.toml)
 - **Claude 侧维护（暂缓）**：2026-09-05 起暂停维护 `CLAUDE.md` 与 `.claude/`，CLAUDE.md指向当前文件，规范以本文件与 `.codex/rules/` 为唯一权威；恢复使用 Claude Code 时再一次性全量同步，并恢复双向维护约定
 
