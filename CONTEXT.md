@@ -102,6 +102,24 @@ _Avoid_: 数据集、dataset、多模态数据加载器
 训练前将片段音频批量编码为音频特征、将 Blendshape 批量编码为离散码并落盘缓存的处理工具，是 ADR 0001 离线预提取的落地形式。
 _Avoid_: 特征提取脚本、特征抽取器
 
+## 推理与后处理
+
+**推理 API**:
+将语音音频 + 台词文本（含角色上下文）转换为 Blendshape 序列的对外接口，分三种入口：Python 库调用、CLI（单次/批量）、常驻 stdio 服务；三者共用同一请求/响应 schema，核心实现在 `src/inference/api.py`。
+_Avoid_: 生成服务、模型接口、inference endpoint
+
+**推理请求**:
+一次推理调用的输入结构（`InferenceRequest`）：音频路径 + 当前台词（必填）+ 对话上下文 + 角色概述 + 可选预装配文本摘要（优先）+ 可选预计算时间对齐信号。
+_Avoid_: 输入参数、payload、query
+
+**推理结果**:
+一次推理调用的输出结构（`InferenceResult`）：Blendshape 序列（(T, 52)，30 FPS，值域 0~1）+ 离散码 + 音频时长 + 各阶段耗时。
+_Avoid_: 输出、response、结果张量
+
+**Blendshape 平滑**:
+推理后处理：对每一维 Blendshape 曲线做 Savitzky-Golay 滤波（默认 window_length=9、polyorder=2）以抑制帧间抖动，随后 clip 到 [0, 1]；位置在 VQ-VAE 解码之后、落盘之前。
+_Avoid_: 滤波、降噪、时间平滑
+
 ---
 
 ## 待决议事项

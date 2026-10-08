@@ -33,6 +33,7 @@ docs/
 | 修改 Fusion Transformer / 主模型 | [plans/fusion-model-plan.md](plans/fusion-model-plan.md) |
 | 修改多模态 Dataset | [plans/multimodal-dataset-plan.md](plans/multimodal-dataset-plan.md) |
 | 修改训练脚本 | [plans/training-scripts-plan.md](plans/training-scripts-plan.md) |
+| 开发 / 调用推理 API（库 / CLI / 常驻服务） | [plans/inference-api-plan.md](plans/inference-api-plan.md) |
 | 修改数据集导入（CH-SIMS / EmotionTalk / CN-CVS） | [plans/ch-sims-import-plan.md](plans/ch-sims-import-plan.md)、[plans/emotiontalk-import-plan.md](plans/emotiontalk-import-plan.md)、[plans/cn-cvs-import-plan.md](plans/cn-cvs-import-plan.md) |
 | 选型训练数据集 | [reports/datasets-survey.md](reports/datasets-survey.md) |
 | 评估真实数据就绪度 | [reports/real-data-training-eval.md](reports/real-data-training-eval.md) |
@@ -71,6 +72,7 @@ docs/
 | [fusion-model-plan.md](plans/fusion-model-plan.md) | 第三批后半：Fusion Transformer + 主模型 | ✅ 完成 |
 | [multimodal-dataset-plan.md](plans/multimodal-dataset-plan.md) | 第三批收尾：多模态 Dataset | ✅ 完成 |
 | [training-scripts-plan.md](plans/training-scripts-plan.md) | 第四批：训练脚本 | ✅ 完成 |
+| [inference-api-plan.md](plans/inference-api-plan.md) | 第五批：推理 API + 后处理（库 / CLI / 常驻服务、Savitzky-Golay、可视化） | ✅ 完成（2026-10-05） |
 | [ch-sims-import-plan.md](plans/ch-sims-import-plan.md) | CH-SIMS v2 导入 | ✅ 完成 |
 | [emotiontalk-import-plan.md](plans/emotiontalk-import-plan.md) | EmotionTalk 导入 | ✅ 完成 |
 | [cn-cvs-import-plan.md](plans/cn-cvs-import-plan.md) | CN-CVS/Speech 导入（选人规则 + raw 整理） | ✅ 完成（2026-09-14） |
