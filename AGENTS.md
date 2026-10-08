@@ -33,6 +33,7 @@
 | [docs/plans/mediapipe-plan.md](docs/plans/mediapipe-plan.md) | 数据管线计划 + 33 项 Grilling 决议 | 修改数据管线时 |
 | [docs/plans/video-splitter-plan.md](docs/plans/video-splitter-plan.md) | 视频切分计划 + 13 项 Grilling 决议 | 修改 video_splitter 时 |
 | [docs/plans/multimodal-dataset-plan.md](docs/plans/multimodal-dataset-plan.md) | 多模态 Dataset 计划 + 12 项决议（B3-25…B3-36） | 修改多模态 Dataset / 数据产物时 |
+| [docs/plans/inference-api-plan.md](docs/plans/inference-api-plan.md) | 第五批：推理 API + 后处理（I-1…I-13） | 修改或调用推理 API 时 |
 | [docs/plans/emotiontalk-import-plan.md](docs/plans/emotiontalk-import-plan.md) | EmotionTalk 导入计划 + Grilling 决议（E-1…） | 修改 EmotionTalk 导入或 data/raw 契约时 |
 | [.codex/rules/project-structure.md](.codex/rules/project-structure.md) | 目录结构 | 定位文件/模块时 |
 | [.codex/rules/development-commands.md](.codex/rules/development-commands.md) | 开发命令（lint / test / CLI / 训练） | 执行任何命令前 |
@@ -64,6 +65,6 @@ CONTEXT.md 定义本项目**标准术语映射**。所有变量名、类名、�
 
 ## 实现状态
 
-**第一批（VQ-VAE + Dataset）✅** 2026-07-17 ｜ **第二批（数据管线）✅** 2026-07-28 ｜ **第三批前半（Whisper 音频编码器 + BERT-zh 文本编码器 + 时间对齐嵌入层）✅** 2026-08-15 ｜ **第三批后半（Fusion Transformer + 主模型组装）✅** 2026-08-22 ｜ **第三批收尾（多模态 Dataset）✅** 2026-08-26｜ **真实数据冒烟测试✅** 2026-08-28 ｜ **第四批（训练脚本）✅** 2026-08-31 ｜ **EmotionTalk 导入（data/raw）✅** 2026-09-05 ｜ **CN-CVS/Speech 导入（data/raw，10.02h）✅** 2026-09-14
+**第一批（VQ-VAE + Dataset）✅** 2026-07-17 ｜ **第二批（数据管线）✅** 2026-07-28 ｜ **第三批前半（Whisper 音频编码器 + BERT-zh 文本编码器 + 时间对齐嵌入层）✅** 2026-08-15 ｜ **第三批后半（Fusion Transformer + 主模型组装）✅** 2026-08-22 ｜ **第三批收尾（多模态 Dataset）✅** 2026-08-26｜ **真实数据冒烟测试✅** 2026-08-28 ｜ **第四批（训练脚本）✅** 2026-08-31 ｜ **EmotionTalk 导入（data/raw）✅** 2026-09-05 ｜ **CN-CVS/Speech 导入（data/raw，10.02h）✅** 2026-09-14 ｜ **第五批（推理 API + 后处理）✅** 2026-10-05
 
-待实现：推理 API。测试总计 404 项。详细清单见 [.codex/rules/implementation-status.md](.codex/rules/implementation-status.md)。
+v0.1 五批全部完成。测试总计 719 项（718 默认通过 + 1 项需真实权重的 opt-in 集成测试）。详细清单见 [.codex/rules/implementation-status.md](.codex/rules/implementation-status.md)。

@@ -247,6 +247,66 @@ class TestGenerate:
         assert out.shape == (BATCH, 15, 52)
         assert out.min() >= 0.0 and out.max() <= 1.0
 
+    def test_generate_codes_matches_generate(
+        self, generator: BlendshapeGenerator
+    ) -> None:
+        """generate_codes 返回离散码，generate = decode_codes(generate_codes)（第五批）。"""
+        audio, text, timestamps, _ = _make_inputs()
+        codes = generator.generate_codes(audio, text, timestamps, max_codes=3)
+        assert codes.shape == (BATCH, 3)
+        assert codes.dtype == torch.long
+        assert codes.min() >= 0 and codes.max() < K
+        assert torch.equal(
+            generator.decode_codes(codes),
+            generator.generate(audio, text, timestamps, max_codes=3),
+        )
+
+
+class TestLoadGeneratorCheckpoint:
+    """主模型裸 state_dict 加载契约（第五批 I-9）。"""
+
+    def test_missing_file_raises(self, generator: BlendshapeGenerator) -> None:
+        with pytest.raises(ValueError, match="不存在"):
+            generator.load_generator_checkpoint("checkpoints/does-not-exist.pt")
+
+    def test_materializes_bert_then_strict_loads(
+        self,
+        generator: BlendshapeGenerator,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """先物化冻结编码器再严格加载（BERT 未物化时会报 199 个 unexpected）。"""
+        calls: list[str] = []
+        monkeypatch.setattr(
+            BlendshapeGenerator,
+            "_materialize_frozen_encoders",
+            lambda self: calls.append("materialize"),
+        )
+        path = tmp_path / "generator.pt"
+        torch.save(generator.state_dict(), path)
+
+        generator.load_generator_checkpoint(str(path))
+
+        assert calls == ["materialize"]
+        assert all(not p.requires_grad for p in generator.vqvae.parameters())
+        assert not generator.vqvae.training
+
+    def test_strict_load_rejects_mismatch(
+        self,
+        generator: BlendshapeGenerator,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(
+            BlendshapeGenerator, "_materialize_frozen_encoders", lambda self: None
+        )
+        state = generator.state_dict()
+        state.pop("start")
+        path = tmp_path / "broken.pt"
+        torch.save(state, path)
+        with pytest.raises(RuntimeError):
+            generator.load_generator_checkpoint(str(path))
+
 
 class TestMemoryMask:
     def _spy_fusion(

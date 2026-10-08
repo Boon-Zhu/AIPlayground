@@ -24,6 +24,10 @@
 
 设计决议见 [docs/plans/training-scripts-plan.md](../../docs/plans/training-scripts-plan.md)（T-1…T-13）；GPU 选型（T-13，推荐 RTX 4090）与 STE 损失（ADR 0004）见 [docs/architecture/ADR.md](../../docs/architecture/ADR.md)。
 
+## 第五批（推理 API + 后处理）✅ | 2026-10-05
+
+设计决议见 [docs/plans/inference-api-plan.md](../../docs/plans/inference-api-plan.md)（I-1…I-13）。结构为「一个核心库 + 三种入口」：库 `BlendshapeInference`、CLI（`infer` / `batch` / `serve`）、常驻 stdio 服务，三者共用同一请求/响应 schema。后处理含 Savitzky-Golay 平滑与 52 维曲线 PNG 可视化；音频 ≤30s（超出报错），Whisper 特征按真实时长裁剪。
+
 ## 已完成文件
 
 | 文件 | 内容 |
@@ -99,6 +103,14 @@
 | `tests/test_train_vqvae.py` | 8 项测试（合成跑通 + checkpoint / resume / 滚动与里程碑保留 / 空验证集 / 真实文件划分 / 确定性） |
 | `tests/test_train_transformer.py` | 8 项测试（合成跑通 + checkpoint / resume / vqvae_checkpoint 校验 / 冒烟指标 / discover / splits fail-fast / 精确划分） |
 | `tests/test_dataset.py` | 22→26 项（新增 `files` 参数 + `window_valid_frames`，T-5/T-11） |
+| `src/inference/api.py` | **推理 API 核心**（第五批 I-1…I-13）：`InferenceRequest` / `InferenceResult` / `BlendshapeInference`（一次构建多次 infer）+ 请求响应 schema + `smooth_blendshape`（Savitzky-Golay，奇数窗口校验 + clip）+ `plot_blendshape`（Agg 后端 PNG）+ `write_blendshape`（npy / 裸 float32 bin / json）+ `load_config`（Hydra 组合入口，与训练侧同一份 defaults）+ 时长换算与音频 16k 单声道读取（重采样/降混）。管线：可选 demucs → ASRAligner（或预计算时间对齐信号）→ Whisper 特征按真实时长裁剪 → 确定性文本摘要 / 预装配摘要 → `summary_to_text` → `generate_codes` → `decode_codes` → 平滑 → clip |
+| `src/inference/cli.py` | 推理 CLI：`infer`（单次，支持 `--summary/--alignment` 文件或内联 JSON、`--plot`、`--format`、`--separate-vocals`）/ `batch`（JSONL 请求 → JSONL 响应，单条失败不阻塞）/ `serve`（常驻，stdin/stdout 每行一个 JSON，日志走 stderr，单条失败返回 `status=error` 且进程存活）；三种入口共用 `_EngineHolder` 单例引擎（冷启动 ≈15s 只付一次） |
+| `configs/pipeline/default.yaml` | 新增 `inference:` 段（I-8）：权重目录/显式权重路径、device/dtype、`max_audio_duration=30`、`output_dir`、`output_format`、`smoothing`（默认 9/2）、`separate_vocals`（默认关）、`visualization` |
+| `src/models/model.py`（第五批增量） | I-3/I-9：`generate()` 拆出 `generate_codes()`（自回归循环与解码分离，行为不变，供推理 API 取离散码）；新增 `load_generator_checkpoint()`（先物化 BERT-zh 再 `strict=True` 加载，保证 missing/unexpected 均为 0）与 `_materialize_frozen_encoders()` |
+| `tests/test_inference_api.py` | 37 项测试（请求/响应 schema 校验与往返 / 错误码分类 / 帧数与码数换算 / 时长校验 / 音频 16k 单声道读取（重采样、降混、缺失与坏文件）/ 平滑（确定性、值域、奇数窗口与 polyorder 校验、短序列跳过）/ 三种输出格式 / 响应字段 / 可视化 PNG / `load_config` / 桩模型下的 infer 编排（时长裁剪、预装配摘要优先、预计算对齐跳过 ASRAligner、>30s 报错、过短报错、max_words 截尾）） |
+| `tests/test_inference_cli.py` | 10 项测试（infer 响应与落盘 / 必填参数退出码 / 失败退出码 1 / summary 文件与内联角色概述 / batch JSONL（含坏行继续）/ 缺失请求文件 / serve 容错（ok、非 JSON、内部异常后存活）/ 空行跳过 / CLI 覆盖项落到配置） |
+| `tests/test_inference_integration.py` | 1 项 opt-in 集成测试（`RUN_INFERENCE_INTEGRATION=1` 且本地有权重与样本时运行）：固定片段 `data/processed/B5/cncvs_s00429_001_00021` 真实端到端，断言 (93, 52) / 31 码 / 值域 [0,1] / MSE < 0.06（实测 0.0227） |
+| `docs/plans/inference-api-plan.md` | 第五批实现计划 + 13 项决议（I-1…I-13）+ 实测记录 |
 | `docs/plans/training-scripts-plan.md` | 第四批实现计划 + 13 项决议（T-1…T-13） |
 | `docs/plans/multimodal-dataset-plan.md` | 多模态 Dataset 实现计划 + 12 项决议（B3-25…B3-36） |
 | `requirements.txt` | 新增 transformers>=4.50, mediapipe, opencv-python, httpx, qwen-asr, openai, torchaudio, soundfile, librosa, demucs, tqdm, scipy, av |
@@ -155,6 +167,6 @@
 2. ~~数据管线（MediaPipe 提取、ASR 对齐、文本摘要）~~ ✅（v0.1 默认确定性装配，LLM 备用）
 3. ~~多模态 Dataset~~（§10.5.1 次序 3）✅
 4. ~~训练脚本~~（损失函数、评估指标、训练循环）✅
-5. **推理 API + 后处理**
+5. ~~推理 API + 后处理~~ ✅（2026-10-05，I-1…I-13）
 
-### 测试总计：633 项（`pytest tests/ -q` 实测 2026-09-27；增量：404（09-14）→ blendshape 预处理 10 → 414 → `face_cluster` 39 → 453（09-16）→ `script_parse`+`script_context` 68 → 521（09-17）→ 回归 26 → 547 → 场次兜底 + 截图导出 9 → 556（09-19）→ `web_ai_ingest` 18 → 574 → 逐片段覆盖表 2 项 → 576（09-22）→ MediaPipe 固定开销修复 10 → 586（09-23）→ 确定性文本摘要 + scene_summary 迁移 17 → 603 → ASR 复用 2 → 605 → 阶段级并行 17 + 原子写 2 → 624（09-24）→ 批次农场 9 → **633 项**）
+### 测试总计：719 项（`pytest tests/ -q` 实测 2026-10-05：**718 passed / 1 skipped**，skip 为需真实权重的 opt-in 集成测试；增量：404（09-14）→ blendshape 预处理 10 → `face_cluster` 39 → `script_parse`+`script_context` 68 → 场次兜底 + 截图导出 9 → `web_ai_ingest` 18 → 逐片段覆盖表 2 → MediaPipe 固定开销修复 10 → 确定性文本摘要 + scene_summary 迁移 17 → ASR 复用 2 → 阶段级并行 17 + 原子写 2 → 批次农场 9 → 全量 splits 26 → 推理 API 52（第五批，2026-10-05）→ **719 项**）

@@ -23,3 +23,5 @@ torchcodec==0.16.0   # TorchAudio 2.9+ 的 save/load 后端（preprocess 音频�
 onnxruntime>=1.20
 # 第四批：训练脚本
 tensorboard          # 实验可视化（CodeStandards §八）
+# 第五批：推理 API 后处理（可视化导出）
+matplotlib>=3.8      # 52 维曲线 PNG（Agg 后端，无显示依赖）
