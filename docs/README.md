@@ -73,6 +73,7 @@ docs/
 | [multimodal-dataset-plan.md](plans/multimodal-dataset-plan.md) | 第三批收尾：多模态 Dataset | ✅ 完成 |
 | [training-scripts-plan.md](plans/training-scripts-plan.md) | 第四批：训练脚本 | ✅ 完成 |
 | [inference-api-plan.md](plans/inference-api-plan.md) | 第五批：推理 API + 后处理（库 / CLI / 常驻服务、Savitzky-Golay、可视化） | ✅ 完成（2026-10-05） |
+| [inference-visualization-plan.md](plans/inference-visualization-plan.md) | 第六批：推理验收可视化（分层抽样、指标阶梯、复核视频内核） | ✅ 完成（2026-10-08） |
 | [ch-sims-import-plan.md](plans/ch-sims-import-plan.md) | CH-SIMS v2 导入 | ✅ 完成 |
 | [emotiontalk-import-plan.md](plans/emotiontalk-import-plan.md) | EmotionTalk 导入 | ✅ 完成 |
 | [cn-cvs-import-plan.md](plans/cn-cvs-import-plan.md) | CN-CVS/Speech 导入（选人规则 + raw 整理） | ✅ 完成（2026-09-14） |
