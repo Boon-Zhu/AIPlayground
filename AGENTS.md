@@ -67,4 +67,4 @@ CONTEXT.md 定义本项目**标准术语映射**。所有变量名、类名、�
 
 **第一批（VQ-VAE + Dataset）✅** 2026-07-17 ｜ **第二批（数据管线）✅** 2026-07-28 ｜ **第三批前半（Whisper 音频编码器 + BERT-zh 文本编码器 + 时间对齐嵌入层）✅** 2026-08-15 ｜ **第三批后半（Fusion Transformer + 主模型组装）✅** 2026-08-22 ｜ **第三批收尾（多模态 Dataset）✅** 2026-08-26｜ **真实数据冒烟测试✅** 2026-08-28 ｜ **第四批（训练脚本）✅** 2026-08-31 ｜ **EmotionTalk 导入（data/raw）✅** 2026-09-05 ｜ **CN-CVS/Speech 导入（data/raw，10.02h）✅** 2026-09-14 ｜ **第五批（推理 API + 后处理）✅** 2026-10-05
 
-v0.1 五批全部完成。测试总计 719 项（718 默认通过 + 1 项需真实权重的 opt-in 集成测试）。详细清单见 [.codex/rules/implementation-status.md](.codex/rules/implementation-status.md)。
+v0.1 五批全部完成，**第六批（推理验收可视化）✅ 2026-10-08**。测试总计 747 项（746 默认通过 + 1 项需真实权重的 opt-in 集成测试）。详细清单见 [.codex/rules/implementation-status.md](.codex/rules/implementation-status.md)。

@@ -120,6 +120,14 @@ _Avoid_: 输出、response、结果张量
 推理后处理：对每一维 Blendshape 曲线做 Savitzky-Golay 滤波（默认 window_length=9、polyorder=2）以抑制帧间抖动，随后 clip 到 [0, 1]；位置在 VQ-VAE 解码之后、落盘之前。
 _Avoid_: 滤波、降噪、时间平滑
 
+**推理验收**:
+对推理 API 产出做可复核的证据链：按来源分层抽样真实片段，跑「模型隔离」（注入真值时间对齐信号与真值文本摘要）与「端到端」两种模式，计算四级基线阶梯（全零 / 逐通道均值 / copy-last / VQ-VAE 往返）并做硬事实门禁；实现在 `src/inference/evaluation.py` 与 `scripts/verify_inference.py`。
+_Avoid_: 评估脚本、跑分、benchmark
+
+**复核视频**:
+把原视频、真值/预测 Blendshape 热力图、关键通道曲线与音轨合成到同一画面的验收素材（1920×1080@30fps，H.264 + AAC），供人工判断口型与表情是否合理；实现在 `src/inference/visualize.py`。
+_Avoid_: 演示视频、demo 视频、可视化视频
+
 ---
 
 ## 待决议事项

@@ -28,6 +28,10 @@
 
 设计决议见 [docs/plans/inference-api-plan.md](../../docs/plans/inference-api-plan.md)（I-1…I-13）。结构为「一个核心库 + 三种入口」：库 `BlendshapeInference`、CLI（`infer` / `batch` / `serve`）、常驻 stdio 服务，三者共用同一请求/响应 schema。后处理含 Savitzky-Golay 平滑与 52 维曲线 PNG 可视化；音频 ≤30s（超出报错），Whisper 特征按真实时长裁剪。
 
+## 第六批（推理验收可视化）✅ | 2026-10-08
+
+设计决议见 [docs/plans/inference-visualization-plan.md](../../docs/plans/inference-visualization-plan.md)（V-1…V-13）。把第五批的「52 条曲线叠画 PNG」升级为**可验收的证据链**：按来源分层抽样 45 条真实片段，跑「模型隔离（注入真值对齐 + 真值摘要，主指标）」与「端到端（ASRAligner + 确定性摘要，次指标）」两种模式，产出四级基线阶梯（全零 / 逐通道均值 / copy-last / VQ-VAE 往返）、聚合图与带音轨的复核视频（1920×1080 H.264+AAC，左原视频 + 右双热力图/8 关键通道曲线/波形与时间对齐信号/当前台词）。门禁为硬事实三项：契约违规 / 推理失败 / 主模型整体 MAE 未赢 copy-last；绝对阈值本轮只报告分布。展示层包装、3D 渲染与引擎对接不在本批（V-13）。
+
 ## 已完成文件
 
 | 文件 | 内容 |
@@ -117,6 +121,19 @@
 | `requirements-dev.txt` | 新增 pytest-mock、pyright[nodejs] |
 | `pyrightconfig.json` | pyright venv 解析配置（venvPath=.venv，pythonVersion=3.12） |
 
+## 第六批已完成文件
+
+| 文件 | 内容 |
+|------|------|
+| `src/inference/visualize.py` | **验收可视化内核**（第六批 V-1…V-10）：`BLENDSHAPE_NAMES`（52 项 ARKit 顺序常量，取自 `.task` 的 `category_name`）+ `KEY_CHANNELS`（8 个重点通道）+ `CHANNEL_GROUPS`（眉/眼/口/颔/鼻/颊）+ `plot_comparison`（分组曲线 + 双热力图 + 差值热力图 PNG）+ `render_comparison_video`（1920×1080@30fps H.264+AAC：左原视频按**时间戳**取样、右双热力图/关键通道曲线/波形与词边界/当前台词；静态层只渲染一次，逐帧叠加游标与读数）+ `plot_metric_distribution` / `plot_error_vs_duration` / `plot_channel_ranking`；中文文案经 PIL + Noto Sans CJK 渲染 |
+| `src/inference/evaluation.py` | **验收指标与基线阶梯**（V-4/V-8/V-12，纯计算）：`compute_metrics`（MSE / MAE / velocity_MAE）、`per_channel_mae`（52 维降序排名）、`overlap_pair`（重叠前缀口径）、`check_contract`（形状 / 值域 / NaN / 帧数偏差 ≤2）、`constant_baseline`（全零 / 逐通道均值）、`copy_last_baseline`、`vqvae_roundtrip`（真值→码→解码，解码器天花板，尾部按 B3-30 截尾） |
+| `scripts/verify_inference.py` | **验收编排**（V-6/V-7/V-9/V-11）：按来源分层抽样（seed 20261008、每来源 15 条）+ 排除（失败清单 / alignment 越界清单 / 六件套缺失 / 时长 >30s 或 <0.5s）+ 双模式推理 + 四级基线阶梯 + 逐片段复核视频与对比 PNG + 聚合图 + `metrics.json` / `report.md` + 门禁退出码；`--dry-run` 只出抽样清单、`--report-only` 从 `metrics.json` 秒级重建报告。**首次实测（2026-10-08，CPU/float32，45 条×2 模式，415s）**：isolated MAE 0.0771 / copy_last 0.0566 / mean 0.0352 / VQ-VAE 往返 0.0226 → **门禁不通过**（主模型未赢平凡基线），契约违规与推理失败均为 0 |
+| `tests/test_inference_visualize.py` | 9 项测试（通道常量契约 / 分组与重点通道完整性 / 对比 PNG / 三张聚合图 / 复核视频 PyAV 回读（1920×1080、30fps、帧数、含 AAC 音轨）/ 无源视频 / 长度不等 / 坏形状） |
+| `tests/test_inference_evaluation.py` | 11 项测试（指标手算对照 / 重叠帧口径 / velocity MAE / 逐通道排名与名称校验 / 契约违规逐项 / 三个基线函数 / 桩 VQ-VAE 往返与截尾） |
+| `tests/test_verify_inference.py` | 7 项测试（来源判定 / 排除规则 / 抽样确定性与分层 / `--dry-run` 不加载模型 / 门禁三条件） |
+| `docs/plans/inference-visualization-plan.md` | 第六批实现计划 + 13 项决议（V-1…V-13）+ 公开接口与产物清单 |
+| `docs/reports/inference-acceptance-{date}.md` | 运行产出的入库验收报告（结论 / 指标阶梯 / 分层结果 / 最差通道 / 违规清单 / 复核指引 / 环境指纹） |
+
 ## 2026-09-19 补充：剧本分配与真值
 
 - **新增 `scripts/apply_context_to_raw.py`**（§12.40）：把第 2 层新产物写入
@@ -169,4 +186,4 @@
 4. ~~训练脚本~~（损失函数、评估指标、训练循环）✅
 5. ~~推理 API + 后处理~~ ✅（2026-10-05，I-1…I-13）
 
-### 测试总计：719 项（`pytest tests/ -q` 实测 2026-10-05：**718 passed / 1 skipped**，skip 为需真实权重的 opt-in 集成测试；增量：404（09-14）→ blendshape 预处理 10 → `face_cluster` 39 → `script_parse`+`script_context` 68 → 场次兜底 + 截图导出 9 → `web_ai_ingest` 18 → 逐片段覆盖表 2 → MediaPipe 固定开销修复 10 → 确定性文本摘要 + scene_summary 迁移 17 → ASR 复用 2 → 阶段级并行 17 + 原子写 2 → 批次农场 9 → 全量 splits 26 → 推理 API 52（第五批，2026-10-05）→ **719 项**）
+### 测试总计：747 项（`pytest tests/ -q` 实测 2026-10-08：**746 passed / 1 skipped**，skip 为需真实权重的 opt-in 集成测试；增量：404（09-14）→ blendshape 预处理 10 → `face_cluster` 39 → `script_parse`+`script_context` 68 → 场次兜底 + 截图导出 9 → `web_ai_ingest` 18 → 逐片段覆盖表 2 → MediaPipe 固定开销修复 10 → 确定性文本摘要 + scene_summary 迁移 17 → ASR 复用 2 → 阶段级并行 17 + 原子写 2 → 批次农场 9 → 全量 splits 26 → 推理 API 52（第五批，2026-10-05）→ 验收可视化 28（第六批，2026-10-08）→ **747 项**）
