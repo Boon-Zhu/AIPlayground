@@ -1,0 +1,13 @@
+defaults:
+  - vqvae_round1
+  - _self_
+
+vqvae_controls:
+  groups: [B0, R1]
+  per_source: 15
+  root: outputs/vqvae_controls_round1
+  reference_root: outputs/vqvae_round1
+  codes_root: data/vqvae_round1_codes
+  weights_root: checkpoints/vqvae_round1
+  atol: 0.0001
+  rtol: 0.0001

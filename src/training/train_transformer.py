@@ -66,7 +66,9 @@ def discover_clip_ids(data_dir: str) -> list[str]:
     return clip_ids
 
 
-def load_splits(path: str, known_ids: list[str]) -> dict[str, list[str]]:
+def load_splits(
+    path: str, known_ids: list[str], *, validate_test: bool = True
+) -> dict[str, list[str]]:
     """读取并校验 splits 文件（T-10：未知 id 抛 ValueError，允许子集）。"""
     if not Path(path).is_file():
         raise FileNotFoundError(f"splits 文件不存在: {path}")
@@ -74,6 +76,8 @@ def load_splits(path: str, known_ids: list[str]) -> dict[str, list[str]]:
     if not isinstance(raw, dict):
         raise ValueError(f"splits 文件 {path} 顶层必须是 JSON 对象")
     result: dict[str, list[str]] = {}
+    known = set(known_ids)
+    seen: set[str] = set()
     for key in ("train", "val", "test"):
         value = raw.get(key)
         if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
@@ -83,7 +87,12 @@ def load_splits(path: str, known_ids: list[str]) -> dict[str, list[str]]:
             raise ValueError(f"splits 文件 {path} 的 {key} 不能为空")
         if len(set(ids)) != len(ids):
             raise ValueError(f"splits 文件 {path} 的 {key} 存在重复 id")
-        unknown = [i for i in ids if i not in known_ids]
+        if seen.intersection(ids):
+            raise ValueError(f"splits 文件 {path} 存在跨划分重复 id")
+        seen.update(ids)
+        unknown = (
+            [i for i in ids if i not in known] if key != "test" or validate_test else []
+        )
         if unknown:
             raise ValueError(f"splits 文件 {path} 含未知 clip_id: {unknown}（T-10）")
         result[key] = ids
@@ -147,8 +156,9 @@ def build_data(
     if not clip_ids:
         raise FileNotFoundError(f"在 {data_dir} 中未发现五件套完整的片段")
     splits_path = cfg.training.transformer.splits_file
+    build_test = bool(cfg.training.transformer.get("build_test_dataset", True))
     if splits_path:
-        splits = load_splits(str(splits_path), clip_ids)
+        splits = load_splits(str(splits_path), clip_ids, validate_test=build_test)
         train_ids, val_ids, test_ids = (
             splits["train"],
             splits["val"],
@@ -170,7 +180,11 @@ def build_data(
             max_cached_clips=int(cfg.data.max_cached_clips),
         )
 
-    return _make(train_ids), _make(val_ids), _make(test_ids)
+    train_dataset, val_dataset = _make(train_ids), _make(val_ids)
+    test_dataset: TransformerSource = (
+        _make(test_ids) if build_test else Subset(train_dataset, [])
+    )
+    return train_dataset, val_dataset, test_dataset
 
 
 def build_model(cfg: DictConfig) -> BlendshapeGenerator:

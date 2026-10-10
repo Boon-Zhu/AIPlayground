@@ -1,0 +1,54 @@
+defaults:
+  - default
+  - _self_
+
+data_dir: data/full
+checkpoint_dir: checkpoints/vqvae_round1
+output_dir: outputs/vqvae_round1
+num_workers: 4
+keep_last_epochs: 2
+milestone_interval: 0
+
+transformer:
+  epochs: 30
+  lr: 5e-5
+  generate_smoke_interval: 5
+
+# 首轮仅改变一致性正则；结构与 10 Hz 码率保持原样。
+vqvae_experiment:
+  action: diagnose
+  group: historical
+  splits_file: data/full/splits.json
+  historical_checkpoint: checkpoints/full/vqvae/vqvae_final.pt
+  root: outputs/vqvae_round1
+  temporal_weight: 0.0
+  robustness_weight: 0.0
+  temporal_weights: [0.01, 0.1]
+  robustness_weights: [0.01, 0.1]
+  noise_std: 0.003
+  noise_scan: [0.001, 0.003, 0.01]
+  epsilon: 1e-8
+  per_source: 100
+  strata_seconds: [3.0, 10.0]
+  train_calibration_clips: 1000
+  stable_quantile: 0.25
+  edge_codes: 8
+  reconstruction_tolerance: 0.1
+  dynamic_tolerance: 0.1
+  minimum_stability_gain: 0.1
+  minimum_effective_codes: 25
+  maximum_top_code_fraction: 0.1
+  max_candidates: 2
+  evaluation_clips_per_source: 15
+  feature_dir: data/vqvae_round1_features
+  codes_dir: data/vqvae_round1_codes
+  loader_cache_clips: 64
+  stage2_groups: []
+  poll_seconds: 10.0
+  cpu_threads: 4
+  raw_dir: data/raw
+  source_data_dir: data/full
+  videos_per_source: 1
+  minimum_activity_span: 0.05
+  dynamic_quantile: 0.75
+  preflight_clips_per_split: 1

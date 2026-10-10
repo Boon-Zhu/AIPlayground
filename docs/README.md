@@ -39,6 +39,10 @@ docs/
 | 评估真实数据就绪度 | [reports/real-data-training-eval.md](reports/real-data-training-eval.md) |
 | 做训练脚本冒烟验证 / 查需排除的片段名单 | [reports/training-smoke-validation.md](reports/training-smoke-validation.md) |
 | 查云端全量训练结果 / GPU 利用率与过拟合诊断 | [reports/cloud-full-training-run.md](reports/cloud-full-training-run.md) |
+| 查 VQ-VAE 首轮实验结论与后续验证重点 | [reports/vqvae-round1-summary.md](reports/vqvae-round1-summary.md) |
+| 查 VQ-VAE 10 Hz 首轮实验定义与运行情况 | [plans/vqvae-10hz-experiment-plan.md](plans/vqvae-10hz-experiment-plan.md)、[reports/vqvae-10hz-round1.md](reports/vqvae-10hz-round1.md) |
+| 查 B0/R1 位置编码、音频掩码与真值历史依赖对照 | [reports/vqvae-controls-round1.md](reports/vqvae-controls-round1.md) |
+| 查历史基线、训练拐点、编码窗口及媒体契约顺序排查 | [reports/vqvae-investigation-round1.md](reports/vqvae-investigation-round1.md) |
 | 查 cs2_video 来源识别 A/B 实验结论 | [reports/cs2-context-ab-experiment.md](reports/cs2-context-ab-experiment.md) |
 | 给网页端 AI 做来源识别取提示词 | [reports/cs2-source-identify-prompts.md](reports/cs2-source-identify-prompts.md) |
 
@@ -62,6 +66,7 @@ docs/
 | 文档 | 范围 | 状态 |
 |------|------|------|
 | [vq-vae-plan.md](plans/vq-vae-plan.md) | 第一批：VQ-VAE | ✅ 完成 |
+| [vqvae-10hz-experiment-plan.md](plans/vqvae-10hz-experiment-plan.md) | 保留 10 Hz 的五组阶段 1 与阶段 2 对照 | 自动实验完成；R1 未改善整片段生成 |
 | [mediapipe-plan.md](plans/mediapipe-plan.md) | 第二批：数据管线 | ✅ 完成 |
 | [video-splitter-plan.md](plans/video-splitter-plan.md) | 第二批：视频切分 | ✅ 完成 |
 | [preprocess-plan.md](plans/preprocess-plan.md) | 第二批：preprocess 编排器 | ✅ 完成 |
@@ -86,6 +91,10 @@ docs/
 | [real-data-training-eval.md](reports/real-data-training-eval.md) | data/raw 全量盘点与训练就绪度评估 |
 | [training-smoke-validation.md](reports/training-smoke-validation.md) | 本地训练脚本冒烟验证（L0–L3）：抽样、耗时、排除名单、训练注意事项与全量存储估算 |
 | [cloud-full-training-run.md](reports/cloud-full-training-run.md) | AutoDL 4090 全量训练（四阶段）：VQ-VAE EMA 显存泄漏修复、GPU 利用率/过拟合瓶颈诊断、码序列近乎随机的基线分析、交付权重选择 |
+| [vqvae-round1-summary.md](reports/vqvae-round1-summary.md) | 10 Hz 首轮实验与顺序排查小结：证据强弱、训练规模前提校正及下一步验证 |
+| [vqvae-10hz-round1.md](reports/vqvae-10hz-round1.md) | 五组阶段 1、B0/R1 阶段 2 结果复核、过拟合与补零边界问题及后续建议 |
+| [vqvae-controls-round1.md](reports/vqvae-controls-round1.md) | 冻结权重对照：位置编码长度敏感性、音频掩码、教师强制历史依赖与时间坐标 |
+| [vqvae-investigation-round1.md](reports/vqvae-investigation-round1.md) | 高与中高优先级排查：历史基线与线性探针、拐点与条件过拟合、窗口/精度、媒体契约与提取复跑 |
 | [cncvs-yield-timing-eval.md](reports/cncvs-yield-timing-eval.md) | CN-CVS yield / 计时冒烟（含 MediaPipe 固定开销定位与全语料 30h 目标更新） |
 | [cs2-context-ab-experiment.md](reports/cs2-context-ab-experiment.md) | cs2_video 来源识别 + 剧情上下文生成：策略 A/B 对照实验 |
 | [cs2-source-identify-prompts.md](reports/cs2-source-identify-prompts.md) | cs2_video 来源识别：网页端 AI（带联网搜索）提示词，供跨模型对照实验 |

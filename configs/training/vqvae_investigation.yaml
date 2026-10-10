@@ -1,0 +1,25 @@
+defaults:
+  - vqvae_controls
+  - _self_
+
+vqvae_investigation:
+  root: outputs/vqvae_investigation_round1
+  action: all
+  train_probe_per_source: 300
+  probe_steps: 600
+  probe_batch_size: 512
+  probe_lr: 0.001
+  probe_weight_decay: 0.0001
+  probe_log_interval: 100
+  markov_smoothing: 1.0
+  epsilon: 0.00001
+  edge_codes: 8
+  context_codes: 8
+  raw_dir: data/raw
+  alignment_lag_seconds: 0.5
+  duration_tolerance_seconds: 0.1
+  quality_valid_frame_ratio: 0.9
+  jaw_channel: jawOpen
+  cloud_steps_per_epoch: 1807
+  snapshot_train_per_source: 15
+  extraction_per_source: 1

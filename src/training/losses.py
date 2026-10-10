@@ -23,6 +23,7 @@ def vqvae_loss(
     out: dict[str, torch.Tensor],
     target: torch.Tensor,
     weights: DictConfig,
+    valid_frames: torch.Tensor | None = None,
 ) -> dict[str, torch.Tensor]:
     """VQ-VAE 阶段 1 损失（T-4：velocity 用 L1）。
 
@@ -30,12 +31,26 @@ def vqvae_loss(
         out: VQVAE.forward 输出（reconstructed / commitment_loss）。
         target: 目标 Blendshape (B, T, 52)。
         weights: cfg.loss_weights（l1 / velocity / commitment）。
+        valid_frames: 可选有效帧数；仅有效帧及其内部帧间差分计入损失。
     Returns:
         {"total", "l1", "velocity", "commitment"}，各分量已乘权重。
     """
     recon = out["reconstructed"]
-    l1 = F.l1_loss(recon, target)
-    velocity = F.l1_loss(_frame_diff(recon), _frame_diff(target))
+    if valid_frames is None:
+        l1 = F.l1_loss(recon, target)
+        velocity = F.l1_loss(_frame_diff(recon), _frame_diff(target))
+    else:
+        mask = (
+            torch.arange(target.shape[1], device=target.device)[None, :]
+            < valid_frames.to(target.device)[:, None]
+        )
+        l1 = ((recon - target).abs() * mask.unsqueeze(-1)).sum() / (
+            mask.sum().clamp(min=1) * target.shape[-1]
+        )
+        mask_v = mask[:, 1:] & mask[:, :-1]
+        velocity = (
+            (_frame_diff(recon) - _frame_diff(target)).abs() * mask_v.unsqueeze(-1)
+        ).sum() / (mask_v.sum().clamp(min=1) * target.shape[-1])
     commitment = out["commitment_loss"]
 
     l1_w = weights.l1 * l1
