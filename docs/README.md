@@ -11,6 +11,7 @@ docs/
 ├── standards/         # 代码规范
 ├── plans/             # 各模块实现计划（含已完成）
 ├── reports/           # 调研、评估与盘点
+├── cooperate/         # 跨智能体调查任务与交接
 └── archive/           # 已被取代的历史草稿
 ```
 
@@ -43,7 +44,15 @@ docs/
 | 查 VQ-VAE 10 Hz 首轮实验定义与运行情况 | [plans/vqvae-10hz-experiment-plan.md](plans/vqvae-10hz-experiment-plan.md)、[reports/vqvae-10hz-round1.md](reports/vqvae-10hz-round1.md) |
 | 查 B0/R1 位置编码、音频掩码与真值历史依赖对照 | [reports/vqvae-controls-round1.md](reports/vqvae-controls-round1.md) |
 | 查历史基线、训练拐点、编码窗口及媒体契约顺序排查 | [reports/vqvae-investigation-round1.md](reports/vqvae-investigation-round1.md) |
+| 比较相同条件下连续 Blendshape 与离散码的可预测性 | [reports/vqvae-predictability-round1.md](reports/vqvae-predictability-round1.md) |
+| 查音频投影/上下文、容量正则与文本摘要覆盖的后续对照 | [reports/vqvae-audio-context-round1.md](reports/vqvae-audio-context-round1.md) |
+| 查同等回归系数、正则下的离散码对照与交叉熵收敛复核 | [reports/vqvae-code-regularization-round1.md](reports/vqvae-code-regularization-round1.md) |
+| 查连续潜变量/码本向量预测及实际训练损失梯度 | [reports/vqvae-latent-gradient-round1.md](reports/vqvae-latent-gradient-round1.md) |
+| 找首轮需要人工复核的口型片段与视频 | [reports/vqvae-manual-review-round1.md](reports/vqvae-manual-review-round1.md) |
+| 手动交给 DeepSeek 继续排查阶段 2 代码 | [cooperate/vqvae-code-investigation-handoff.md](cooperate/vqvae-code-investigation-handoff.md) |
+| 查训练准入范围审计与动态损失分解实验设计 | [cooperate/vqvae-next-investigation-findings.md](cooperate/vqvae-next-investigation-findings.md) |
 | 查 cs2_video 来源识别 A/B 实验结论 | [reports/cs2-context-ab-experiment.md](reports/cs2-context-ab-experiment.md) |
+| 查多人同框非最大人脸身份识别求证 | [reports/face-identity-probe.md](reports/face-identity-probe.md) |
 | 给网页端 AI 做来源识别取提示词 | [reports/cs2-source-identify-prompts.md](reports/cs2-source-identify-prompts.md) |
 
 ## 文档清单
@@ -95,9 +104,26 @@ docs/
 | [vqvae-10hz-round1.md](reports/vqvae-10hz-round1.md) | 五组阶段 1、B0/R1 阶段 2 结果复核、过拟合与补零边界问题及后续建议 |
 | [vqvae-controls-round1.md](reports/vqvae-controls-round1.md) | 冻结权重对照：位置编码长度敏感性、音频掩码、教师强制历史依赖与时间坐标 |
 | [vqvae-investigation-round1.md](reports/vqvae-investigation-round1.md) | 高与中高优先级排查：历史基线与线性探针、拐点与条件过拟合、窗口/精度、媒体契约与提取复跑 |
+| [vqvae-predictability-round1.md](reports/vqvae-predictability-round1.md) | 72 个配对预测器：原始/重建 Blendshape 与离散码、动态泛化、条件错配和片段区间 |
+| [vqvae-audio-context-round1.md](reports/vqvae-audio-context-round1.md) | 投影前后与时间上下文对照、容量正则控制、有限动态收益及文本摘要/人物划分审计 |
+| [vqvae-code-regularization-round1.md](reports/vqvae-code-regularization-round1.md) | 连续/离散目标同系数与正则对照、交叉熵收敛复核及离散码动态泛化差距 |
+| [vqvae-latent-gradient-round1.md](reports/vqvae-latent-gradient-round1.md) | 潜变量/码本向量回归与最近码解码、辅助梯度强度及短片段补零影响 |
+| [vqvae-manual-review-round1.md](reports/vqvae-manual-review-round1.md) | 三来源 12 段人工口型/标签复核视频、路径及记录表 |
 | [cncvs-yield-timing-eval.md](reports/cncvs-yield-timing-eval.md) | CN-CVS yield / 计时冒烟（含 MediaPipe 固定开销定位与全语料 30h 目标更新） |
 | [cs2-context-ab-experiment.md](reports/cs2-context-ab-experiment.md) | cs2_video 来源识别 + 剧情上下文生成：策略 A/B 对照实验 |
 | [cs2-source-identify-prompts.md](reports/cs2-source-identify-prompts.md) | cs2_video 来源识别：网页端 AI（带联网搜索）提示词，供跨模型对照实验 |
+
+### cooperate/
+
+| 文档 | 内容 |
+|------|------|
+| [vqvae-code-investigation-handoff.md](cooperate/vqvae-code-investigation-handoff.md) | DeepSeek 手动调查任务：分类解码、错误物理代价、补零及辅助梯度覆盖范围 |
+| [vqvae-code-investigation-findings.md](cooperate/vqvae-code-investigation-findings.md) | 首批交付：CE 三分支解码、上下文单点替换及全量补零窗口统计 |
+| [vqvae-code-investigation-review.md](cooperate/vqvae-code-investigation-review.md) | Codex 复核、cs2_video 准入范围偏离与动态幅度衰减定位 |
+| [vqvae-next-investigation-overview.md](cooperate/vqvae-next-investigation-overview.md) | 下一轮调查顺序：训练准入、动态损失分解、动态监督及方差/频谱约束 |
+| [vqvae-next-investigation-findings.md](cooperate/vqvae-next-investigation-findings.md) | 下一轮首批交付：准入清单、两阶段消费链、诊断样本及动态分解设计 |
+| [vqvae-next-investigation-review.md](cooperate/vqvae-next-investigation-review.md) | 准入清单独立复核与汇总、上下文覆盖率校正及下一步设计修订 |
+| [vqvae-next-investigation-findings.md](cooperate/vqvae-next-investigation-findings.md) | 批次一交付：准入规则与独立清单、消费链入口审计与对账、② 动态损失分解设计 |
 
 ### archive/
 
@@ -109,6 +135,7 @@ docs/
 
 - **新增实现计划**放 `plans/`，命名 `<主题>-plan.md`（kebab-case）；状态用文档头部的「状态：」标注，已完成的不删除。
 - **新增调研/评估**放 `reports/`，命名 `<主题>.md`。
+- **跨智能体任务与交接**放 `cooperate/`；正式实验结论仍归档到 `reports/`。
 - **架构决策**追加到 `architecture/ADR.md`，不新建零散文件。
 - **文档内链接**统一使用相对路径（如 `../architecture/ModelConstruction.md`），不要写 `docs/xxx.md`。
 - **代码/配置中的引用**统一使用仓库根相对路径（如 `docs/plans/training-scripts-plan.md`）。

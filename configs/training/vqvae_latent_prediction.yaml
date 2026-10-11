@@ -1,0 +1,17 @@
+defaults:
+  - vqvae_code_regularization
+  - _self_
+
+vqvae_predictability:
+  root: outputs/vqvae_latent_prediction_round1
+  latent_control:
+    feature_root: outputs/vqvae_audio_context_round1
+    comparison_root: outputs/vqvae_code_regularization_round1
+    target_ranks: [256, 156]
+    target_names: [latent, codebook_vectors]
+    normalization_floor: 0.00001
+    gradient_samples_per_source: 3
+    gradient_checkpoints: [best, final]
+    padding_logit_scale: 5.0
+    review_per_source: 4
+    raw_dir: data/raw

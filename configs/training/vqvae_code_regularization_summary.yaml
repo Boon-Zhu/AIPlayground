@@ -1,0 +1,7 @@
+defaults:
+  - vqvae_code_regularization
+  - _self_
+
+vqvae_predictability:
+  code_control:
+    refinement_root: outputs/vqvae_code_regularization_ce_float64
