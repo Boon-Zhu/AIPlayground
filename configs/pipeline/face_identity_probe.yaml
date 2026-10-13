@@ -1,0 +1,18 @@
+# 多人同框身份求证；不修改生产管线配置。
+source_dir: data/ch-simsv2s/Raw/aqgy5_0027
+output_dir: outputs/face_identity_probe
+clip_names: ["00000", "00001", "00002", "00003", "00004", "00005", "00006", "00007", "00009", "00010"]
+frames_per_clip: 7
+upscale_factor: 2
+montage_columns: 7
+tile_size: 144
+reference_ids: ["00000_0_0", "00002_0_0", "00010_0_0", "00001_0_0", "00001_15_1"]
+reference_labels: [woman_left, man_pink, man_orange, woman_bangs, woman_ponytail]
+evaluation_clip: "00004"
+evaluation_target: woman_left
+evaluation_labels: [man_pink, woman_left, man_pink, man_orange, woman_left, man_orange, woman_left, man_orange, woman_left, man_orange, woman_left, man_orange, woman_left]
+match_threshold: 0.6
+match_margin: 0.1
+tile_count: 3
+tile_width_fraction: 0.5
+dedup_iou: 0.3

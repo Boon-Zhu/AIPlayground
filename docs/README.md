@@ -53,6 +53,10 @@ docs/
 | 查训练准入范围审计与动态损失分解实验设计 | [cooperate/vqvae-next-investigation-findings.md](cooperate/vqvae-next-investigation-findings.md) |
 | 查 cs2_video 来源识别 A/B 实验结论 | [reports/cs2-context-ab-experiment.md](reports/cs2-context-ab-experiment.md) |
 | 查多人同框非最大人脸身份识别求证 | [reports/face-identity-probe.md](reports/face-identity-probe.md) |
+| 查多人同框连续定位、遮挡与硬切跟踪求证 | [reports/face-tracking-probe.md](reports/face-tracking-probe.md) |
+| 查先逐脸切片后身份聚类的实验与遮挡漏切 | [reports/face-tracks-first-probe.md](reports/face-tracks-first-probe.md) |
+| 查影片数据扩容方向讨论与已确认原则 | [reports/film-expansion-discussion.md](reports/film-expansion-discussion.md) |
+| 规划剧本辅助的影片数据扩容 | [plans/film-expansion-plan.md](plans/film-expansion-plan.md) |
 | 给网页端 AI 做来源识别取提示词 | [reports/cs2-source-identify-prompts.md](reports/cs2-source-identify-prompts.md) |
 
 ## 文档清单
@@ -78,6 +82,7 @@ docs/
 | [vqvae-10hz-experiment-plan.md](plans/vqvae-10hz-experiment-plan.md) | 保留 10 Hz 的五组阶段 1 与阶段 2 对照 | 自动实验完成；R1 未改善整片段生成 |
 | [mediapipe-plan.md](plans/mediapipe-plan.md) | 第二批：数据管线 | ✅ 完成 |
 | [video-splitter-plan.md](plans/video-splitter-plan.md) | 第二批：视频切分 | ✅ 完成 |
+| [film-expansion-plan.md](plans/film-expansion-plan.md) | 剧本辅助影片扩容：切片、上下文、质量门与训练整合 | 宏观方向已确认，实现计划待讨论 |
 | [preprocess-plan.md](plans/preprocess-plan.md) | 第二批：preprocess 编排器 | ✅ 完成 |
 | [preprocess-production-run-plan.md](plans/preprocess-production-run-plan.md) | 生产跑批方案（etk + cs2 video） | 进行中 |
 | [preprocess-stage-parallel-plan.md](plans/preprocess-stage-parallel-plan.md) | Preprocess 阶段级并行编排器（双角色并发池，`--mode split`） | ✅ 已实现（标定待接电） |
@@ -96,6 +101,10 @@ docs/
 
 | 文档 | 内容 |
 |------|------|
+| [film-expansion-discussion.md](reports/film-expansion-discussion.md) | 影片扩容 Q1–Q12 已确认方向与边界 |
+| [face-identity-probe.md](reports/face-identity-probe.md) | 多人同框非最大人脸身份识别求证 |
+| [face-tracking-probe.md](reports/face-tracking-probe.md) | 身份引导连续定位、人工遮挡与硬切对照 |
+| [face-tracks-first-probe.md](reports/face-tracks-first-probe.md) | 匿名逐脸切片后身份聚类、遮挡观察及 0.3 阈值对照 |
 | [datasets-survey.md](reports/datasets-survey.md) | v0.1 训练数据候选调研与建议组合 |
 | [real-data-training-eval.md](reports/real-data-training-eval.md) | data/raw 全量盘点与训练就绪度评估 |
 | [training-smoke-validation.md](reports/training-smoke-validation.md) | 本地训练脚本冒烟验证（L0–L3）：抽样、耗时、排除名单、训练注意事项与全量存储估算 |
