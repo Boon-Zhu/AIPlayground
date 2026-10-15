@@ -43,6 +43,8 @@ docs/
 | 查 VQ-VAE 首轮实验结论与后续验证重点 | [reports/vqvae-round1-summary.md](reports/vqvae-round1-summary.md) |
 | 查 VQ-VAE 10 Hz 首轮实验定义与运行情况 | [plans/vqvae-10hz-experiment-plan.md](plans/vqvae-10hz-experiment-plan.md)、[reports/vqvae-10hz-round1.md](reports/vqvae-10hz-round1.md) |
 | 查 B0/R1 位置编码、音频掩码与真值历史依赖对照 | [reports/vqvae-controls-round1.md](reports/vqvae-controls-round1.md) |
+| 查时间坐标、码块位置与局部对齐的架构调查 | [reports/temporal-architecture-investigation.md](reports/temporal-architecture-investigation.md) |
+| 查 CE、码本向量监督与末端解码的证据复核 | [reports/target-supervision-investigation.md](reports/target-supervision-investigation.md) |
 | 查历史基线、训练拐点、编码窗口及媒体契约顺序排查 | [reports/vqvae-investigation-round1.md](reports/vqvae-investigation-round1.md) |
 | 比较相同条件下连续 Blendshape 与离散码的可预测性 | [reports/vqvae-predictability-round1.md](reports/vqvae-predictability-round1.md) |
 | 查音频投影/上下文、容量正则与文本摘要覆盖的后续对照 | [reports/vqvae-audio-context-round1.md](reports/vqvae-audio-context-round1.md) |
@@ -112,6 +114,8 @@ docs/
 | [vqvae-round1-summary.md](reports/vqvae-round1-summary.md) | 10 Hz 首轮实验与顺序排查小结：证据强弱、训练规模前提校正及下一步验证 |
 | [vqvae-10hz-round1.md](reports/vqvae-10hz-round1.md) | 五组阶段 1、B0/R1 阶段 2 结果复核、过拟合与补零边界问题及后续建议 |
 | [vqvae-controls-round1.md](reports/vqvae-controls-round1.md) | 冻结权重对照：位置编码长度敏感性、音频掩码、教师强制历史依赖与时间坐标 |
+| [temporal-architecture-investigation.md](reports/temporal-architecture-investigation.md) | 位置干预原始结果复算、固定窗口反证、时间坐标与局部对齐设计边界 |
+| [target-supervision-investigation.md](reports/target-supervision-investigation.md) | 同 CE 三分支反证、连续向量收益边界、实际梯度与 CodeTalker 监督接口对照 |
 | [vqvae-investigation-round1.md](reports/vqvae-investigation-round1.md) | 高与中高优先级排查：历史基线与线性探针、拐点与条件过拟合、窗口/精度、媒体契约与提取复跑 |
 | [vqvae-predictability-round1.md](reports/vqvae-predictability-round1.md) | 72 个配对预测器：原始/重建 Blendshape 与离散码、动态泛化、条件错配和片段区间 |
 | [vqvae-audio-context-round1.md](reports/vqvae-audio-context-round1.md) | 投影前后与时间上下文对照、容量正则控制、有限动态收益及文本摘要/人物划分审计 |
