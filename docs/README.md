@@ -73,6 +73,8 @@ docs/
 | 文档 | 内容 |
 |------|------|
 | [CodeStandards.md](standards/CodeStandards.md) | 项目代码规范 v1.0 |
+| [RawDataContract.md](standards/RawDataContract.md) | 原始片段共享契约、历史兼容与影片严格交付 |
+| [FilmExpansionOCR.md](standards/FilmExpansionOCR.md) | 影片 OCR 默认入口、并行采样、清理与下游产物契约 |
 
 ### plans/
 
