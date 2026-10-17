@@ -106,7 +106,21 @@ def safe_clips(
         if finish + 1 < len(words):
             end = min(end, words[finish + 1]["start"])
         if end - begin < float(cfg.min_duration):
-            return result, ["too_short"]
+            # 只扩展紧邻当前发言的有界可见范围，不跨邻词或其他已知发言。
+            padding = float(cfg.get("max_context_padding", cfg.clip_padding))
+            earliest = max(visible_start, words[first]["start"] - padding)
+            latest = min(visible_end, words[finish]["end"] + padding)
+            if first:
+                earliest = max(earliest, words[first - 1]["end"])
+            if finish + 1 < len(words):
+                latest = min(latest, words[finish + 1]["start"])
+            required = float(cfg.min_duration) - (end - begin)
+            left = min(max(0.0, begin - earliest), required / 2)
+            right = min(max(0.0, latest - end), required - left)
+            left = min(max(0.0, begin - earliest), required - right)
+            begin, end = begin - left, end + right
+            if end - begin < float(cfg.min_duration) - 1e-6:
+                return result, ["too_short"]
         line = text[words[first]["left"] : words[finish]["right"]].strip()
         # 末尾邻接标点保留，但不引入被舍弃词。
         match = re.match(r"[，。！？；、,.!?;]+", text[words[finish]["right"] :])

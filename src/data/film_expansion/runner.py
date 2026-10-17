@@ -38,7 +38,13 @@ from .audio import (
 from .cutting import aligned_words, manual_clip, safe_clips
 from .doubts import DoubtResolver
 from .export import Publisher, encode
-from .identity import cluster_embeddings, embed_candidate, vote_names
+from .identity import (
+    cluster_embeddings,
+    embed_candidate,
+    load_references,
+    match_references,
+)
+from .joint_alignment import alignment_groups, distribute_alignment
 from .records import (
     IdRegistry,
     digest,
@@ -54,7 +60,14 @@ from .state import StageState
 from .subtitle_cleanup import clean_frame, consensus, learn_band
 from .subtitle_ocr import model_signature as ocr_model_signature
 from .subtitle_ocr import scan_subtitles
-from .tracking import Tracker, crop_for_interval, detect_faces, split_crops
+from .text_llm import cleanup_ocr, semantic_match
+from .tracking import (
+    Tracker,
+    crop_for_interval,
+    detect_faces,
+    selection_candidates,
+    split_crops,
+)
 from .transcription import Transcriber, merge_transcripts
 
 logger = logging.getLogger(__name__)
@@ -203,7 +216,7 @@ class FilmRunner:
                 "retry_strategy",
                 "retry_padding",
             ],
-            "align": [],
+            "align": ["joint_alignment_gap", "asr_limit"],
             "track": [
                 "visual_padding",
                 "dedup_iou",
@@ -224,6 +237,8 @@ class FilmRunner:
                 "max_split_depth",
             ],
             "identify": [
+                "reference_threshold",
+                "reference_margin",
                 "cluster_threshold",
                 "max_matrix_bytes",
                 "naming_threshold",
@@ -232,6 +247,11 @@ class FilmRunner:
                 "naming_sample_min",
             ],
             "select": [
+                "visual_join_tolerance",
+                "crop_padding",
+                "crop_padding_fallbacks",
+                "max_context_padding",
+                "allow_unreviewed_drafts",
                 "min_duration",
                 "max_duration",
                 "encoding_margin",
@@ -241,12 +261,17 @@ class FilmRunner:
                 "continuity_pause",
             ],
             "annotate": [
+                "crop_padding",
+                "crop_padding_fallbacks",
+                "allow_unreviewed_drafts",
                 "annotation_prompt_version",
                 "annotation_max_tokens",
                 "annotation_temperature",
                 "neighbor_span",
                 "full_clip_review",
                 "clip_sample_stride",
+                "script_dialogue_fallback",
+                "annotation_max_input_chars",
             ],
             "export": [
                 "min_duration",
@@ -270,6 +295,7 @@ class FilmRunner:
                     ocr=OmegaConf.to_container(self.cfg.ocr, resolve=True),
                     ranges=source["processing_ranges"],
                 )
+                value["text_llm"] = self.text_llm_signature()
                 return value
             if kind != "asr":
                 raise ValueError(f"无效 transcription_source：{kind}")
@@ -279,6 +305,7 @@ class FilmRunner:
                 ranges=source["processing_ranges"],
             )
         elif stage == "match":
+            value["text_llm"] = self.text_llm_signature()
             value["subtitle_roi"] = self.manifest.get("subtitle_roi")
             value["retry_model"] = (
                 self.model_signature(
@@ -318,6 +345,17 @@ class FilmRunner:
                 ),
             )
         elif stage == "identify":
+            value["references"] = [
+                {
+                    **r,
+                    "files": {
+                        key: file_digest(Path(r[key]))
+                        for key in ("image_path", "embedding_path")
+                        if r.get(key)
+                    },
+                }
+                for r in self.manifest.get("face_references", [])
+            ]
             value.update(
                 candidates=self.load("candidates/visual.json"),
                 timeline=self.load("alignment/timeline.json"),
@@ -339,6 +377,7 @@ class FilmRunner:
             value.update(
                 script=source["script_sha256"],
                 clips=self.load("candidates/clips.json"),
+                visual=self.load("candidates/selection_visual.json"),
                 timeline=self.load("alignment/timeline.json"),
                 llm=OmegaConf.to_container(
                     self.pipeline.context_generate, resolve=True
@@ -365,6 +404,32 @@ class FilmRunner:
                     for r in current["clips"]
                 }
         return value
+
+    def text_llm_signature(self) -> dict[str, Any]:
+        """文本核对配置和提示词变化使阶段缓存失效。"""
+        return {
+            "settings": OmegaConf.to_container(self.cfg.text_llm, resolve=True),
+            "llm": OmegaConf.to_container(self.pipeline.context_generate, resolve=True),
+            **self.configuration(
+                [
+                    "annotation_prompt_version",
+                    "annotation_temperature",
+                    "annotation_max_input_chars",
+                ]
+            ),
+        }
+
+    def text_annotator(self) -> Annotator:
+        """共用后端及证据缓存，文本核对使用独立的输出预算。"""
+        cfg = cast(
+            DictConfig,
+            OmegaConf.merge(
+                self.pipeline.context_generate,
+                self.cfg,
+                {"annotation_max_tokens": int(self.cfg.text_llm.max_tokens)},
+            ),
+        )
+        return Annotator(self.root, cfg)
 
     def run_stage(self, stage: str) -> None:
         """缓存命中跳过；异常登记后传播，不静默标为成功。"""
@@ -464,7 +529,7 @@ class FilmRunner:
         return [
             self.save("source.json", source),
             self.save("script/parsed.json", [asdict(line) for line in lines]),
-            self.save("script/scenes.json", scene_blocks(self.script)[1]),
+            self.save("script/scenes.json", scene_blocks(self.script)[0]),
         ]
 
     def transcribe(self) -> list[Path]:
@@ -686,7 +751,9 @@ class FilmRunner:
                     "time_scope": "subtitle_display_search_window",
                 }
             )
+        raw_rows = copy.deepcopy(rows)
         paths = [
+            self.save("transcripts/ocr/rule_merged.json", raw_rows),
             self.save("transcripts/segments.json", samples),
             self.save("transcripts/merged.json", rows),
             self.save(
@@ -709,6 +776,8 @@ class FilmRunner:
         merged = self.load("transcripts/merged.json")
         fragments = []
         for row in merged:
+            if row.get("status") == "excluded":
+                continue
             # 标点不是声学边界，也不能证明换人。没有逐句定位时保留整个计算段。
             parts = list(
                 re.finditer(r"[^。！？!?；;\n]+[。！？!?；;]?", row.get("text", ""))
@@ -727,6 +796,46 @@ class FilmRunner:
             )
         lines = [ScriptLine(**r) for r in self.load("script/parsed.json")]
         matched = match_lines(fragments, lines, self.cfg)
+        rules_path = self.save("script/rule_matches.json", copy.deepcopy(matched))
+        if self.cfg.text_llm.script_match:
+            matched = semantic_match(
+                matched,
+                lines,
+                self.load("script/scenes.json"),
+                self.text_annotator(),
+                self.cfg.text_llm,
+                self.root,
+            )
+        cleanup_paths = []
+        if self.cfg.transcription_source == "ocr" and self.cfg.text_llm.ocr_cleanup:
+            before_text = [r["text"] for r in matched]
+            matched = cleanup_ocr(
+                matched,
+                self.text_annotator(),
+                self.cfg.text_llm,
+                self.root,
+                self.load("script/scenes.json"),
+            )
+            cleanup_paths.append(self.root / "transcripts/ocr/llm_review.json")
+            if (
+                before_text != [r["text"] for r in matched]
+                and self.cfg.text_llm.script_match
+            ):
+                cleanup_paths.append(
+                    self.save(
+                        "script/semantic_initial_review.json",
+                        self.load("script/semantic_review.json"),
+                    )
+                )
+                matched = semantic_match(
+                    matched,
+                    lines,
+                    self.load("script/scenes.json"),
+                    self.text_annotator(),
+                    self.cfg.text_llm,
+                    self.root,
+                )
+        self.save("script/cleaned_ocr.json", matched)
         records = {}
         timeline = []
         resolver = DoubtResolver(
@@ -737,6 +846,9 @@ class FilmRunner:
             self.cfg,
         )
         for row in matched:
+            if row.get("status") == "excluded":
+                timeline.append(row)
+                continue
             if row.get("doubts") and not row.get("error"):
                 try:
                     strategies = (
@@ -851,63 +963,76 @@ class FilmRunner:
                 "end": 0.0,
             },
         )
-        return [self.save("script/timeline.json", timeline), path]
+        paths = [
+            self.save("script/timeline.json", timeline),
+            self.root / "script/cleaned_ocr.json",
+            rules_path,
+            path,
+            *cleanup_paths,
+        ]
+        if self.cfg.text_llm.script_match:
+            paths.append(self.root / "script/semantic_review.json")
+        return paths
 
     def align(self) -> list[Path]:
         """给定最终文本对齐，保留原片坐标，不混用转写时间。"""
         rows = self.load("script/timeline.json")
         aligner = ASRAligner(self.pipeline.asr_align)
-        for row in rows:
-            if row["status"] != "ready":
-                continue
+        groups = alignment_groups(rows, self.cfg)
+        reports = []
+        for group in groups:
+            start = min(row["start"] for row in group)
+            end = max(row["end"] for row in group)
+            text = "".join(row["text"] for row in group)
             signature = digest(
                 [
-                    row["text"],
-                    row["start"],
-                    row["end"],
+                    "joint-v1",
+                    text,
+                    start,
+                    end,
                     self.inputs("align")["model"],
                     OmegaConf.to_container(self.pipeline.asr_align, resolve=True),
                 ]
             )
-            cache = self.root / "alignment" / "cache" / f"{signature}.json"
+            cache = self.root / "alignment/cache" / f"{signature}.json"
+            report = {
+                "utterance_ids": [r["id"] for r in group],
+                "start": start,
+                "end": end,
+                "text": text,
+            }
             try:
                 if cache.exists():
-                    row["alignment"] = read_json(cache)
-                    continue
-                wav = self.root / "audio" / f"{row['id']}.wav"
-                extract_audio(
-                    self.source,
-                    wav,
-                    start=row["start"],
-                    end=row["end"],
-                    sample_rate=int(self.cfg.sample_rate),
-                    timeout=float(self.cfg.media_timeout),
-                    tolerance=float(self.cfg.audio_extract_tolerance),
-                )
-                aligner._ensure_model_loaded()
-                result = aligner.align(wav, row["text"])
-                if not result:
-                    raise ValueError("对齐器没有有效结果")
-                row["alignment"] = [
-                    {
-                        **word,
-                        "start": float(str(word["start"])) + row["start"],
-                        "end": float(str(word["end"])) + row["start"],
-                    }
-                    for word in result
-                ]
-                if any(
-                    w["start"] < row["start"] or w["end"] > row["end"]
-                    for w in row["alignment"]
-                ):
-                    raise ValueError("对齐越过输入范围")
-                write_json(cache, row["alignment"])
+                    result = read_json(cache)
+                else:
+                    wav = self.root / "audio" / f"joint_{signature}.wav"
+                    extract_audio(
+                        self.source,
+                        wav,
+                        start=start,
+                        end=end,
+                        sample_rate=int(self.cfg.sample_rate),
+                        timeout=float(self.cfg.media_timeout),
+                        tolerance=float(self.cfg.audio_extract_tolerance),
+                    )
+                    aligner._ensure_model_loaded()
+                    result = aligner.align(wav, text)
+                    distribute_alignment(group, result, start, end)
+                    write_json(cache, result)
+                distribute_alignment(group, result, start, end)
+                report["status"] = "aligned"
             except RuntimeError:
                 raise
             except Exception as exc:
-                row.update(status="pending", alignment_error=str(exc))
+                for row in group:
+                    row.update(status="pending", alignment_error=str(exc))
+                report.update(status="pending", error=str(exc))
+            reports.append(report)
         del aligner
-        return [self.save("alignment/timeline.json", rows)]
+        return [
+            self.save("alignment/timeline.json", rows),
+            self.save("alignment/groups.json", reports),
+        ]
 
     def visual_ranges(self) -> list[list[float]]:
         """只按相关范围依赖视觉缓存；不跨未处理区间关联。"""
@@ -998,7 +1123,6 @@ class FilmRunner:
     def identify(self) -> list[Path]:
         """缓存嵌入，自动命名后生成抽查批次与疑问簇模板。"""
         candidates = self.load("candidates/visual.json")
-        timeline = self.load("alignment/timeline.json")
         embedded = []
         vectors = []
         face_cfg = self.pipeline.face_cluster
@@ -1010,6 +1134,9 @@ class FilmRunner:
         )
         session = create_embedding_session(face_cfg)
         with create_landmarker(face_cfg) as detector:
+            reference_vectors, reference_names, reference_evidence = load_references(
+                self.manifest.get("face_references", []), detector, session, face_cfg
+            )
             for row in candidates:
                 if row["status"] != "usable":
                     continue
@@ -1065,45 +1192,22 @@ class FilmRunner:
             threshold=float(self.cfg.cluster_threshold),
             max_matrix_bytes=int(self.cfg.max_matrix_bytes),
         )
-        evidence = []
         clusters: dict[int, dict[str, Any]] = {}
         for row, label in zip(embedded, labels, strict=True):
             row["cluster"] = label
             clusters.setdefault(label, {"candidates": []})["candidates"].append(
                 row["id"]
             )
-            relevant = [
-                u
-                for u in timeline
-                if u["status"] == "ready"
-                and u.get("alignment")
-                and u["alignment"][-1]["end"] > row["start"]
-                and u["alignment"][0]["start"] < row["end"]
-            ]
-            single = all(len(f["frame"]["faces"]) == 1 for f in row["frames"])
-            for utterance in relevant:
-                reliable = (
-                    not utterance.get("doubts")
-                    and len({u["speaker"] for u in relevant}) == 1
-                )
-                evidence.append(
-                    {
-                        "candidate_id": row["id"],
-                        "utterance_id": utterance["parent_utterance"],
-                        "cluster": label,
-                        "speaker": utterance["speaker"],
-                        "score": utterance["score"],
-                        "doubts": utterance.get("doubts", []),
-                        "original_single_face": single,
-                        "speaking_verified": reliable,
-                        "basis": "script_alignment_single_detected_face_requires_sampling",
-                    }
-                )
-        names, diagnostics = vote_names(
-            evidence,
-            self.cfg,
-            sorted({r["speaker"] for r in timeline if r.get("speaker")}),
+        names, diagnostics = match_references(
+            np.asarray(vectors), labels, reference_vectors, reference_names, self.cfg
         )
+        for label, detail in diagnostics.items():
+            for member in detail["members"]:
+                row = embedded[member["vector_index"]]
+                row["reference_name"] = (
+                    member["reference_name"] if not detail["conflict"] else ""
+                )
+                row["reference_scores"] = member["scores"]
         records = {}
         for label, cluster in clusters.items():
             key = self.ids.get("cluster", sorted(cluster["candidates"]))
@@ -1111,7 +1215,7 @@ class FilmRunner:
                 id=key,
                 auto_name=names.get(label, ""),
                 diagnostics=diagnostics.get(str(label), {}),
-                evidence=[e for e in evidence if e["cluster"] == label],
+                evidence=reference_evidence,
             )
             representative = max(
                 (r for r in embedded if r["cluster"] == label),
@@ -1223,6 +1327,7 @@ class FilmRunner:
                 "faces/identity.json",
                 {
                     "candidates": candidates,
+                    "references": reference_evidence,
                     "clusters": clusters,
                     "sample": sample,
                     "batch_status": batch.get("status", "pending"),
@@ -1266,7 +1371,16 @@ class FilmRunner:
                         "alignment": list(row["alignment"]),
                     }
                 )
-        candidates = self.load("faces/identity.json")["candidates"]
+        candidates = selection_candidates(
+            self.load("faces/identity.json")["candidates"], self.cfg
+        )
+        for candidate in candidates:
+            if candidate.get("source_candidate_ids"):
+                candidate["id"] = self.ids.get(
+                    "candidate",
+                    ["selection-continuity-v1", candidate["source_candidate_ids"]],
+                )
+        selection_path = self.save("candidates/selection_visual.json", candidates)
         clips, pending, records = [], [], {}
         cfg = cast(
             DictConfig,
@@ -1279,6 +1393,15 @@ class FilmRunner:
             ),
         )
         for candidate in candidates:
+            if (
+                self.cfg.allow_unreviewed_drafts
+                and not candidate.get("character_name")
+                and candidate.get("cluster") is not None
+            ):
+                candidate = {
+                    **candidate,
+                    "character_name": candidate.get("reference_name", ""),
+                }
             if (
                 candidate.get("character_name")
                 not in self.manifest["selected_characters"]
@@ -1357,7 +1480,11 @@ class FilmRunner:
                                 ),
                                 "word_start": usable[0],
                                 "word_end": usable[-1],
-                                "text": row["text"],
+                                "text": row["text"][
+                                    words[usable[0]]["left"] : words[usable[-1]][
+                                        "right"
+                                    ]
+                                ],
                             }
                         ]
                     for ordinal, proposed in enumerate(specs):
@@ -1381,6 +1508,9 @@ class FilmRunner:
                                 "notes": "",
                             },
                         }
+                        preview = self.root / "review" / "cuts" / key / digest(record)
+                        record["preview"] = str(preview)
+                        record["preview_scope"] = "proposed_clip"
                         records[key] = record
                         decision = self.reviews.decision("cut", key, record)
                         if decision.get("status") == "rejected":
@@ -1404,25 +1534,32 @@ class FilmRunner:
                                     "reasons": reasons or ["human_pending"],
                                 }
                             )
-                            preview = self.root / "review" / "cuts" / digest(record)
-                            preview_spec = {
-                                "start": low,
-                                "end": high,
-                                "crop_box": candidate["crop_box"],
-                            }
-                            if high > low and not (preview / "original.mp4").exists():
+                            preview_spec = {**proposed}
+                            if not (preview / f"{key}_original.mp4").exists():
                                 encode(
                                     self.source,
-                                    preview / "original.mp4",
+                                    preview / f"{key}_original.mp4",
                                     preview_spec,
                                     self.cfg,
                                     crop=False,
                                 )
-                                encode(
-                                    self.source,
-                                    preview / "crop.mp4",
-                                    preview_spec,
+                            try:
+                                preview_spec["crop_box"] = crop_for_interval(
+                                    candidate,
+                                    proposed["start"],
+                                    proposed["end"],
                                     self.cfg,
+                                )
+                                if not (preview / f"{key}.mp4").exists():
+                                    encode(
+                                        self.source,
+                                        preview / f"{key}.mp4",
+                                        preview_spec,
+                                        self.cfg,
+                                    )
+                            except ValueError as exc:
+                                write_json(
+                                    preview / "crop_error.json", {"error": str(exc)}
                                 )
                             continue
                         clips.append(
@@ -1459,6 +1596,7 @@ class FilmRunner:
             "cut", records, {"start": 0.0, "end": 0.0, "notes": ""}
         )
         return [
+            selection_path,
             self.save("candidates/clips.json", clips),
             self.save("candidates/pending.json", pending),
             template,
@@ -1468,7 +1606,7 @@ class FilmRunner:
         """context 初稿和带音轨预览；人工覆盖仍重新校验文本及媒体。"""
         clips = self.load("candidates/clips.json")
         timeline = self.load("alignment/timeline.json")
-        visual = {r["id"]: r for r in self.load("candidates/visual.json")}
+        visual = {r["id"]: r for r in self.load("candidates/selection_visual.json")}
         llm_cfg = cast(
             DictConfig, OmegaConf.merge(self.pipeline.context_generate, self.cfg)
         )
@@ -1488,7 +1626,10 @@ class FilmRunner:
             clip = {**original}
             try:
                 context = annotator.context(
-                    clip, timeline, self.load("script/scenes.json")
+                    clip,
+                    timeline,
+                    self.load("script/scenes.json"),
+                    self.load("script/parsed.json"),
                 )
                 record = {
                     "clip": original,
@@ -1503,6 +1644,14 @@ class FilmRunner:
                         "notes": "",
                     },
                 }
+                preview = (
+                    self.root
+                    / "review"
+                    / "clips"
+                    / clip["id"]
+                    / digest({"clip": original, "context": context})
+                )
+                record["preview"] = str(preview)
                 records[clip["id"]] = record
                 manual = self.reviews.decision("clip", clip["id"], record)
                 if manual.get("status") == "approved":
@@ -1531,6 +1680,9 @@ class FilmRunner:
                         and batch.get("status") == "approved"
                         else "pending"
                     )
+                if clip.get("naming_status") == "pending":
+                    clip["status"] = "pending"
+                    clip["draft_reason"] = "角色命名未经人工确认，隔离预览不可发布"
                 issues = validate_context_payload(
                     context, expected_line=clip["text"], require_dialogue=False
                 )
@@ -1540,21 +1692,28 @@ class FilmRunner:
                     visual[clip["candidate_id"]], clip["start"], clip["end"], self.cfg
                 )
                 clip["context"] = context
-                preview = (
-                    self.root
-                    / "review"
-                    / "clips"
-                    / digest({"clip": clip, "context": context})
-                )
-                if not (preview / "crop.mp4").exists():
+                media_signature = digest({"clip": clip, "context": context})
+                metadata = preview / "media_signature.json"
+                if not metadata.exists() or read_json(metadata) != media_signature:
                     encode(
                         self.source,
-                        preview / "original.mp4",
+                        preview / f"{clip['id']}_original.mp4",
                         clip,
                         self.cfg,
                         crop=False,
                     )
-                    encode(self.source, preview / "crop.mp4", clip, self.cfg)
+                    encode(self.source, preview / f"{clip['id']}.mp4", clip, self.cfg)
+                    extract_audio(
+                        self.source,
+                        preview / f"{clip['id']}.wav",
+                        start=clip["start"],
+                        end=clip["end"],
+                        sample_rate=int(self.cfg.sample_rate),
+                        timeout=float(self.cfg.media_timeout),
+                        tolerance=float(self.cfg.audio_extract_tolerance),
+                    )
+                    write_json(metadata, media_signature)
+                write_json(preview / "context.json", context)
                 clip["preview"] = str(preview)
                 output.append(clip)
             except AnnotationConfigurationError:

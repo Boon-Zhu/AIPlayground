@@ -88,6 +88,23 @@ class ReviewStore:
                         "",
                     ]
                 )
+            if (
+                record.get("source", {}).get("time_scope")
+                == "subtitle_display_search_window"
+            ):
+                lines.extend(
+                    [
+                        "此视频展示字幕附近的音频搜索窗口，可能含邻句或多人；start/end 不是最终切点。发音范围见 alignment/timeline.json。",
+                        "",
+                    ]
+                )
+            if record.get("preview_scope") == "proposed_clip":
+                lines.extend(
+                    [
+                        f"待定预览严格使用推荐范围 {record['proposed']['start']:.3f}～{record['proposed']['end']:.3f} 秒；不代表已批准。",
+                        "",
+                    ]
+                )
             preview = record.get("preview")
             if preview:
                 location = Path(preview)

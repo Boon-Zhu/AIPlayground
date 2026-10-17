@@ -14,17 +14,29 @@ film_expansion:
   clean_confirm: false
   algorithm_version: film-expansion-v1
   stage_versions:
-    prepare: 2
-    transcribe: 5
-    match: 5
-    align: 1
+    prepare: 3
+    transcribe: 7
+    match: 8
+    align: 2
     track: 1
-    identify: 3
-    select: 1
-    annotate: 2
+    identify: 4
+    select: 2
+    annotate: 4
     export: 1
   sample_rate: ${pipeline.asr_align.sample_rate}
   transcription_source: ocr
+  text_llm:
+    ocr_cleanup: true
+    script_match: true
+    batch_size: 16
+    max_gap: 15.0
+    scene_count: 3
+    scene_neighbor_radius: 1
+    anchor_min_chars: 4
+    max_tokens: 4096
+    protected_chars: [不, 没, 未, 别, 无]
+  # 仅供未审核簇名的隔离实验预览；此类片段不能批准或导出。
+  allow_unreviewed_drafts: false
   ocr:
     workers: 4
     threads: 2
@@ -93,13 +105,19 @@ film_expansion:
   scene_difference: 0.18
   min_track_frames: 10
   crop_padding: 0.25
+  crop_padding_fallbacks: [0.15, 0.05]
+  visual_join_tolerance: 0.001
   max_split_depth: 8
+  reference_threshold: 0.3
+  reference_margin: 0.05
+  joint_alignment_gap: 0.5
   cluster_threshold: 0.3
   max_matrix_bytes: 536870912
   min_duration: 1.0
   max_duration: 30.0
   encoding_margin: 0.1
   clip_padding: 0.2
+  max_context_padding: 0.5
   min_pause: 0.06
   pause_rms: 0.02
   crf: 18
@@ -111,7 +129,7 @@ film_expansion:
   cpu_workers: 1
   full_clip_review: true
   clip_sample_stride: 10
-  annotation_max_input_chars: ${pipeline.text_summarize.max_input_chars}
+  annotation_max_input_chars: 48000
   ocr_enabled: false
   ocr_interval: 0.5
   retry_strategy: null
@@ -122,4 +140,5 @@ film_expansion:
   neighbor_span: ${pipeline.context_generate.layer2.neighbor_span}
   annotation_max_tokens: ${pipeline.context_generate.layer2.max_tokens}
   annotation_temperature: ${pipeline.context_generate.layer2.temperature}
-  annotation_prompt_version: film-text-v1
+  annotation_prompt_version: film-script-text-v4
+  script_dialogue_fallback: true

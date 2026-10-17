@@ -198,14 +198,23 @@ def crop_for_interval(
     frames = [r for r in candidate["frames"] if r["end"] > start and r["time"] < end]
     if not frames or start < candidate["start"] or end > candidate["end"]:
         raise ValueError("最终切片超出连续视觉轨迹")
-    box = fixed_crop(frames, float(cfg.crop_padding))
-    if any(
-        j != r["detection_index"] and iou(box, other["bbox"]) > 0
-        for r in frames
-        for j, other in enumerate(r["frame"]["faces"])
-    ):
-        raise ValueError("最终裁剪范围混入其他脸")
-    return box
+    paddings = [
+        float(cfg.crop_padding),
+        *[
+            float(p)
+            for p in cfg.get("crop_padding_fallbacks", [])
+            if 0 <= float(p) < float(cfg.crop_padding)
+        ],
+    ]
+    for padding in paddings:
+        box = fixed_crop(frames, padding)
+        if not any(
+            j != r["detection_index"] and iou(box, other["bbox"]) > 0
+            for r in frames
+            for j, other in enumerate(r["frame"]["faces"])
+        ):
+            return box
+    raise ValueError("最终裁剪范围混入其他脸")
 
 
 def split_crops(
@@ -240,3 +249,56 @@ def split_crops(
     return split_crops(frames[:middle], cfg, depth + 1) + split_crops(
         frames[middle:], cfg, depth + 1
     )
+
+
+def selection_candidates(
+    candidates: list[dict[str, Any]], cfg: DictConfig
+) -> list[dict[str, Any]]:
+    """同一匿名连续轨迹的几何拆分可重组，身份冲突或真实缺帧不跨越。"""
+    tracks: dict[str, list[dict[str, Any]]] = {}
+    result = []
+    for row in candidates:
+        if not row.get("track_id"):
+            result.append(row)
+        else:
+            tracks.setdefault(row["track_id"], []).append(row)
+    for rows in tracks.values():
+        rows.sort(key=lambda row: row["start"])
+        runs: list[list[dict[str, Any]]] = []
+        for row in rows:
+            if not runs or abs(row["start"] - runs[-1][-1]["end"]) > float(
+                cfg.visual_join_tolerance
+            ):
+                runs.append([])
+            runs[-1].append(row)
+        for run in runs:
+            named = [
+                r
+                for r in run
+                if r.get("character_name")
+                or (cfg.allow_unreviewed_drafts and r.get("reference_name"))
+            ]
+            names = {r.get("character_name") or r.get("reference_name") for r in named}
+            if len(run) == 1 or len(names) != 1:
+                result.extend(run)
+                continue
+            frames = sorted(
+                [f for r in run for f in r["frames"]], key=lambda f: f["time"]
+            )
+            name = next(iter(names))
+            result.append(
+                {
+                    **run[0],
+                    "start": frames[0]["time"],
+                    "end": frames[-1]["end"],
+                    "frames": frames,
+                    "status": "usable",
+                    "source_candidate_ids": [r["id"] for r in run],
+                    "character_name": name,
+                    "reference_name": name,
+                    "naming_status": "pending"
+                    if any(r.get("naming_status") == "pending" for r in named)
+                    else named[0]["naming_status"],
+                }
+            )
+    return sorted(result, key=lambda row: row["start"])
