@@ -3,6 +3,8 @@
 状态：用户已整体确认并授权实施；A～D 有首版代码入口，**2026-10-14 的 18 条人工验收未通过，B 的实际台词时间线存在结构性缺陷，不能认为 A～D 的算法效果已经验收完成**。暂停整片试跑与批量生产，先修复计算窗口、当前台词范围与换人边界的混用。见[质量复核与排查](../reports/film-expansion/film-expansion-quality-audit.md)及[首版实现验证报告](../reports/film-expansion/film-expansion-implementation-validation.md)。
 
 2026-10-14 后续：用户要求先运行至宏观节点 I 再检查整体产物。已在隔离目录利用已有人工文本复核与两簇人工角色名恢复，生成 1 个通过媒体及 preprocess 自动检查的完整待复核片段；详见[节点 I 试跑报告](../reports/film-expansion/film-expansion-node-i-trial.md)。尚未批准或发布，也未据此恢复整片/批量生产；后续排查顺序以本次最终产物复核结果为依据。
+
+2026-10-17 状态补充：已在隔离目录完成两轮 122 秒试跑；第二轮改用独立人脸参照与连续字幕联合对齐，用户已确认识别、人脸匹配及两个最终片段无问题。随后修复连续轨迹被几何拆分导致的切片低产出，候选数 2→5。仍未批准片段或发布训练数据，整片与批量生产继续暂停；当前阅读入口与结论台账见[影片扩容系列](../reports/film-expansion/README.md)。
 依据：[宏观方案](film-expansion-plan.md)与[方向讨论](../reports/film-expansion/film-expansion-discussion.md)。
 
 ## 一、交付目标与范围
