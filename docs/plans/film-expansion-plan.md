@@ -1,7 +1,9 @@
 # 剧本辅助的影片数据扩容宏观方案
 
-> 日期：2026-10-12，2026-10-13 核查更新。状态：宏观方向已确认，具体实现计划待讨论；尚未开始生产实现或跑批。
+> 日期：2026-10-12，2026-10-14 状态更新。宏观方向与[实现计划](film-expansion-implementation-plan.md)已确认，首版代码已试跑代表区间；首批 18 条人工验收未通过，暂停整片与批量生产。实际台词定位、换人边界与去重仍待修正验证，见[质量复核报告](../reports/film-expansion/film-expansion-quality-audit.md)。
 > 依据：[方向讨论 Q1–Q12](../reports/film-expansion-discussion.md)、[多人同框身份识别求证](../reports/face-identity-probe.md)、[连续定位求证](../reports/face-tracking-probe.md)及[先切片后聚类实验](../reports/face-tracks-first-probe.md)。本方案不指定代码结构、模型选型、具体阈值或工期。
+>
+> 后续隔离试跑：已按用户要求利用已有人工文本复核与簇名，运行到节点 I，得到 1 个完成媒体核验、context 初稿及 preprocess 的待复核片段；尚未批准或发布。[节点 I 复核入口与结果](../reports/film-expansion/film-expansion-node-i-trial.md)。是否继续排查以及排查顺序，依据完整产物的人工检查结果决定。
 
 ## 一、目标与范围
 

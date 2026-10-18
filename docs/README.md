@@ -55,8 +55,12 @@ docs/
 | 查多人同框非最大人脸身份识别求证 | [reports/face-identity-probe.md](reports/face-identity-probe.md) |
 | 查多人同框连续定位、遮挡与硬切跟踪求证 | [reports/face-tracking-probe.md](reports/face-tracking-probe.md) |
 | 查先逐脸切片后身份聚类的实验与遮挡漏切 | [reports/face-tracks-first-probe.md](reports/face-tracks-first-probe.md) |
+| 查影片扩容实现、真实代表区间与待复核材料 | [reports/film-expansion/film-expansion-implementation-validation.md](reports/film-expansion/film-expansion-implementation-validation.md) |
+| 查影片扩容首批 18 条人工验收缺陷、音频对照与修正边界 | [reports/film-expansion/film-expansion-quality-audit.md](reports/film-expansion/film-expansion-quality-audit.md) |
+| 复核影片扩容运行至节点 I 的完整片段、context 与 preprocess 结果 | [reports/film-expansion/film-expansion-node-i-trial.md](reports/film-expansion/film-expansion-node-i-trial.md) |
 | 查影片数据扩容方向讨论与已确认原则 | [reports/film-expansion-discussion.md](reports/film-expansion-discussion.md) |
 | 规划剧本辅助的影片数据扩容 | [plans/film-expansion-plan.md](plans/film-expansion-plan.md) |
+| 查影片扩容实现阶段、接口、复核与验收 | [plans/film-expansion-implementation-plan.md](plans/film-expansion-implementation-plan.md) |
 | 给网页端 AI 做来源识别取提示词 | [reports/cs2-source-identify-prompts.md](reports/cs2-source-identify-prompts.md) |
 
 ## 文档清单
@@ -84,7 +88,8 @@ docs/
 | [vqvae-10hz-experiment-plan.md](plans/vqvae-10hz-experiment-plan.md) | 保留 10 Hz 的五组阶段 1 与阶段 2 对照 | 自动实验完成；R1 未改善整片段生成 |
 | [mediapipe-plan.md](plans/mediapipe-plan.md) | 第二批：数据管线 | ✅ 完成 |
 | [video-splitter-plan.md](plans/video-splitter-plan.md) | 第二批：视频切分 | ✅ 完成 |
-| [film-expansion-plan.md](plans/film-expansion-plan.md) | 剧本辅助影片扩容：切片、上下文、质量门与训练整合 | 宏观方向已确认，实现计划待讨论 |
+| [film-expansion-plan.md](plans/film-expansion-plan.md) | 剧本辅助影片扩容：切片、上下文、质量门与训练整合 | 宏观方向已确认；首批实现未通过验收，暂停批量生产 |
+| [film-expansion-implementation-plan.md](plans/film-expansion-implementation-plan.md) | 影片扩容实现与 I-1～I-39 决议 | 首版已实现；首批 18 条验收未通过，暂停整片试跑与批量生产 |
 | [preprocess-plan.md](plans/preprocess-plan.md) | 第二批：preprocess 编排器 | ✅ 完成 |
 | [preprocess-production-run-plan.md](plans/preprocess-production-run-plan.md) | 生产跑批方案（etk + cs2 video） | 进行中 |
 | [preprocess-stage-parallel-plan.md](plans/preprocess-stage-parallel-plan.md) | Preprocess 阶段级并行编排器（双角色并发池，`--mode split`） | ✅ 已实现（标定待接电） |
@@ -104,6 +109,9 @@ docs/
 | 文档 | 内容 |
 |------|------|
 | [film-expansion-discussion.md](reports/film-expansion-discussion.md) | 影片扩容 Q1–Q12 已确认方向与边界 |
+| [film-expansion-implementation-validation.md](reports/film-expansion/film-expansion-implementation-validation.md) | 首版实现、合成媒体闭环、真实代表区间与人工复核入口 |
+| [film-expansion-quality-audit.md](reports/film-expansion/film-expansion-quality-audit.md) | 首批 18 条人工验收缺陷、音频对照与修正边界 |
+| [film-expansion-node-i-trial.md](reports/film-expansion/film-expansion-node-i-trial.md) | 运行至节点 I 的完整片段、context 与 preprocess 结果 |
 | [face-identity-probe.md](reports/face-identity-probe.md) | 多人同框非最大人脸身份识别求证 |
 | [face-tracking-probe.md](reports/face-tracking-probe.md) | 身份引导连续定位、人工遮挡与硬切对照 |
 | [face-tracks-first-probe.md](reports/face-tracks-first-probe.md) | 匿名逐脸切片后身份聚类、遮挡观察及 0.3 阈值对照 |
