@@ -46,6 +46,7 @@ docs/
 | 查时间坐标、码块位置与局部对齐的架构调查 | [reports/temporal-architecture-investigation.md](reports/temporal-architecture-investigation.md) |
 | 查 CE、码本向量监督与末端解码的证据复核 | [reports/target-supervision-investigation.md](reports/target-supervision-investigation.md) |
 | 查冻结主模型同历史三分支解码的实测与复核 | [reports/main-model-decoding-investigation.md](reports/main-model-decoding-investigation.md)、[独立复核](reports/main-model-decoding-review.md) |
+| 查固定历史的音频收益与真值前缀续写退化 | [reports/audio-history-investigation.md](reports/audio-history-investigation.md)、[复核记录](reports/audio-history-review.md) |
 | 查历史基线、训练拐点、编码窗口及媒体契约顺序排查 | [reports/vqvae-investigation-round1.md](reports/vqvae-investigation-round1.md) |
 | 比较相同条件下连续 Blendshape 与离散码的可预测性 | [reports/vqvae-predictability-round1.md](reports/vqvae-predictability-round1.md) |
 | 查音频投影/上下文、容量正则与文本摘要覆盖的后续对照 | [reports/vqvae-audio-context-round1.md](reports/vqvae-audio-context-round1.md) |
@@ -119,6 +120,8 @@ docs/
 | [target-supervision-investigation.md](reports/target-supervision-investigation.md) | 同 CE 三分支反证、连续向量收益边界、实际梯度与 CodeTalker 监督接口对照 |
 | [main-model-decoding-investigation.md](reports/main-model-decoding-investigation.md) | 冻结 B0/R1 主模型，同历史三分支末端解码的 45/41 段实测与动态边界 |
 | [main-model-decoding-review.md](reports/main-model-decoding-review.md) | 主模型解码实验的独立实现审查、指标复算与轨迹对账 |
+| [audio-history-investigation.md](reports/audio-history-investigation.md) | 冻结主模型的音频错配与真值前缀续写：条件收益、历史退化及证据边界 |
+| [audio-history-review.md](reports/audio-history-review.md) | 音频与历史诊断的设计/实现独立审查及最终产物核算 |
 | [vqvae-investigation-round1.md](reports/vqvae-investigation-round1.md) | 高与中高优先级排查：历史基线与线性探针、拐点与条件过拟合、窗口/精度、媒体契约与提取复跑 |
 | [vqvae-predictability-round1.md](reports/vqvae-predictability-round1.md) | 72 个配对预测器：原始/重建 Blendshape 与离散码、动态泛化、条件错配和片段区间 |
 | [vqvae-audio-context-round1.md](reports/vqvae-audio-context-round1.md) | 投影前后与时间上下文对照、容量正则控制、有限动态收益及文本摘要/人物划分审计 |
