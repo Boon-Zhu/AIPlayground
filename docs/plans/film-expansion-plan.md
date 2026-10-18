@@ -1,7 +1,7 @@
 # 剧本辅助的影片数据扩容宏观方案
 
 > 日期：2026-10-12，2026-10-14 状态更新。宏观方向与[实现计划](film-expansion-implementation-plan.md)已确认，首版代码已试跑代表区间；首批 18 条人工验收未通过，暂停整片与批量生产。实际台词定位、换人边界与去重仍待修正验证，见[质量复核报告](../reports/film-expansion/film-expansion-quality-audit.md)。
-> 依据：[方向讨论 Q1–Q12](../reports/film-expansion-discussion.md)、[多人同框身份识别求证](../reports/face-identity-probe.md)、[连续定位求证](../reports/face-tracking-probe.md)及[先切片后聚类实验](../reports/face-tracks-first-probe.md)。本方案不指定代码结构、模型选型、具体阈值或工期。
+> 依据：[方向讨论 Q1–Q12](../reports/film-expansion/film-expansion-discussion.md)、[多人同框身份识别求证](../reports/film-expansion/face-identity-probe.md)、[连续定位求证](../reports/film-expansion/face-tracking-probe.md)及[先切片后聚类实验](../reports/film-expansion/face-tracks-first-probe.md)。本方案不指定代码结构、模型选型、具体阈值或工期。
 >
 > 后续隔离试跑：已按用户要求利用已有人工文本复核与簇名，运行到节点 I，得到 1 个完成媒体核验、context 初稿及 preprocess 的待复核片段；尚未批准或发布。[节点 I 复核入口与结果](../reports/film-expansion/film-expansion-node-i-trial.md)。是否继续排查以及排查顺序，依据完整产物的人工检查结果决定。
 
@@ -72,7 +72,7 @@ flowchart TD
 
 ## 六、质量门与复核
 
-2026-10-12 补充职责分工：匿名逐脸定位与单人候选裁剪阶段负责轨迹及切片范围，Blendshape 可用性判断由现有 preprocess 质量门与产物复核承担。沿用整帧 → 裁黑边 → 分块的级联漏检修复，不将首次人脸检测失败直接视为不可用。实验依据见[先切片后聚类报告](../reports/face-tracks-first-probe.md)。
+2026-10-12 补充职责分工：匿名逐脸定位与单人候选裁剪阶段负责轨迹及切片范围，Blendshape 可用性判断由现有 preprocess 质量门与产物复核承担。沿用整帧 → 裁黑边 → 分块的级联漏检修复，不将首次人脸检测失败直接视为不可用。实验依据见[先切片后聚类报告](../reports/film-expansion/face-tracks-first-probe.md)。
 
 先排除明显不合格区间，再通过实际处理产物判断是否可用。音乐、清晰侧脸和小脸允许尝试处理；最终要确认语音无明显失真或其他人声干扰，当前台词一致，Blendshape 连续且与目标表演对应可靠。
 
