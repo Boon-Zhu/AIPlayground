@@ -71,9 +71,6 @@ USAGE_VERIFY_FILENAME = "usage_verify.json"
 
 # CONTEXT.md 术语：当前台词 / 对话上下文 / 角色概述
 CONTEXT_FIELDS = ("current_line", "dialogue_context", "character_overview")
-CHARACTER_OVERVIEW_FIELDS = ("name", "traits", "current_emotion")
-#: 可选字段（2026-09-23）：场次情节概述，供确定性摘要拼入语境字段。
-CHARACTER_OVERVIEW_OPTIONAL_FIELDS = ("scene_summary",)
 
 CATEGORY_FILM_OR_TV = "film_or_tv"
 CATEGORY_VARIETY = "variety"
@@ -785,69 +782,13 @@ def render_provenance_markdown(record: dict[str, Any]) -> str:
 
 
 def validate_context(payload: Any, *, expected_line: str | None = None) -> list[str]:
-    """校验 context.json 是否符合 preprocess-plan §4.1 契约。
+    """共享完整 context 校验，保持既有生成入口的错误列表接口。"""
+    from src.data.contracts import validate_context_payload
 
-    Returns:
-        错误信息列表；空列表表示通过。
-    """
-    errors: list[str] = []
-    if not isinstance(payload, dict):
-        return ["顶层必须是 JSON 对象"]
-
-    for field in CONTEXT_FIELDS:
-        if field not in payload:
-            errors.append(f"缺少字段: {field}")
-    if errors:
-        return errors
-
-    current_line = payload["current_line"]
-    if not isinstance(current_line, str) or not current_line.strip():
-        errors.append("current_line 必须是非空字符串")
-    elif expected_line is not None and current_line != expected_line:
-        errors.append("current_line 与 transcript.txt 不一致")
-
-    dialogue_context = payload["dialogue_context"]
-    if not isinstance(dialogue_context, str):
-        errors.append("dialogue_context 必须是字符串")
-    elif not dialogue_context.strip():
-        errors.append("dialogue_context 不能为空")
-
-    overview = payload["character_overview"]
-    if not isinstance(overview, dict):
-        errors.append("character_overview 必须是嵌套对象（不是 JSON 字符串）")
-        return errors
-
-    extra = (
-        set(overview)
-        - set(CHARACTER_OVERVIEW_FIELDS)
-        - set(CHARACTER_OVERVIEW_OPTIONAL_FIELDS)
-    )
-    if extra:
-        errors.append(f"character_overview 含多余字段: {sorted(extra)}")
-    for field in CHARACTER_OVERVIEW_FIELDS:
-        if field not in overview:
-            errors.append(f"character_overview 缺少字段: {field}")
-
-    if "scene_summary" in overview:
-        scene_summary = overview["scene_summary"]
-        if not isinstance(scene_summary, str) or not scene_summary.strip():
-            errors.append("character_overview.scene_summary 若存在必须是非空字符串")
-
-    name = overview.get("name")
-    if not isinstance(name, str) or not name.strip():
-        errors.append("character_overview.name 必须是非空字符串")
-
-    traits = overview.get("traits")
-    if not isinstance(traits, list) or not traits:
-        errors.append("character_overview.traits 必须是非空字符串列表")
-    elif not all(isinstance(item, str) and item.strip() for item in traits):
-        errors.append("character_overview.traits 元素必须是非空字符串")
-
-    emotion = overview.get("current_emotion")
-    if not isinstance(emotion, str) or not emotion.strip():
-        errors.append("character_overview.current_emotion 必须是非空字符串")
-
-    return errors
+    return [
+        issue.message
+        for issue in validate_context_payload(payload, expected_line=expected_line)
+    ]
 
 
 def assemble_context(llm_output: dict[str, Any], current_line: str) -> dict[str, Any]:
