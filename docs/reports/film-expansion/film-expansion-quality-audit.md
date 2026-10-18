@@ -38,7 +38,7 @@
 命令（GPU 在沙箱外运行，离线加载现有权重）：
 
 ```bash
-.venv/bin/python -m scripts.probe_film_asr selected_model=small \
+.venv/bin/python -m scripts.experiments.film_expansion.probe_film_asr selected_model=small \
   max_new_tokens=1024 refresh_audio=true \
   output_dir=outputs/film_expansion/quality_audit_20261014/asr_context
 ```
