@@ -1,0 +1,30 @@
+source: data/film_expansion/烈日灼心.mp4
+output_dir: outputs/subtitle_scan_probe
+dependency_dir: /tmp/film_ocr_probe_deps
+roi: [0.12, 0.80, 0.88, 0.96]
+windows:
+  - start: 600
+    duration: 10
+    expected: [没见人啊, 你们都协警吧, 伊谷春, 新来的警长]
+  - start: 1200
+    duration: 10
+    expected: [拣点废铜烂铁, 同伙呢, 就你一个人, 说话]
+  - start: 1800
+    duration: 10
+    expected: [同性恋会强奸女孩吗]
+  - start: 2400
+    duration: 10
+    expected: [宿安水库凶杀案, 西陇市宿安县宿安水库灭门悬案]
+fixed_interval: 0.5
+change_thresholds: [0.01, 0.025, 0.05]
+change_size: [320, 32]
+change_max_interval: 2.0
+ocr_limit_side_len: 960
+ocr_threads: 2
+text_match_ratio: 0.8
+event_match_ratio: 0.85
+event_gap: 2.1
+review_width: 640
+review_height: 80
+review_columns: 2
+analysis_only: false
