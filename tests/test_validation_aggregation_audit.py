@@ -135,15 +135,16 @@ def _loss(records: dict[str, object], key: str) -> float:
     return metrics["loss"]
 
 
-def test_reproduces_batch_dependent_checkpoint_ranking(
+def test_fixed_prediction_uses_global_valid_code_average(
     records: dict[str, object],
 ) -> None:
-    """当前反例：固定预测、固定样本，仅批次大小/顺序令候选优劣翻转。"""
-    assert _loss(records, "grouped_A_batch1") == pytest.approx(1.05)
-    assert _loss(records, "grouped_A_batch4") == pytest.approx(18 / 66)
-    assert _loss(records, "grouped_A_batch1") > _loss(records, "grouped_B_batch1")
-    assert _loss(records, "grouped_A_batch4") < _loss(records, "grouped_B_batch4")
-    assert _loss(records, "grouped_A_batch2") == pytest.approx(1.05)
+    """固定预测的 CE 按全部有效码平均，候选关系不随批次划分翻转。"""
+    for batch_size in [1, 2, 4]:
+        assert _loss(records, f"grouped_A_batch{batch_size}") == pytest.approx(18 / 66)
+        assert _loss(records, f"grouped_B_batch{batch_size}") == pytest.approx(0.8)
+        assert _loss(records, f"grouped_A_batch{batch_size}") < _loss(
+            records, f"grouped_B_batch{batch_size}"
+        )
     assert _loss(records, "mixed_A_batch2") == pytest.approx(18 / 66)
 
 
@@ -157,14 +158,10 @@ def test_equal_valid_lengths_remove_aggregation_difference(
         )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="已复现：evaluate 将有效位置均值按批次样本数聚合，诊断轮未修复",
-)
 def test_validation_loss_should_not_depend_on_batch_partition(
     records: dict[str, object],
 ) -> None:
-    """期望契约；--runxfail 可直接得到当前实现的失败信号。"""
+    """同一固定预测的验证 loss 不受 batch 划分或样本顺序影响。"""
     assert _loss(records, "grouped_A_batch1") == pytest.approx(
         _loss(records, "grouped_A_batch4")
     )

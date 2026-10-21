@@ -315,27 +315,51 @@ def evaluate(
     device: torch.device,
     cfg: DictConfig,
 ) -> dict[str, float]:
-    """阶段 2 验证：teacher-forced 解码 3 指标 + 码准确率 + 加权总 loss（T-3）。"""
+    """阶段 2 验证：按全局有效位置聚合 3 指标、码准确率与加权总 loss（T-3）。"""
     n = len(val_dataset)
     if n == 0:
         return {}
     model.eval()
     tcfg = cfg.training.transformer
     batch_size = int(tcfg.batch_size)
-    sums: dict[str, float] = {
-        "loss": 0.0,
+    numerators: dict[str, float] = {
+        "ce": 0.0,
         "mse": 0.0,
         "mae": 0.0,
+        "velocity_consistency": 0.0,
         "velocity_mae": 0.0,
-        "code_acc": 0.0,
+        "correct_codes": 0.0,
     }
-    count = 0
+    denominators: dict[str, int] = {
+        "ce": 0,
+        "mse": 0,
+        "mae": 0,
+        "velocity_consistency": 0,
+        "velocity_mae": 0,
+        "correct_codes": 0,
+    }
     with torch.no_grad():
         for start in range(0, n, batch_size):
             idxs = list(range(start, min(start + batch_size, n)))
             batch = _move_batch(
                 multimodal_collate([val_dataset[j] for j in idxs]), device
             )
+
+            code_mask = (
+                torch.arange(batch["codes"].shape[1], device=device)[None, :]
+                < batch["valid_codes"].to(device)[:, None]
+            )
+            frame_mask = (
+                torch.arange(batch["blendshape"].shape[1], device=device)[None, :]
+                < batch["valid_frames"].to(device)[:, None]
+            )
+            pair_mask = frame_mask[:, 1:] & frame_mask[:, :-1]
+            code_positions = int(code_mask.sum().item())
+            frame_positions = int(frame_mask.sum().item())
+            frame_pairs = int(pair_mask.sum().item())
+            if code_positions == 0 and frame_positions == 0:
+                continue
+
             out = model.forward(
                 batch["audio_features"],
                 batch["text"],
@@ -343,32 +367,65 @@ def evaluate(
                 batch["codes"],
                 batch["memory_mask"],
             )
-            ce = cross_entropy_loss(
-                out["logits"], batch["codes"], batch["valid_codes"]
-            )["ce"]
-            vel = velocity_consistency_loss(
-                out["logits"],
-                batch["blendshape"],
-                batch["valid_frames"],
-                model.vqvae,
-                float(tcfg.softmax_temperature),
-            )["velocity_consistency"]
-            loss = (
-                tcfg.loss_weights.ce * ce + tcfg.loss_weights.velocity_consistency * vel
-            )
+            n_channels = int(batch["blendshape"].shape[-1])
 
-            pred = model.decode_codes(out["logits"].argmax(dim=-1))
-            metrics = compute_blendshape_metrics(
-                pred, batch["blendshape"], batch["valid_frames"]
-            )
-            acc = code_accuracy(out["logits"], batch["codes"], batch["valid_codes"])
-            sums["loss"] += float(loss.item()) * len(idxs)
-            sums["mse"] += metrics["mse"] * len(idxs)
-            sums["mae"] += metrics["mae"] * len(idxs)
-            sums["velocity_mae"] += metrics["velocity_mae"] * len(idxs)
-            sums["code_acc"] += acc * len(idxs)
-            count += len(idxs)
-    return {key: value / max(count, 1) for key, value in sums.items()}
+            if code_positions > 0:
+                ce = cross_entropy_loss(
+                    out["logits"], batch["codes"], batch["valid_codes"]
+                )["ce"]
+                numerators["ce"] += float(ce.item()) * code_positions
+                denominators["ce"] += code_positions
+                acc = code_accuracy(out["logits"], batch["codes"], batch["valid_codes"])
+                numerators["correct_codes"] += acc * code_positions
+                denominators["correct_codes"] += code_positions
+
+            if frame_pairs > 0:
+                vel = velocity_consistency_loss(
+                    out["logits"],
+                    batch["blendshape"],
+                    batch["valid_frames"],
+                    model.vqvae,
+                    float(tcfg.softmax_temperature),
+                )["velocity_consistency"]
+                velocity_positions = frame_pairs * n_channels
+                numerators["velocity_consistency"] += (
+                    float(vel.item()) * velocity_positions
+                )
+                denominators["velocity_consistency"] += velocity_positions
+
+            if frame_positions > 0:
+                pred = model.decode_codes(out["logits"].argmax(dim=-1))
+                metrics = compute_blendshape_metrics(
+                    pred, batch["blendshape"], batch["valid_frames"]
+                )
+                frame_values = frame_positions * n_channels
+                for key in ("mse", "mae"):
+                    numerators[key] += metrics[key] * frame_values
+                    denominators[key] += frame_values
+                if frame_pairs > 0:
+                    velocity_positions = frame_pairs * n_channels
+                    numerators["velocity_mae"] += (
+                        metrics["velocity_mae"] * velocity_positions
+                    )
+                    denominators["velocity_mae"] += velocity_positions
+
+    def _global_mean(name: str) -> float:
+        denominator = denominators[name]
+        return numerators[name] / denominator if denominator > 0 else 0.0
+
+    ce = _global_mean("ce")
+    velocity = _global_mean("velocity_consistency")
+    loss = (
+        float(tcfg.loss_weights.ce) * ce
+        + float(tcfg.loss_weights.velocity_consistency) * velocity
+    )
+    return {
+        "loss": loss,
+        "mse": _global_mean("mse"),
+        "mae": _global_mean("mae"),
+        "velocity_mae": _global_mean("velocity_mae"),
+        "code_acc": _global_mean("correct_codes"),
+    }
 
 
 def generate_smoke(

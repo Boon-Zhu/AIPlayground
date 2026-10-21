@@ -101,3 +101,23 @@ Ruff、format 和定向 Pyright 均通过，修订产物中源码指纹与工作
 
 既有短片段 Decoder 补零边界、弱辅助梯度与位置长度敏感性不是本轮新发现，
 仍以各自原报告的证据边界为准。
+
+## 2026-10-20 修复追加（ACK-FIX-301）
+
+以上“问题二”及其 batch=1/2/4 数据是修复前历史诊断，继续保留为原始事实。
+阶段 2 的 `evaluate` 已改为全局有效位置平均：CE/accuracy 使用有效码数，
+MSE/MAE 使用有效帧数×52，velocity 使用有效相邻帧对数×52；各分量先累计原始
+分子/分母，最后按配置权重组合 loss。零有效 batch 不进入分母。
+
+修复后的复现命令为：
+
+```bash
+.venv/bin/python -m pytest \
+  tests/test_validation_aggregation_audit.py \
+  tests/test_validation_aggregation.py -q
+```
+
+当前结果为 **12 passed**。旧 `autoregressive_contract_round1` 证据没有被覆盖；
+本轮 red/green、源码与测试指纹保存在 `outputs/validation_aggregation_fix_round1/`。
+历史 best 和旧 val loss 不能与新口径直接比较，修复也没有追溯改选历史权重。
+完整结论见[阶段 2 验证聚合修复](validation-aggregation-fix.md)。
