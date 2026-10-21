@@ -1,0 +1,32 @@
+defaults:
+  - default
+  - _self_
+
+text_encoder_lifecycle:
+  root: outputs/text_encoder_lifecycle_round1
+  ack: ACK-INV-302
+  device: cpu
+  seed: 302
+  overwrite: false
+  local_files_only: true
+  cached_bert_name: bert-base-chinese
+  checkpoints:
+    smoke_epoch_1: checkpoints/smoke_l3/transformer/checkpoint_epoch_1.pt
+    smoke_epoch_2: checkpoints/smoke_l3/transformer/checkpoint_epoch_2.pt
+    production_generator_final: checkpoints/full/transformer/generator_final.pt
+  logs:
+    production_b0: outputs/vqvae_round1/B0/stage2/train_transformer.log
+    resumed_smoke: outputs/2026-10-02/13-01-03/train_transformer.log
+  source_paths:
+    - src/models/text_encoder.py
+    - src/models/model.py
+    - src/training/train_transformer.py
+    - src/training/train_vqvae.py
+    - src/inference/api.py
+    - configs/model/default.yaml
+    - configs/training/default.yaml
+    - configs/training/text_encoder_lifecycle.yaml
+    - docs/plans/model-encoders-plan.md
+    - docs/plans/fusion-model-plan.md
+    - tests/test_text_encoder_lifecycle_audit.py
+    - scripts/audit_text_encoder_lifecycle.py
