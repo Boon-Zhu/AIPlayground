@@ -6,6 +6,14 @@
 
 ## 结论与建议范围
 
+2026-10-21 最新状态：`ACK-BERT-FIX-401` 已修复阶段 2 首次懒加载 BERT 未同步父
+模型 train 模式的问题。冷启动首个训练 epoch 与每次 resume 首 epoch 现在使用 train
+BERT；正常 eval 推理、BERT 参数冻结、投影可训练性与 VQ-VAE 恒 eval 均保持不变。
+影响范围只限于上述首轮训练路径，未知的历史 train/val gap 归因与过拟合改善不在本轮
+结论内。resume 在 BERT 未物化时使用 `strict=False`、从而忽略 checkpoint BERT 键的
+独立问题仍未修复。修复证据与复现见
+[BERT 文本编码器生命周期修复](text-encoder-lifecycle-fix.md)。
+
 2026-10-20 后续修复补充：`ACK-FIX-301` 已修复阶段 2 `evaluate` 的
 batch 依赖聚合，改为 CE/accuracy 按全局有效码、MSE/MAE 按有效帧×52、
 velocity 按有效相邻帧对×52 分别累计，最后按配置权重组合 loss。

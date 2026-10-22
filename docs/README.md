@@ -51,6 +51,7 @@ docs/
 | 查训练片段是否同样自主生成退化 | [reports/train-val-history-investigation.md](reports/train-val-history-investigation.md)、[独立复核](reports/train-val-history-review.md) |
 | 查自回归实现契约与验证 batch 聚合缺陷 | [reports/autoregressive-contract-investigation.md](reports/autoregressive-contract-investigation.md)、[独立复核](reports/autoregressive-contract-review.md) |
 | 查验证聚合修复、BERT 懒加载与 resume 生命周期复核 | [验证聚合修复](reports/validation-aggregation-fix.md)、[生命周期调查](reports/text-encoder-lifecycle-investigation.md)、[独立复核](reports/aggregation-fix-and-lifecycle-review.md) |
+| 查 BERT train/eval 生命周期修复与固定候选 loss/物理排序复核 | [BERT 修复](reports/text-encoder-lifecycle-fix.md)、[loss 排序](reports/loss-ranking-investigation.md)、[独立复核](reports/bert-fix-and-loss-ranking-review.md) |
 | 判断扩容后二次训练的入口与对照条件 | [reports/training-expansion-readiness.md](reports/training-expansion-readiness.md) |
 | 查冻结 VQ-VAE 表示上限、可训练参数量与窗口重复率 | [reports/architecture-capacity-investigation.md](reports/architecture-capacity-investigation.md) |
 | 查历史基线、训练拐点、编码窗口及媒体契约顺序排查 | [reports/vqvae-investigation-round1.md](reports/vqvae-investigation-round1.md) |
@@ -137,6 +138,9 @@ docs/
 | [validation-aggregation-fix.md](reports/validation-aggregation-fix.md) | 阶段 2 验证全局有效位置聚合修复、独立分母回归、resume 与阶段 1 风险边界 |
 | [text-encoder-lifecycle-investigation.md](reports/text-encoder-lifecycle-investigation.md) | 冻结 BERT 懒加载、首轮 eval、后续 train、resume 与 checkpoint 权重遗漏调查 |
 | [aggregation-fix-and-lifecycle-review.md](reports/aggregation-fix-and-lifecycle-review.md) | 验证全局聚合修复、混合长度 oracle 与 BERT train/eval/resume 生命周期复核 |
+| [text-encoder-lifecycle-fix.md](reports/text-encoder-lifecycle-fix.md) | BERT 懒加载后同步父模型 train/eval 模式、真实本地 loader 与 resume 回归 |
+| [loss-ranking-investigation.md](reports/loss-ranking-investigation.md) | 固定 TF/free logits 的 CE+STE velocity、全 52/口部物理指标与候选排序 |
+| [bert-fix-and-loss-ranking-review.md](reports/bert-fix-and-loss-ranking-review.md) | BERT 修复与 loss 候选排序的独立回归、复算、边界及最终放行复核 |
 | [training-expansion-readiness.md](reports/training-expansion-readiness.md) | feature/training 扩容交付到训练入口的消费链审查与受控重训建议 |
 | [architecture-capacity-investigation.md](reports/architecture-capacity-investigation.md) | 冻结 VQ-VAE 动态上限、主模型可训练参数量、窗口重叠与验证分布审计 |
 | [vqvae-investigation-round1.md](reports/vqvae-investigation-round1.md) | 高与中高优先级排查：历史基线与线性探针、拐点与条件过拟合、窗口/精度、媒体契约与提取复跑 |
