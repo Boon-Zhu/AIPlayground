@@ -253,3 +253,17 @@ pyright scripts/audit_text_encoder_lifecycle.py \
 历史进程没有逐 batch 记录 `bert.training`。模式在生产中的到达性由真实 loader 行为、
 调用顺序、生产日志和 checkpoint 张量共同支持。本轮没有修改生产代码，也没有实施
 “加载后把 BERT 设置为父模型当前模式”的候选修复。
+
+## 后续修复状态
+
+2026-10-21，`ACK-BERT-FIX-401` 已按“懒加载成功后令 BERT 同步父模型当前模式”修复
+上述生命周期问题。修复没有改为恒 eval，没有改变 `requires_grad` 规则，也没有修改
+历史 checkpoint 或旧调查产物。正常 eval 推理输出在修复前后保持同一指纹；影响范围
+收口到冷启动首个训练 epoch 与每次 resume 首 epoch，不承诺过拟合改善。
+
+旧结果继续作为修复前证据保留在
+`outputs/text_encoder_lifecycle_round1/result.json`。修复后的结论、红绿证据和 RNG
+控制见[BERT 文本编码器生命周期修复](text-encoder-lifecycle-fix.md)；新正式产物位于
+`outputs/text_encoder_lifecycle_fix_round1/`。新复现应运行更新后的
+[audit_text_encoder_lifecycle.py](../../scripts/audit_text_encoder_lifecycle.py)，
+并为 `training.text_encoder_lifecycle.root` 指定新的隔离目录，避免覆盖旧结果。

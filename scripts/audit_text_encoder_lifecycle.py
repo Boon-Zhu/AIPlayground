@@ -1,11 +1,11 @@
-"""ACK-INV-302：冻结 BERT 的懒加载与 train/eval/resume 生命周期审计。
+"""ACK-BERT-FIX-401：冻结 BERT 的懒加载模式与 resume 生命周期回归审计。
 
 本脚本只使用 CPU：
   - 生命周期与恢复差分使用 transformers 的真实 ``BertModel`` 实现、小型随机权重、
     离线确定性 tokenizer 和真实 ``BlendshapeGenerator`` 父模型；
   - 生产证据只读解析既有日志与 checkpoint，并与本地 bert-base-chinese 缓存逐张量核对。
 
-不启动训练入口，不写 src、旧测试、旧产物、生产权重或 HF 缓存。
+不启动训练入口，不写旧产物、生产权重或 HF 缓存。正式运行必须使用全新 root。
 """
 
 from __future__ import annotations
@@ -14,6 +14,8 @@ import gc
 import hashlib
 import json
 import os
+import platform
+import random
 import sys
 import tempfile
 from contextlib import contextmanager
@@ -25,8 +27,10 @@ os.environ.setdefault("HF_HUB_OFFLINE", "1")
 os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
 
 import hydra
+import numpy as np
 import torch
 import torch.nn.functional as F
+import transformers
 from omegaconf import DictConfig, OmegaConf
 from transformers import AutoModel, BertConfig, BertModel
 
@@ -36,7 +40,7 @@ from src.models.model import BlendshapeGenerator
 from src.models.vq_vae import VQVAE
 
 
-ACK = "ACK-INV-302"
+ACK = "ACK-BERT-FIX-401"
 D_MODEL = 16
 CODEBOOK_SIZE = 8
 LATENT_DIM = 8
@@ -59,6 +63,48 @@ class DeterministicTokenizer:
             [[1, 1, 1, 1, 1, 0] for _ in texts], dtype=torch.long
         )
         return {"input_ids": input_ids, "attention_mask": attention_mask}
+
+
+def _snapshot_rng_state() -> tuple[torch.Tensor, tuple[Any, ...], Any]:
+    """保存 Python、NumPy 与 Torch CPU RNG 状态。"""
+    return (
+        torch.random.get_rng_state().clone(),
+        random.getstate(),
+        np.random.get_state(),
+    )
+
+
+def _restore_rng_state(
+    state: tuple[torch.Tensor, tuple[Any, ...], Any],
+) -> None:
+    """恢复 Python、NumPy 与 Torch CPU RNG 状态。"""
+    torch_state, python_state, numpy_state = state
+    torch.random.set_rng_state(torch_state)
+    random.setstate(python_state)
+    np.random.set_state(numpy_state)
+
+
+@contextmanager
+def preserved_rng_state() -> Iterator[None]:
+    """隔离一段可能消费随机源的调用，例如 HF 模型构造。"""
+    state = _snapshot_rng_state()
+    try:
+        yield
+    finally:
+        _restore_rng_state(state)
+
+
+@contextmanager
+def seeded_rng(seed: int) -> Iterator[None]:
+    """用同一 seed 运行一次前向，结束后恢复调用方 RNG。"""
+    state = _snapshot_rng_state()
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    try:
+        yield
+    finally:
+        _restore_rng_state(state)
 
 
 def _small_bert_config() -> BertConfig:
@@ -86,7 +132,7 @@ def new_small_bert(seed: int = 302) -> BertModel:
 def patch_offline_bert(
     load_counter: list[int] | None = None,
 ) -> Iterator[None]:
-    """通过临时本地 save_pretrained/from_pretrained 真实加载小型 BERT。"""
+    """通过临时本地 save/load 真实加载；隔离 loader 随机初始化副作用。"""
     calls = load_counter if load_counter is not None else []
     local_from_pretrained = AutoModel.from_pretrained
     with tempfile.TemporaryDirectory(prefix="offline_bert_") as temp_dir:
@@ -96,7 +142,8 @@ def patch_offline_bert(
 
         def _load(*_: object, **__: object) -> BertModel:
             calls.append(1)
-            loaded = local_from_pretrained(temp_dir, local_files_only=True)
+            with preserved_rng_state():
+                loaded = local_from_pretrained(temp_dir, local_files_only=True)
             if not isinstance(loaded, BertModel):
                 raise TypeError(f"预期 BertModel，实际 {type(loaded).__name__}")
             return loaded
@@ -111,10 +158,11 @@ def patch_offline_bert(
 
 def probe_loader_default_mode(work_dir: Path) -> dict[str, bool]:
     """验证真实本地 from_pretrained 返回的初始 train/eval 模式。"""
-    source = new_small_bert().train()
-    work_dir.mkdir(parents=True, exist_ok=True)
-    source.save_pretrained(work_dir)
-    loaded = AutoModel.from_pretrained(work_dir, local_files_only=True)
+    with preserved_rng_state():
+        source = new_small_bert().train()
+        work_dir.mkdir(parents=True, exist_ok=True)
+        source.save_pretrained(work_dir)
+        loaded = AutoModel.from_pretrained(work_dir, local_files_only=True)
     return {
         "saved_model_training": bool(source.training),
         "loaded_model_training": bool(loaded.training),
@@ -191,18 +239,24 @@ def forward_logits(
     seed: int,
     grad: bool = False,
 ) -> torch.Tensor:
-    """固定 RNG 后调用真实父模型 forward。"""
+    """固定 Python/NumPy/Torch RNG 后调用真实父模型 forward。"""
     audio, timestamps, codes = make_batch()
-    torch.manual_seed(seed)
     context = torch.enable_grad() if grad else torch.no_grad()
-    with context:
-        logits = model(audio, INPUT_TEXT, timestamps, codes)["logits"]
+    with seeded_rng(seed):
+        with context:
+            logits = model(audio, INPUT_TEXT, timestamps, codes)["logits"]
     return logits
 
 
 def max_abs_diff(left: torch.Tensor, right: torch.Tensor) -> float:
     """两个同形张量的最大绝对差。"""
     return float((left.detach() - right.detach()).abs().max())
+
+
+def tensor_sha256(tensor: torch.Tensor) -> str:
+    """对连续 CPU 张量内容计算稳定 SHA256。"""
+    payload = tensor.detach().cpu().contiguous().numpy().tobytes()
+    return hashlib.sha256(payload).hexdigest()
 
 
 def _bert_mode(model: BlendshapeGenerator) -> bool | None:
@@ -280,6 +334,34 @@ def lifecycle_observations() -> dict[str, Any]:
         "forced_bert_eval_vs_preloaded_train_max_diff": max_abs_diff(
             forced_eval_out, preloaded_out
         ),
+    }
+
+
+def normal_eval_equivalence() -> dict[str, Any]:
+    """比较正常 eval 推理在懒加载与预物化路径上的同权重输出。"""
+    with patch_offline_bert():
+        lazy = new_parent_model(seed=4401)
+        preloaded = new_parent_model(seed=4401)
+        preloaded._materialize_frozen_encoders()  # pyright: ignore[reportPrivateUsage]
+        preloaded.load_state_dict(lazy.state_dict(), strict=False)
+
+        lazy.eval()
+        preloaded.eval()
+        lazy_logits = forward_logits(lazy, seed=4402)
+        preloaded_logits = forward_logits(preloaded, seed=4402)
+        lazy_snapshot = mode_snapshot(lazy)
+        preloaded_snapshot = mode_snapshot(preloaded)
+
+    lazy_sha256 = tensor_sha256(lazy_logits)
+    preloaded_sha256 = tensor_sha256(preloaded_logits)
+    max_diff = max_abs_diff(lazy_logits, preloaded_logits)
+    return {
+        "lazy_bert_training": lazy_snapshot["bert_training"],
+        "preloaded_bert_training": preloaded_snapshot["bert_training"],
+        "lazy_output_sha256": lazy_sha256,
+        "preloaded_output_sha256": preloaded_sha256,
+        "max_abs_diff": max_diff,
+        "outputs_equal": lazy_sha256 == preloaded_sha256 and max_diff == 0.0,
     }
 
 
@@ -635,6 +717,42 @@ def source_fingerprints(paths: list[str]) -> dict[str, str]:
     return {path: sha256_file(Path(path)) for path in paths}
 
 
+def historical_evidence(path: Path) -> dict[str, Any]:
+    """只读引用旧调查产物，明确其已被本轮修复取代但不覆盖。"""
+    if not path.is_file():
+        return {
+            "path": str(path),
+            "available": False,
+            "superseded_by": ACK,
+        }
+    result = json.loads(path.read_text(encoding="utf-8"))
+    return {
+        "path": str(path),
+        "available": True,
+        "sha256": sha256_file(path),
+        "ack": result.get("ack"),
+        "complete": result.get("complete"),
+        "historical_after_first_train_bert_training": result.get("lifecycle", {})
+        .get("after_first_train_forward", {})
+        .get("bert_training"),
+        "historical_resume_first_bert_training": result.get("resume", {})
+        .get("resumed_mode_after_first_train_forward", {})
+        .get("bert_training"),
+        "superseded_by": ACK,
+        "overwritten": False,
+    }
+
+
+def runtime_versions() -> dict[str, str]:
+    """记录影响加载与应用行为的运行时版本和当前审计脚本版本。"""
+    return {
+        "python": platform.python_version(),
+        "torch": torch.__version__,
+        "transformers": transformers.__version__,
+        "audit_script_sha256": sha256_file(Path(__file__).resolve()),
+    }
+
+
 def run_audit(cfg: DictConfig) -> dict[str, Any]:
     """执行审计并原子写 formal JSON；正式入口只调用一次。"""
     exp = cfg.training.text_encoder_lifecycle
@@ -643,43 +761,120 @@ def run_audit(cfg: DictConfig) -> dict[str, Any]:
     if result_path.exists() and not bool(exp.get("overwrite", False)):
         raise FileExistsError(f"拒绝覆盖既有审计产物: {result_path}")
     root.mkdir(parents=True, exist_ok=True)
-    fingerprints_before = source_fingerprints([str(path) for path in exp.source_paths])
+    source_paths = [str(path) for path in exp.source_paths]
+    fix_test_path = "tests/test_text_encoder_lifecycle_fix.py"
+    if Path(fix_test_path).is_file() and fix_test_path not in source_paths:
+        source_paths.append(fix_test_path)
+    fingerprints_before = source_fingerprints(source_paths)
 
     with tempfile.TemporaryDirectory(prefix="text_encoder_lifecycle_") as temp:
         temp_root = Path(temp)
         loader_default_mode = probe_loader_default_mode(temp_root / "loader_probe")
         resumed = resume_equivalence(temp_root / "resume")
 
+    lifecycle = lifecycle_observations()
+    normal_eval = normal_eval_equivalence()
+    dropout_sources = dropout_source_isolation()
+    verification = {
+        "train_first_load_uses_train": (
+            lifecycle["after_first_train_forward"]["bert_training"] is True
+        ),
+        "eval_first_load_uses_eval": normal_eval["lazy_bert_training"] is False,
+        "subsequent_mode_switch_preserved": (
+            lifecycle["after_evaluate"]["bert_training"] is False
+            and lifecycle["after_subsequent_train"]["bert_training"] is True
+        ),
+        "first_and_subsequent_train_equivalent": (
+            lifecycle["first_train_vs_subsequent_train_max_diff"] == 0.0
+        ),
+        "lazy_and_preloaded_train_equivalent": (
+            lifecycle["preloaded_train_vs_first_lazy_train_max_diff"] == 0.0
+        ),
+        "resume_first_epoch_equivalent": (
+            resumed["continuous_epoch2_vs_resumed_first_train_max_diff"] == 0.0
+        ),
+        "normal_eval_unchanged_across_load_order": normal_eval["outputs_equal"],
+        "bert_parameters_frozen": (
+            lifecycle["after_subsequent_train"]["bert_requires_grad_false"]
+            == lifecycle["after_subsequent_train"]["bert_parameter_count"]
+        ),
+        "projection_remains_trainable": lifecycle["after_subsequent_train"][
+            "projection_requires_grad"
+        ],
+    }
     evidence = {
         "ack": ACK,
-        "complete": False,
+        "complete": all(verification.values()),
         "scope": {
             "device": "cpu",
             "network": "disabled",
             "training_entry_started": False,
             "production_weights_modified": False,
             "cached_weights_modified": False,
+            "old_artifacts_modified": False,
+        },
+        "implementation": {
+            "strategy": (
+                "BERT 懒加载成功后执行 bert.train(self.training)，同步父模型当前模式"
+            ),
+            "bert_constant_eval": False,
+            "requires_grad_rules_changed": False,
+            "normal_eval_semantics_changed": False,
+            "checkpoint_tensor_migration_required": False,
+            "overfitting_improvement_claimed": False,
+        },
+        "impact_scope": {
+            "changed_paths": [
+                "阶段 2 冷启动首个训练 epoch",
+                "每次阶段 2 resume 的首个训练 epoch",
+            ],
+            "unchanged_paths": [
+                "正常 eval 推理",
+                "已物化后的后续 train epoch",
+                "BERT requires_grad=False 参数冻结",
+                "投影层可训练性",
+                "VQ-VAE 恒 eval",
+            ],
+            "historical_causal_share": None,
         },
         "contract": {
             "B3-3": "freeze=true 仅明确 requires_grad=False 与冻结投影前编码器",
             "B3-21": "VQ-VAE 明确恒 eval；BERT 未明确恒 eval",
             "judgment": (
-                "BERT dropout 在 train 模式存在是当前契约允许的行为；"
-                "但真实 loader 返回 eval，导致首次训练与后续训练模式不一致"
+                "BERT 跟随父模型 train/eval 模式，参数冻结规则保持不变；"
+                "修复加载时序造成的首轮 eval 与后续 train 分段"
             ),
         },
+        "rng_control": {
+            "sources": ["python", "numpy", "torch_cpu"],
+            "loader_policy": "每次真实 from_pretrained 前后保存并恢复 RNG 状态",
+            "forward_policy": "同 seed 重设后前向，结束恢复调用方 RNG",
+            "purpose": "排除模型随机初始化对模式一致性差分的污染",
+        },
         "loader_default_mode": loader_default_mode,
-        "lifecycle": lifecycle_observations(),
-        "dropout_sources": dropout_source_isolation(),
+        "lifecycle": lifecycle,
+        "normal_eval": normal_eval,
+        "dropout_sources": dropout_sources,
         "resume": resumed,
+        "verification": verification,
         "production_logs": production_log_evidence(exp.logs),
         "checkpoint_evidence": checkpoint_evidence(
             exp.checkpoints, str(exp.cached_bert_name)
         ),
-        "source_fingerprints_before": fingerprints_before,
-        "source_fingerprints_after": source_fingerprints(
-            [str(path) for path in exp.source_paths]
+        "independent_issue": {
+            "resume_strict_false_ignores_bert_weights": True,
+            "fixed_in_this_round": False,
+            "notes": (
+                "本轮只修复生命周期模式；生产 checkpoint 权重相同时未观察到"
+                "第二个权重差异，但不能据此修复 strict=False 路径"
+            ),
+        },
+        "historical_evidence": historical_evidence(
+            Path("outputs/text_encoder_lifecycle_round1/result.json")
         ),
+        "runtime": runtime_versions(),
+        "source_fingerprints_before": fingerprints_before,
+        "source_fingerprints_after": source_fingerprints(source_paths),
         "unknown_root_cause_fraction": {
             "historical_train_val_gap_unexplained": None,
             "status": "not_estimable",
@@ -690,7 +885,6 @@ def run_audit(cfg: DictConfig) -> dict[str, Any]:
     evidence["source_fingerprints_unchanged"] = (
         evidence["source_fingerprints_before"] == evidence["source_fingerprints_after"]
     )
-    evidence["complete"] = True
     temp_path = result_path.with_suffix(".json.tmp")
     temp_path.write_text(
         json.dumps(evidence, ensure_ascii=False, indent=2, sort_keys=True) + "\n",

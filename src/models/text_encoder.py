@@ -99,6 +99,9 @@ class BertTextEncoder(nn.Module):
         if self._freeze:
             for p in bert.parameters():
                 p.requires_grad = False
+        # from_pretrained 默认返回 eval；懒加载发生在父模型 train/eval 初始化之后，
+        # 必须把加载时遗漏的模式传播补齐。requires_grad 策略保持不变。
+        bert.train(self.training)
 
     def forward(self, text: str | list[str]) -> torch.Tensor:
         """将 LLM 摘要文本编码为 [CLS] 文本嵌入。
