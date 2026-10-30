@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import time
@@ -572,6 +573,183 @@ class TestMocked:
             (out_dir / "clip_001" / "clip_001_summary.json").read_text(encoding="utf-8")
         )
         assert saved == result
+
+    def test_call_summarize_rebuilds_when_context_changes(self, tmp_path, preprocessor):
+        in_dir = tmp_path / "clips"
+        out_dir = tmp_path / "out"
+        clip_dir = _make_clip_dir(
+            in_dir,
+            "clip_001",
+            context_json={
+                "current_line": "这是测试台词",
+                "dialogue_context": "甲：第一版上下文",
+                "character_overview": {
+                    "name": "甲",
+                    "traits": ["沉着"],
+                    "current_emotion": "平静",
+                },
+            },
+        )
+        summarize_cfg = OmegaConf.create(
+            {
+                "text_summarize": {
+                    "summary_mode": "deterministic",
+                    "provenance_enabled": True,
+                    "unknown_placeholder": "未知",
+                    "max_summary_chars": 512,
+                    "current_line_max_chars": 60,
+                    "scene_summary_max_chars": 150,
+                }
+            }
+        )
+
+        with mock.patch.object(
+            preprocessor, "_get_pipeline_cfg", return_value=summarize_cfg
+        ):
+            first = preprocessor._call_summarize(
+                preprocessor._scan_clips(in_dir)[0], out_dir, force=False
+            )
+            first_provenance = json.loads(
+                (out_dir / "clip_001" / "clip_001_summary_provenance.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+
+            changed_context = json.loads(
+                (clip_dir / "context.json").read_text(encoding="utf-8")
+            )
+            changed_context["dialogue_context"] = "甲：第二版上下文"
+            (clip_dir / "context.json").write_text(
+                json.dumps(changed_context, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            second = preprocessor._call_summarize(
+                preprocessor._scan_clips(in_dir)[0], out_dir, force=False
+            )
+            second_provenance = json.loads(
+                (out_dir / "clip_001" / "clip_001_summary_provenance.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+
+        assert "第一版上下文" in str(first["context"])
+        assert "第二版上下文" in str(second["context"])
+        assert (
+            first_provenance["source_fingerprint"]
+            != second_provenance["source_fingerprint"]
+        )
+        assert (
+            first_provenance["derived_version"] != second_provenance["derived_version"]
+        )
+        assert set(second_provenance["source_assets"]) == {"transcript", "context"}
+        assert (
+            second_provenance["summary_fingerprint"]
+            == hashlib.sha256(
+                (out_dir / "clip_001" / "clip_001_summary.json").read_bytes()
+            ).hexdigest()
+        )
+
+    def test_call_summarize_rebuilds_modified_summary(self, tmp_path, preprocessor):
+        in_dir = tmp_path / "clips"
+        out_dir = tmp_path / "out"
+        _make_clip_dir(in_dir, "clip_001")
+        summarize_cfg = OmegaConf.create(
+            {
+                "text_summarize": {
+                    "summary_mode": "deterministic",
+                    "provenance_enabled": True,
+                    "unknown_placeholder": "未知",
+                    "max_summary_chars": 512,
+                    "current_line_max_chars": 60,
+                    "scene_summary_max_chars": 150,
+                }
+            }
+        )
+        clip = preprocessor._scan_clips(in_dir)[0]
+
+        with mock.patch.object(
+            preprocessor, "_get_pipeline_cfg", return_value=summarize_cfg
+        ):
+            first = preprocessor._call_summarize(clip, out_dir, force=False)
+            summary_path = out_dir / "clip_001" / "clip_001_summary.json"
+            summary_path.write_text(
+                json.dumps(
+                    {"emotion": "被篡改", "traits": ["错误"], "context": "旧值"},
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            second = preprocessor._call_summarize(clip, out_dir, force=False)
+            saved = json.loads(summary_path.read_text(encoding="utf-8"))
+
+        assert first["emotion"] == "平静"
+        assert second == first
+        assert saved == first
+        assert "前后对话" in str(saved["context"])
+
+    def test_process_refreshes_stale_summary_for_completed_clip(
+        self, tmp_path, preprocessor
+    ):
+        in_dir = tmp_path / "clips"
+        out_dir = tmp_path / "out"
+        clip_dir = _make_clip_dir(
+            in_dir,
+            "clip_001",
+            context_json={
+                "current_line": "这是测试台词",
+                "dialogue_context": "甲：第一版上下文",
+                "character_overview": {
+                    "name": "甲",
+                    "traits": ["沉着"],
+                    "current_emotion": "平静",
+                },
+            },
+        )
+        summarize_cfg = OmegaConf.create(
+            {
+                "text_summarize": {
+                    "summary_mode": "deterministic",
+                    "provenance_enabled": True,
+                    "unknown_placeholder": "未知",
+                    "max_summary_chars": 512,
+                    "current_line_max_chars": 60,
+                    "scene_summary_max_chars": 150,
+                }
+            }
+        )
+
+        with mock.patch.object(
+            preprocessor, "_get_pipeline_cfg", return_value=summarize_cfg
+        ):
+            preprocessor._call_summarize(
+                preprocessor._scan_clips(in_dir)[0], out_dir, force=False
+            )
+            preprocessor._checkpoint_save("clip_001", out_dir)
+
+            changed_context = json.loads(
+                (clip_dir / "context.json").read_text(encoding="utf-8")
+            )
+            changed_context["dialogue_context"] = "甲：第二版上下文"
+            (clip_dir / "context.json").write_text(
+                json.dumps(changed_context, ensure_ascii=False),
+                encoding="utf-8",
+            )
+
+            reports = preprocessor.process(in_dir, out_dir, force=False)
+
+        assert len(reports) == 1
+        assert reports[0]["clip_id"] == "clip_001"
+        assert reports[0]["status"] == "ok"
+        assert reports[0]["summary_refreshed"] is True
+        audit = json.loads(
+            (out_dir / "context_version_refresh.json").read_text(encoding="utf-8")
+        )
+        assert audit["total"] == 1
+        assert audit["clips"][0]["derived_version"].startswith("sha256:")
+        saved = json.loads(
+            (out_dir / "clip_001" / "clip_001_summary.json").read_text(encoding="utf-8")
+        )
+        assert "第二版上下文" in str(saved["context"])
 
     # ---- ASR 实例复用（2026-09-23） --------------------------------------
 

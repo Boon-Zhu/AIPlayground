@@ -38,6 +38,7 @@ from src.data.missing_evidence import (
 from src.data.utils import resolve_device
 from src.models.model import BlendshapeGenerator
 from src.models.vq_vae import VQVAE
+from src.training.context_admission import apply_context_admission
 from src.training.losses import cross_entropy_loss, velocity_consistency_loss
 from src.training.metrics import code_accuracy, compute_blendshape_metrics
 from src.training.train_vqvae import (
@@ -174,6 +175,23 @@ def build_data(
         )
     else:
         train_ids, val_ids, test_ids = split_clip_ids(clip_ids, int(cfg.seed))
+
+    context_gate = cfg.training.transformer.get("context_gate")
+    if context_gate is not None and bool(context_gate.get("enabled", False)):
+        manifest_value = context_gate.get("manifest")
+        if not isinstance(manifest_value, str) or not manifest_value:
+            raise ValueError(
+                "training.transformer.context_gate.manifest 必须提供已冻结清单"
+            )
+        admitted = apply_context_admission(
+            {"train": train_ids, "val": val_ids, "test": test_ids},
+            Path(manifest_value),
+        )
+        train_ids, val_ids, test_ids = (
+            admitted["train"],
+            admitted["val"],
+            admitted["test"],
+        )
 
     def _make(ids: list[str]) -> MultimodalDataset:
         return MultimodalDataset(
