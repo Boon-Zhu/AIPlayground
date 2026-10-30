@@ -27,7 +27,8 @@
 
 ## Implementation evidence
 
-实现基线为集成提交 `02a8d9283959c26af2af92f39c3095ab277cef49`。
+实现基线为集成提交 `02a8d9283959c26af2af92f39c3095ab277cef49`；最终验收已合入
+`2bfcb37a1fdd0fc6c2d595f9782e23e2378cd1cf`，其中包含 01 的统一动作通道筛选。
 
 证据契约位于 `src/data/missing_evidence.py`，逐帧状态固定为
 `reliable / interpolated / edge_copy / unknown`。`blendshape_extract` 在重新提取时
@@ -59,9 +60,11 @@
 `src.data.missing_evidence` 导入阶段失败；验收入口不接受 `long_gap_frames`，
 抛 `TypeError`。
 
-绿证据：相关训练、Dataset、预处理、推理验收与 VQ-VAE 回归
-`194 passed`；默认全量测试 `837 passed, 1 skipped`。全仓 Ruff 通过；本票相关文件
-显式使用主仓库 `.venv` 的 Pyright 为 0 错误。
+绿证据：最终 integration 上 01/02 交集、Dataset、训练、推理验收与 VQ-VAE
+回归 `127 passed`；默认全量测试 `848 passed, 1 skipped`。全仓 Ruff format/check
+通过；本票及两票交集文件显式使用主仓库 `.venv` 的 Pyright 为 0 错误。联合 fixture
+同时验证 `_neutral` 排除和逐帧证据权重：两个有效动作通道的加权 velocity 为
+`2/51`，第一维 `_neutral` 不贡献。
 
 失败边界：配置中的插值端点权重、下限和长缺失阈值均为 `null`，必须在真实训练消费前
 依据冻结协议填写；测试常数不升级为生产值。本票未运行真实全量缺失统计、批量重提取、
