@@ -135,8 +135,8 @@ def test_candidate_transform_reaches_velocity_and_physical_scoring() -> None:
     assert not torch.equal(original_prediction, shifted_prediction)
 
 
-def test_physical_metrics_report_full_52_and_mouth_subset_separately() -> None:
-    """训练 52 维口径与口部评价子集必须同时存在，不能混报。"""
+def test_physical_metrics_report_action_and_mouth_subset_separately() -> None:
+    """训练动作通道口径与口部评价子集必须同时存在，不能混报。"""
     prediction = torch.zeros(6, 52)
     truth = torch.ones(6, 52)
     prediction[:, MOUTH_CHANNELS] = torch.linspace(0.0, 1.0, len(MOUTH_CHANNELS))
@@ -155,11 +155,27 @@ def test_physical_metrics_report_full_52_and_mouth_subset_separately() -> None:
         "mouth_amplitude",
         "truth_full_amplitude",
         "truth_mouth_amplitude",
-        "physical_velocity_mae_52",
+        "physical_velocity_mae_action",
         "physical_velocity_mae_mouth",
     }
     assert expected_keys.issubset(metrics)
+    assert metrics["full_pearson_total_channels"] == 51
     assert metrics["mouth_pearson_total_channels"] == len(MOUTH_CHANNELS)
+
+
+def test_physical_metrics_ignore_neutral_error() -> None:
+    prediction = torch.zeros(6, 52)
+    truth = torch.ones(6, 52)
+    prediction[..., 1:] = 1.0
+    prediction[..., 0] = 100.0
+    metrics = compute_physical_metrics(
+        prediction.unsqueeze(0),
+        truth.unsqueeze(0),
+        valid_codes=2,
+        pearson_std_floor=1e-8,
+    )
+    assert metrics["full_mae"] == pytest.approx(0.0)
+    assert metrics["physical_velocity_mae_action"] == pytest.approx(0.0)
 
 
 def test_paired_summary_keeps_parent_branches_separate() -> None:
