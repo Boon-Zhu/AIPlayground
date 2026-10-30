@@ -67,11 +67,12 @@
 ## 已执行检查
 
 - `pytest tests/test_context_admission.py tests/test_preprocess.py tests/test_preprocess_split.py tests/test_train_transformer.py tests/test_train_vqvae.py tests/test_text_summarize.py tests/test_dataset.py tests/test_check_processed.py -q`
-  - 实际：`154 passed in 23.35s`
+  - 最新 integration `2bfcb37` 合入后实际：`154 passed in 24.18s`
 - `ruff check`（本票修改的 9 个 Python 文件）：通过。
 - `ruff format --check`（同上）：9 个文件均无需再格式化。
 - `pyright --venvpath /home/boon_zhu/project/transformer_demo`（同上）：`0 errors, 0 warnings`。
 - `git diff --check`：通过。
+- integration 合入后已核对 `train_transformer.py` 同时保留 `N_ACTION_CHANNELS` 修正与 Context 冻结门禁。
 
 ## 失败边界与未验证项
 
