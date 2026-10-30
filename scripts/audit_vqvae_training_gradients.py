@@ -16,6 +16,7 @@ from omegaconf import DictConfig, OmegaConf
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts.investigate_vqvae import dataset_for, first_samples, save
+from src.blendshape import ACTION_CHANNEL_INDICES
 from src.data.dataset import multimodal_collate
 from src.training.losses import cross_entropy_loss, velocity_consistency_loss
 from src.training.train_transformer import build_model
@@ -180,12 +181,12 @@ def main(cfg: DictConfig) -> None:
                 valid_frames = int(sample["valid_frames"])
                 with torch.no_grad():
                     hard = model.decode_codes(logits.argmax(-1))
+                    truth_tensor = batch["blendshape"].to(device)
+                    hard_action = hard[..., ACTION_CHANNEL_INDICES]
+                    truth_action = truth_tensor[..., ACTION_CHANNEL_INDICES]
                     diff = (
-                        (hard[:, 1:] - hard[:, :-1])
-                        - (
-                            batch["blendshape"].to(device)[:, 1:]
-                            - batch["blendshape"].to(device)[:, :-1]
-                        )
+                        (hard_action[:, 1:] - hard_action[:, :-1])
+                        - (truth_action[:, 1:] - truth_action[:, :-1])
                     ).abs()
                     manual = diff[:, : valid_frames - 1].mean()
                     detached = logits.detach()
