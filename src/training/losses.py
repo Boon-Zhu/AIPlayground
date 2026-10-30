@@ -7,10 +7,13 @@ velocity 一致性（T-2/ADR 0004：前向 argmax 硬解码、反向 soft 权重
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 import torch
 import torch.nn.functional as F
 from omegaconf import DictConfig
 
+from src.blendshape import action_channel_indices
 from src.models.vq_vae import VQVAE
 
 
@@ -24,6 +27,8 @@ def vqvae_loss(
     target: torch.Tensor,
     weights: DictConfig,
     valid_frames: torch.Tensor | None = None,
+    *,
+    channel_names: Sequence[str] | None = None,
 ) -> dict[str, torch.Tensor]:
     """VQ-VAE 阶段 1 损失（T-4：velocity 用 L1）。
 
@@ -32,25 +37,34 @@ def vqvae_loss(
         target: 目标 Blendshape (B, T, 52)。
         weights: cfg.loss_weights（l1 / velocity / commitment）。
         valid_frames: 可选有效帧数；仅有效帧及其内部帧间差分计入损失。
+        channel_names: 与最后一维对应的通道元数据；默认使用当前 52 维契约。
     Returns:
-        {"total", "l1", "velocity", "commitment"}，各分量已乘权重。
+        {"total", "l1", "velocity", "commitment"}，各分量已乘权重；
+        ``_neutral`` 不参与 l1 与 velocity。
     """
     recon = out["reconstructed"]
+    indices = action_channel_indices(
+        channel_names,
+        expected_dimension=target.shape[-1],
+    )
+    recon_action = recon[..., indices]
+    target_action = target[..., indices]
     if valid_frames is None:
-        l1 = F.l1_loss(recon, target)
-        velocity = F.l1_loss(_frame_diff(recon), _frame_diff(target))
+        l1 = F.l1_loss(recon_action, target_action)
+        velocity = F.l1_loss(_frame_diff(recon_action), _frame_diff(target_action))
     else:
         mask = (
             torch.arange(target.shape[1], device=target.device)[None, :]
             < valid_frames.to(target.device)[:, None]
         )
-        l1 = ((recon - target).abs() * mask.unsqueeze(-1)).sum() / (
-            mask.sum().clamp(min=1) * target.shape[-1]
+        l1 = ((recon_action - target_action).abs() * mask.unsqueeze(-1)).sum() / (
+            mask.sum().clamp(min=1) * len(indices)
         )
         mask_v = mask[:, 1:] & mask[:, :-1]
         velocity = (
-            (_frame_diff(recon) - _frame_diff(target)).abs() * mask_v.unsqueeze(-1)
-        ).sum() / (mask_v.sum().clamp(min=1) * target.shape[-1])
+            (_frame_diff(recon_action) - _frame_diff(target_action)).abs()
+            * mask_v.unsqueeze(-1)
+        ).sum() / (mask_v.sum().clamp(min=1) * len(indices))
     commitment = out["commitment_loss"]
 
     l1_w = weights.l1 * l1
@@ -94,6 +108,8 @@ def velocity_consistency_loss(
     valid_frames: torch.Tensor,
     vqvae: VQVAE,
     temperature: float = 1.0,
+    *,
+    channel_names: Sequence[str] | None = None,
 ) -> dict[str, torch.Tensor]:
     """阶段 2 辅助损失：直通估计（STE）velocity 一致性（T-2/ADR 0004）。
 
@@ -106,8 +122,10 @@ def velocity_consistency_loss(
         valid_frames: 每样本有效帧数 (B,)。
         vqvae: 冻结的 VQVAE（B3-21）。
         temperature: softmax 温度。
+        channel_names: 与 Blendshape 最后一维对应的通道元数据；默认使用当前
+            52 维契约。
     Returns:
-        {"velocity_consistency"}。
+        {"velocity_consistency"}；``_neutral`` 不参与直接动作项。
     """
     hard_idx = logits.argmax(dim=-1)  # (B, T_code)
     z_q_hard = vqvae.quantizer.decode_from_codes(hard_idx)  # (B, T_code, D)
@@ -116,6 +134,12 @@ def velocity_consistency_loss(
     # STE：前向值 = z_q_hard（真实离散码），反向梯度经 z_q_soft 回传 logits
     z_q = z_q_soft + (z_q_hard - z_q_soft).detach()
     pred = vqvae.decoder(z_q)  # (B, 3*T_code, 52)
+    indices = action_channel_indices(
+        channel_names,
+        expected_dimension=pred.shape[-1],
+    )
+    pred_action = pred[..., indices]
+    target_action = blendshape[..., indices]
 
     T_frames = pred.shape[1]
     arange = (
@@ -124,9 +148,10 @@ def velocity_consistency_loss(
     )
     mask_v = arange[:, 1:] & arange[:, :-1]  # 帧 i 与 i-1 均有效
     diff = (
-        (pred[:, 1:] - pred[:, :-1]) - (blendshape[:, 1:] - blendshape[:, :-1])
+        (pred_action[:, 1:] - pred_action[:, :-1])
+        - (target_action[:, 1:] - target_action[:, :-1])
     ).abs()
     loss = (diff * mask_v.unsqueeze(-1)).sum() / (
-        mask_v.sum().clamp(min=1.0) * pred.shape[2]
+        mask_v.sum().clamp(min=1.0) * len(indices)
     )
     return {"velocity_consistency": loss}

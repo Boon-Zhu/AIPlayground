@@ -6,6 +6,7 @@ from typing import Any
 
 import torch
 
+from src.blendshape import ACTION_CHANNEL_INDICES
 from src.training.vqvae_experiment import MOUTH_CHANNELS
 from src.training.vqvae_diagnostics import source_of
 
@@ -108,12 +109,14 @@ def physical_metrics(
         p = prediction[offset : offset + n].reshape(-1, 52).double()
         y = target[offset : offset + n].reshape(-1, 52).double()
         offset += n
-        error = p - y
-        mouth_error = error[:, MOUTH_CHANNELS]
-        centered = (p - p.mean(0)) - (y - y.mean(0))
-        p_10hz, y_10hz = p.reshape(n, 3, 52).mean(1), y.reshape(n, 3, 52).mean(1)
-        centered_10hz = (p_10hz - p_10hz.mean(0)) - (y_10hz - y_10hz.mean(0))
-        velocity = torch.diff(error, dim=0)
+        p_action = p[..., ACTION_CHANNEL_INDICES]
+        y_action = y[..., ACTION_CHANNEL_INDICES]
+        error = p_action - y_action
+        p_mouth = p[..., MOUTH_CHANNELS]
+        y_mouth = y[..., MOUTH_CHANNELS]
+        mouth_error = p_mouth - y_mouth
+        p_10hz_full = p.reshape(n, 3, 52).mean(1)
+        y_10hz_full = y.reshape(n, 3, 52).mean(1)
         rows.append(
             {
                 "clip_id": clip_id,
@@ -123,12 +126,27 @@ def physical_metrics(
                 "mouth_mae": float(mouth_error.abs().mean()),
                 "mouth_mse": float(mouth_error.square().mean()),
                 "mouth_centered_mse": float(
-                    centered[:, MOUTH_CHANNELS].square().mean()
+                    ((p_mouth - p_mouth.mean(0)) - (y_mouth - y_mouth.mean(0)))
+                    .square()
+                    .mean()
                 ),
                 "mouth_centered_mse_10hz": float(
-                    centered_10hz[:, MOUTH_CHANNELS].square().mean()
+                    (
+                        (
+                            p_10hz_full[:, MOUTH_CHANNELS]
+                            - p_10hz_full[:, MOUTH_CHANNELS].mean(0)
+                        )
+                        - (
+                            y_10hz_full[:, MOUTH_CHANNELS]
+                            - y_10hz_full[:, MOUTH_CHANNELS].mean(0)
+                        )
+                    )
+                    .square()
+                    .mean()
                 ),
-                "mouth_velocity_mae": float(velocity[:, MOUTH_CHANNELS].abs().mean()),
+                "mouth_velocity_mae": float(
+                    torch.diff(mouth_error, dim=0).abs().mean()
+                ),
                 "mouth_amplitude": float(
                     torch.std(p[:, MOUTH_CHANNELS], dim=0, unbiased=False).mean()
                 ),

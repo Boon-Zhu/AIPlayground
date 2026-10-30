@@ -14,15 +14,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
 import numpy as np
 
+from src.blendshape import BLENDSHAPE_NAMES, N_BLENDSHAPE, action_channel_indices
 from src.inference.api import FPS, FRAMES_PER_CODE
 
-#: Blendshape 维度（ARKit 52）
-N_BLENDSHAPE: int = 52
 #: 形状 / 值域容差
 ATOL: float = 1e-6
 
@@ -82,27 +82,38 @@ def overlap_pair(
 
 
 def compute_metrics(
-    ground_truth: np.ndarray, prediction: np.ndarray, *, fps: int = FPS
+    ground_truth: np.ndarray,
+    prediction: np.ndarray,
+    *,
+    fps: int = FPS,
+    channel_names: Sequence[str] | None = None,
 ) -> SequenceMetrics:
-    """计算 MSE / MAE / velocity_MAE（在重叠帧上）。
+    """计算直接动作 MSE / MAE / velocity_MAE（在重叠帧上）。
 
     Args:
         ground_truth: 真值 Blendshape ``(T, 52)``。
         prediction: 预测 Blendshape ``(T, 52)``。
         fps: 帧率（保留参数，供未来把 velocity 换算成每秒量级）。
+        channel_names: 与最后一维对应的通道元数据；默认使用当前 52 维契约。
     Returns:
-        SequenceMetrics。
+        SequenceMetrics；``_neutral`` 不参与误差。
     """
     del fps  # velocity 用帧间差分，与帧率无关
     gt, pred = overlap_pair(ground_truth, prediction)
-    diff = pred - gt
+    indices = action_channel_indices(
+        channel_names,
+        expected_dimension=gt.shape[-1],
+    )
+    gt_action = gt[..., indices]
+    pred_action = pred[..., indices]
+    diff = pred_action - gt_action
     mse = float(np.mean(diff**2))
     mae = float(np.mean(np.abs(diff)))
-    if gt.shape[0] < 2:
+    if gt_action.shape[0] < 2:
         velocity_mae = 0.0
     else:
-        gt_velocity = np.diff(gt, axis=0)
-        pred_velocity = np.diff(pred, axis=0)
+        gt_velocity = np.diff(gt_action, axis=0)
+        pred_velocity = np.diff(pred_action, axis=0)
         velocity_mae = float(np.mean(np.abs(pred_velocity - gt_velocity)))
     return SequenceMetrics(
         frames=int(gt.shape[0]), mse=mse, mae=mae, velocity_mae=velocity_mae
@@ -110,22 +121,33 @@ def compute_metrics(
 
 
 def per_channel_mae(
-    ground_truth: np.ndarray, prediction: np.ndarray, names: tuple[str, ...]
+    ground_truth: np.ndarray,
+    prediction: np.ndarray,
+    names: Sequence[str] | None = None,
 ) -> list[tuple[str, float]]:
-    """逐通道 MAE 排名（降序，最差在前）。
+    """逐动作通道 MAE 排名（降序，最差在前）。
 
     Args:
         ground_truth: 真值 ``(T, 52)``。
         prediction: 预测 ``(T, 52)``。
-        names: 52 个通道名（顺序与数组一致）。
+        names: 52 个通道名（顺序与数组一致）；默认使用当前输出契约。
     Returns:
-        ``[(通道名, MAE), ...]``，按 MAE 降序。
+        ``[(通道名, MAE), ...]``，按 MAE 降序；``_neutral`` 不参与。
     """
     gt, pred = overlap_pair(ground_truth, prediction)
-    errors = np.mean(np.abs(pred - gt), axis=0)
-    if len(names) != errors.shape[0]:
-        raise ValueError(f"通道名数量 {len(names)} 与维度 {errors.shape[0]} 不一致")
-    ranked = sorted(zip(names, errors.tolist()), key=lambda item: item[1], reverse=True)
+    names_tuple = BLENDSHAPE_NAMES if names is None else tuple(names)
+    indices = action_channel_indices(
+        names_tuple,
+        expected_dimension=gt.shape[-1],
+    )
+    errors = np.mean(
+        np.abs(pred[..., indices] - gt[..., indices]),
+        axis=0,
+    )
+    action_names = tuple(names_tuple[index] for index in indices)
+    ranked = sorted(
+        zip(action_names, errors.tolist()), key=lambda item: item[1], reverse=True
+    )
     return ranked
 
 

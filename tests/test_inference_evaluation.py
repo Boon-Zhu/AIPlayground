@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 import torch
 
+from src.blendshape import BLENDSHAPE_NAMES
 from src.inference.evaluation import (
     N_BLENDSHAPE,
     check_contract,
@@ -37,10 +38,6 @@ class _StubVQVAE:
         return indices.repeat_interleave(3, dim=1)
 
 
-def _names() -> tuple[str, ...]:
-    return tuple(f"ch{i}" for i in range(N_BLENDSHAPE))
-
-
 def test_compute_metrics_matches_hand_calculation() -> None:
     gt = np.zeros((3, N_BLENDSHAPE), dtype=np.float32)
     pred = np.full((3, N_BLENDSHAPE), 0.5, dtype=np.float32)
@@ -50,6 +47,24 @@ def test_compute_metrics_matches_hand_calculation() -> None:
     assert metrics.mae == pytest.approx(0.5)
     # 两条序列的帧间差分都恒为 0 → velocity MAE = 0
     assert metrics.velocity_mae == pytest.approx(0.0)
+
+
+def test_inference_action_metrics_ignore_neutral_and_keep_52_channel_contract() -> None:
+    """推理序列仍通过 52 维契约，但直接动作指标不读取 _neutral。"""
+    gt = np.zeros((3, N_BLENDSHAPE), dtype=np.float32)
+    pred = np.zeros_like(gt)
+    pred[:, 0] = 0.8
+
+    neutral_only = compute_metrics(gt, pred, channel_names=BLENDSHAPE_NAMES)
+    assert check_contract(gt, pred) == []
+    assert neutral_only.mse == pytest.approx(0.0)
+    assert neutral_only.mae == pytest.approx(0.0)
+    assert neutral_only.velocity_mae == pytest.approx(0.0)
+
+    pred[:, 1] = 0.2
+    action_change = compute_metrics(gt, pred, channel_names=BLENDSHAPE_NAMES)
+    assert action_change.mse == pytest.approx(0.04 / 51)
+    assert action_change.mae == pytest.approx(0.2 / 51)
 
 
 def test_compute_metrics_uses_overlap_prefix() -> None:
@@ -79,16 +94,18 @@ def test_velocity_mae_detects_frame_difference() -> None:
 def test_per_channel_mae_ranking_is_descending() -> None:
     gt = np.zeros((2, N_BLENDSHAPE), dtype=np.float32)
     pred = np.zeros((2, N_BLENDSHAPE), dtype=np.float32)
+    pred[:, 0] = 1.0
     pred[:, 7] = 0.9
     pred[:, 3] = 0.3
-    ranking = per_channel_mae(gt, pred, _names())
-    assert ranking[0] == ("ch7", pytest.approx(0.9))
-    assert ranking[1] == ("ch3", pytest.approx(0.3))
-    assert len(ranking) == N_BLENDSHAPE
+    ranking = per_channel_mae(gt, pred)
+    assert ranking[0] == ("cheekSquintLeft", pytest.approx(0.9))
+    assert ranking[1] == ("browInnerUp", pytest.approx(0.3))
+    assert len(ranking) == 51
+    assert "_neutral" not in {name for name, _ in ranking}
 
 
 def test_per_channel_mae_rejects_name_mismatch() -> None:
-    with pytest.raises(ValueError, match="通道名数量"):
+    with pytest.raises(ValueError, match="无法识别通道"):
         per_channel_mae(
             np.zeros((2, N_BLENDSHAPE)), np.zeros((2, N_BLENDSHAPE)), ("a", "b")
         )
