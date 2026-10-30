@@ -38,8 +38,9 @@
 
 - `tests/test_missing_evidence.py`：4 帧阶段 1 fixture 的可靠直接掩码为
   `[T,F,T,F]`，变化端点权重为 `[1,0.4,1,0]`。直接 L1 为 0；相邻 pair 权重为
-  `[0.4,0.4,0]`，加权 velocity L1 为 1；commitment 为 0。测试参数显式标注
-  `TEST ONLY`，不是生产标定值。
+  `[0.4,0.4,0]`；两个有效动作通道产生加权和 1，按 51 个动作通道平均后
+  velocity 为 `2/51`，commitment 为 0。测试参数显式标注 `TEST ONLY`，
+  不是生产标定值。
 - 同一测试文件：Dataset padding 追加 `unknown` 且零权；内部插值端点使用配置的
   有限非零权重；全未知样本的 L1/velocity 为 0，commitment 权重职责保持。
 - `tests/test_missing_evidence.py`：阶段 2 STE velocity 仅消费证据 pair；

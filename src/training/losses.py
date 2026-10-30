@@ -7,10 +7,13 @@ velocity 一致性（T-2/ADR 0004：前向 argmax 硬解码、反向 soft 权重
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 import torch
 import torch.nn.functional as F
 from omegaconf import DictConfig
 
+from src.blendshape import action_channel_indices
 from src.models.vq_vae import VQVAE
 
 
@@ -24,6 +27,8 @@ def vqvae_loss(
     target: torch.Tensor,
     weights: DictConfig,
     valid_frames: torch.Tensor | None = None,
+    *,
+    channel_names: Sequence[str] | None = None,
     direct_frame_mask: torch.Tensor | None = None,
     change_endpoint_weights: torch.Tensor | None = None,
 ) -> dict[str, torch.Tensor]:
@@ -34,17 +39,26 @@ def vqvae_loss(
         target: 目标 Blendshape (B, T, 52)。
         weights: cfg.loss_weights（l1 / velocity / commitment）。
         valid_frames: 可选有效帧数；仅有效帧及其内部帧间差分计入损失。
+        channel_names: 与最后一维对应的通道元数据；默认使用当前 52 维契约。
         direct_frame_mask: 可选直接动作监督掩码 (B, T)；覆盖 valid_frames 的
             帧资格，但不改变 commitment 等内部训练项。
         change_endpoint_weights: 可选变化端点权重 (B, T)。相邻 pair 使用
             ``min(w[t], w[t+1])``；零权端点不参与，插值端点的有限非零权重由
             Dataset 证据配置显式提供。
     Returns:
-        {"total", "l1", "velocity", "commitment"}，各分量已乘权重。
+        {"total", "l1", "velocity", "commitment"}，各分量已乘权重；
+        ``_neutral`` 不参与 l1 与 velocity。
     """
     recon = out["reconstructed"]
+    indices = action_channel_indices(
+        channel_names,
+        expected_dimension=target.shape[-1],
+    )
+    recon_action = recon[..., indices]
+    target_action = target[..., indices]
+
     if valid_frames is None and direct_frame_mask is None:
-        l1 = F.l1_loss(recon, target)
+        l1 = F.l1_loss(recon_action, target_action)
     else:
         mask = _valid_frame_mask(target, valid_frames)
         if direct_frame_mask is not None:
@@ -54,8 +68,8 @@ def vqvae_loss(
                     f"与目标帧范围 {tuple(mask.shape)} 不一致"
                 )
             mask = mask & direct_frame_mask.to(device=target.device, dtype=torch.bool)
-        l1 = ((recon - target).abs() * mask.unsqueeze(-1)).sum() / (
-            mask.sum().clamp(min=1) * target.shape[-1]
+        l1 = ((recon_action - target_action).abs() * mask.unsqueeze(-1)).sum() / (
+            mask.sum().clamp(min=1) * len(indices)
         )
 
     valid_mask = _valid_frame_mask(target, valid_frames)
@@ -81,8 +95,9 @@ def vqvae_loss(
         pair_weights = torch.minimum(endpoint_weights[:, 1:], endpoint_weights[:, :-1])
 
     velocity = (
-        (_frame_diff(recon) - _frame_diff(target)).abs() * pair_weights.unsqueeze(-1)
-    ).sum() / (pair_weights.sum().clamp(min=1e-8) * target.shape[-1])
+        (_frame_diff(recon_action) - _frame_diff(target_action)).abs()
+        * pair_weights.unsqueeze(-1)
+    ).sum() / (pair_weights.sum().clamp(min=1e-8) * len(indices))
     commitment = out["commitment_loss"]
 
     l1_w = weights.l1 * l1
@@ -139,6 +154,8 @@ def velocity_consistency_loss(
     valid_frames: torch.Tensor,
     vqvae: VQVAE,
     temperature: float = 1.0,
+    *,
+    channel_names: Sequence[str] | None = None,
     change_endpoint_weights: torch.Tensor | None = None,
 ) -> dict[str, torch.Tensor]:
     """阶段 2 辅助损失：直通估计（STE）velocity 一致性（T-2/ADR 0004）。
@@ -152,11 +169,13 @@ def velocity_consistency_loss(
         valid_frames: 每样本有效帧数 (B,)。
         vqvae: 冻结的 VQVAE（B3-21）。
         temperature: softmax 温度。
+        channel_names: 与 Blendshape 最后一维对应的通道元数据；默认使用当前
+            52 维契约。
         change_endpoint_weights: 可选逐帧证据权重 (B, 3*T_code)。相邻
             Blendshape 帧 pair 使用 ``min(w[t], w[t+1])``；未知/边缘复制/
             padding 为零，内部插值使用 Dataset 显式配置的有限非零权重。
     Returns:
-        {"velocity_consistency"}。
+        {"velocity_consistency"}；``_neutral`` 不参与直接动作项。
     """
     hard_idx = logits.argmax(dim=-1)  # (B, T_code)
     z_q_hard = vqvae.quantizer.decode_from_codes(hard_idx)  # (B, T_code, D)
@@ -165,6 +184,12 @@ def velocity_consistency_loss(
     # STE：前向值 = z_q_hard（真实离散码），反向梯度经 z_q_soft 回传 logits
     z_q = z_q_soft + (z_q_hard - z_q_soft).detach()
     pred = vqvae.decoder(z_q)  # (B, 3*T_code, 52)
+    indices = action_channel_indices(
+        channel_names,
+        expected_dimension=pred.shape[-1],
+    )
+    pred_action = pred[..., indices]
+    target_action = blendshape[..., indices]
 
     T_frames = pred.shape[1]
     arange = (
@@ -173,7 +198,8 @@ def velocity_consistency_loss(
     )
     mask_v = arange[:, 1:] & arange[:, :-1]  # 帧 i 与 i-1 均有效
     diff = (
-        (pred[:, 1:] - pred[:, :-1]) - (blendshape[:, 1:] - blendshape[:, :-1])
+        (pred_action[:, 1:] - pred_action[:, :-1])
+        - (target_action[:, 1:] - target_action[:, :-1])
     ).abs()
     if change_endpoint_weights is None:
         pair_weights = mask_v.to(dtype=diff.dtype)
@@ -192,6 +218,6 @@ def velocity_consistency_loss(
         endpoints = endpoints * arange.to(dtype=diff.dtype)
         pair_weights = torch.minimum(endpoints[:, 1:], endpoints[:, :-1])
     loss = (diff * pair_weights.unsqueeze(-1)).sum() / (
-        pair_weights.sum().clamp(min=1e-8) * pred.shape[2]
+        pair_weights.sum().clamp(min=1e-8) * len(indices)
     )
     return {"velocity_consistency": loss}

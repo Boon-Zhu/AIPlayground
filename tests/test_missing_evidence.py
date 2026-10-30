@@ -28,17 +28,9 @@ from src.training.losses import velocity_consistency_loss, vqvae_loss
 
 def test_vqvae_loss_uses_direct_and_change_evidence_masks() -> None:
     """手算 fixture：插值端点有限参与变化，边缘补帧不参与任何真实动作项。"""
-    target = torch.zeros(1, 4, 2)
-    reconstructed = torch.tensor(
-        [
-            [
-                [0.0, 0.0],
-                [1.0, 1.0],
-                [0.0, 0.0],
-                [1.0, 1.0],
-            ]
-        ]
-    )
+    target = torch.zeros(1, 4, 52)
+    reconstructed = torch.zeros(1, 4, 52)
+    reconstructed[:, :, 1:3] = torch.tensor([0.0, 1.0, 0.0, 1.0])[None, :, None]
     direct_frame_mask = torch.tensor([[True, False, True, False]])
     change_endpoint_weights = torch.tensor([[1.0, 0.4, 1.0, 0.0]])
 
@@ -56,8 +48,9 @@ def test_vqvae_loss_uses_direct_and_change_evidence_masks() -> None:
 
     # 手算：直接项只含帧 0/2，两者误差均为 0。
     assert losses["l1"].item() == pytest.approx(0.0)
-    # 手算变化项：pair 权重 = [0.4, 0.4, 0]，加权 L1 均值 = 1。
-    assert losses["velocity"].item() == pytest.approx(1.0)
+    # 手算变化项：pair 权重 = [0.4, 0.4, 0]；两个动作通道各产生
+    # 加权 L1 1，最终按 51 个动作通道平均为 2/51。_neutral 不参与。
+    assert losses["velocity"].item() == pytest.approx(2.0 / 51.0)
     assert losses["commitment"].item() == pytest.approx(0.0)
 
 

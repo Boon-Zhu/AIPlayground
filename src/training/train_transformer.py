@@ -21,6 +21,7 @@ from torch import nn
 from torch.utils.data import DataLoader, Subset
 from torch.utils.tensorboard import SummaryWriter
 
+from src.blendshape import N_ACTION_CHANNELS
 from src.data.dataset import (
     MultimodalBatch,
     MultimodalDataset,
@@ -459,7 +460,7 @@ def evaluate(
                 batch["codes"],
                 batch["memory_mask"],
             )
-            n_channels = int(batch["blendshape"].shape[-1])
+            n_channels = N_ACTION_CHANNELS
 
             if code_positions > 0:
                 ce = cross_entropy_loss(

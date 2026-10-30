@@ -28,6 +28,7 @@ from omegaconf import DictConfig, OmegaConf
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from src.blendshape import ACTION_CHANNEL_INDICES
 from src.models.vq_vae import VQVAE
 from src.training.losses import cross_entropy_loss, velocity_consistency_loss
 from src.training.vqvae_experiment import MOUTH_CHANNELS
@@ -53,7 +54,7 @@ LOWER_IS_BETTER = (
     "mouth_centered_mse_30fps",
     "full_mae",
     "mouth_mae",
-    "physical_velocity_mae_52",
+    "physical_velocity_mae_action",
     "physical_velocity_mae_mouth",
 )
 
@@ -127,8 +128,10 @@ def _manual_losses(
     hard_codes = logits.argmax(dim=-1)
     prediction = vqvae.decode_from_codes(hard_codes)
     frame_count = int(valid_frames.item())
-    pred_diff = prediction[:, 1:frame_count] - prediction[:, : frame_count - 1]
-    truth_diff = truth[:, 1:frame_count] - truth[:, : frame_count - 1]
+    pred_action = prediction[..., ACTION_CHANNEL_INDICES]
+    truth_action = truth[..., ACTION_CHANNEL_INDICES]
+    pred_diff = pred_action[:, 1:frame_count] - pred_action[:, : frame_count - 1]
+    truth_diff = truth_action[:, 1:frame_count] - truth_action[:, : frame_count - 1]
     velocity = (pred_diff - truth_diff).abs().mean()
     return {"ce": float(ce), "velocity": float(velocity)}
 
@@ -224,6 +227,7 @@ def compute_physical_metrics(
     target = truth[0, :frame_count].double()
 
     error = pred - target
+    action_error = error[..., ACTION_CHANNEL_INDICES]
     pred_centered = pred - pred.mean(0)
     truth_centered = target - target.mean(0)
     centered = pred_centered - truth_centered
@@ -234,7 +238,13 @@ def compute_physical_metrics(
     truth_10hz_centered = truth_10hz - truth_10hz.mean(0)
     centered_10hz = pred_10hz_centered - truth_10hz_centered
 
-    full_pearson, full_valid = _channel_pearson(pred, target, pearson_std_floor)
+    action_pred = pred[..., ACTION_CHANNEL_INDICES]
+    action_target = target[..., ACTION_CHANNEL_INDICES]
+    full_pearson, full_valid = _channel_pearson(
+        action_pred,
+        action_target,
+        pearson_std_floor,
+    )
     mouth_pearson, mouth_valid = _channel_pearson(
         pred[:, MOUTH_CHANNELS],
         target[:, MOUTH_CHANNELS],
@@ -245,29 +255,37 @@ def compute_physical_metrics(
     velocity_error = velocity - truth_velocity
 
     return {
-        "full_centered_mse_10hz": float(centered_10hz.square().mean()),
+        "full_centered_mse_10hz": float(
+            centered_10hz[..., ACTION_CHANNEL_INDICES].square().mean()
+        ),
         "mouth_centered_mse_10hz": float(
             centered_10hz[:, MOUTH_CHANNELS].square().mean()
         ),
-        "full_centered_mse_30fps": float(centered.square().mean()),
+        "full_centered_mse_30fps": float(
+            centered[..., ACTION_CHANNEL_INDICES].square().mean()
+        ),
         "mouth_centered_mse_30fps": float(centered[:, MOUTH_CHANNELS].square().mean()),
-        "full_mae": float(error.abs().mean()),
+        "full_mae": float(action_error.abs().mean()),
         "mouth_mae": float(error[:, MOUTH_CHANNELS].abs().mean()),
-        "physical_velocity_mae_52": float(velocity_error.abs().mean()),
+        "physical_velocity_mae_action": float(
+            velocity_error[..., ACTION_CHANNEL_INDICES].abs().mean()
+        ),
         "physical_velocity_mae_mouth": float(
             velocity_error[:, MOUTH_CHANNELS].abs().mean()
         ),
         "full_pearson": full_pearson,
         "full_pearson_valid_channels": full_valid,
-        "full_pearson_total_channels": 52,
+        "full_pearson_total_channels": len(ACTION_CHANNEL_INDICES),
         "mouth_pearson": mouth_pearson,
         "mouth_pearson_valid_channels": mouth_valid,
         "mouth_pearson_total_channels": len(MOUTH_CHANNELS),
-        "full_amplitude": float(torch.std(pred, dim=0, unbiased=False).mean()),
+        "full_amplitude": float(torch.std(action_pred, dim=0, unbiased=False).mean()),
         "mouth_amplitude": float(
             torch.std(pred[:, MOUTH_CHANNELS], dim=0, unbiased=False).mean()
         ),
-        "truth_full_amplitude": float(torch.std(target, dim=0, unbiased=False).mean()),
+        "truth_full_amplitude": float(
+            torch.std(action_target, dim=0, unbiased=False).mean()
+        ),
         "truth_mouth_amplitude": float(
             torch.std(target[:, MOUTH_CHANNELS], dim=0, unbiased=False).mean()
         ),
@@ -344,7 +362,7 @@ def summarize_paired_deltas(
         "mouth_centered_mse_30fps",
         "full_mae",
         "mouth_mae",
-        "physical_velocity_mae_52",
+        "physical_velocity_mae_action",
         "physical_velocity_mae_mouth",
         "full_pearson",
         "mouth_pearson",
@@ -582,7 +600,7 @@ def compute_ranking_agreement(
         ("total", "mouth_pearson", True, False),
         ("ce", "mouth_centered_mse_10hz", True, True),
         ("velocity", "mouth_centered_mse_10hz", True, True),
-        ("total", "physical_velocity_mae_52", True, True),
+        ("total", "physical_velocity_mae_action", True, True),
     )
     per_clip: dict[tuple[str, str, str, str], list[dict[str, Any]]] = defaultdict(list)
     for key, clip_rows in sorted(by_clip.items()):
@@ -1236,13 +1254,13 @@ def _velocity_physical_parity(
     tolerance: float,
 ) -> dict[str, Any]:
     errors = [
-        abs(float(row["velocity"]) - float(row["physical_velocity_mae_52"]))
+        abs(float(row["velocity"]) - float(row["physical_velocity_mae_action"]))
         for row in rows
     ]
     maximum = max(errors, default=0.0)
     if maximum > tolerance:
         raise ValueError(
-            f"训练 velocity 与独立物理 velocity_mae_52 不一致: "
+            f"训练 velocity 与独立物理 velocity_mae_action 不一致: "
             f"max={maximum} > {tolerance}"
         )
     return {
@@ -1506,7 +1524,7 @@ def main(cfg: DictConfig) -> None:
             "ce_weight": ce_weight,
             "velocity_weight": velocity_weight,
             "temperature": temperature,
-            "velocity_channels": 52,
+            "velocity_channels": len(ACTION_CHANNEL_INDICES),
             "velocity_rate": "30 FPS adjacent-frame difference",
             "ce_masked_by": "valid_codes",
             "velocity_masked_by": "valid_frames",

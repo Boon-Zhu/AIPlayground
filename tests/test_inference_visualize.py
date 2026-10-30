@@ -13,8 +13,11 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from src.inference.visualize import (
+from src.blendshape import (
+    ACTION_CHANNEL_NAMES,
     BLENDSHAPE_NAMES,
+)
+from src.inference.visualize import (
     CANVAS_H,
     CANVAS_W,
     CHANNEL_GROUPS,
@@ -51,6 +54,11 @@ def test_blendshape_names_follow_arkit_order() -> None:
     assert BLENDSHAPE_NAMES[-1] == "noseSneerRight"
     assert "jawOpen" in BLENDSHAPE_NAMES
     assert "tongueOut" not in BLENDSHAPE_NAMES
+
+
+def test_action_channels_exclude_only_neutral_from_output_contract() -> None:
+    assert len(ACTION_CHANNEL_NAMES) == 51
+    assert set(ACTION_CHANNEL_NAMES) == set(BLENDSHAPE_NAMES) - {"_neutral"}
 
 
 def test_groups_and_key_channels_are_subsets() -> None:

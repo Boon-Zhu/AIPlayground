@@ -13,10 +13,12 @@ import numpy as np
 import torch
 from omegaconf import DictConfig
 
+from src.blendshape import ACTION_CHANNEL_INDICES
 from src.inference.visualize import BLENDSHAPE_NAMES, KEY_CHANNELS, plot_comparison
 from src.models.vq_vae import VQVAE
 from src.training.metrics import compute_blendshape_metrics
 from src.training.vqvae_experiment import (
+    MOUTH_CHANNEL_NAMES,
     MOUTH_CHANNELS,
     calibrate_threshold,
     load_experiment_splits,
@@ -94,6 +96,7 @@ def reconstruction_metrics(
         torch.from_numpy(pred[:, MOUTH_CHANNELS])[None],
         torch.from_numpy(target[:, MOUTH_CHANNELS])[None],
         valid,
+        channel_names=MOUTH_CHANNEL_NAMES,
     )
     metrics.update({f"mouth_{k}": v for k, v in mouth.items()})
     key_indices = [BLENDSHAPE_NAMES.index(k) for k in KEY_CHANNELS]
@@ -238,10 +241,18 @@ def diagnose(cfg: DictConfig) -> dict[str, Any]:
                 )
                 noisy_pred = perturbed["reconstructed"][0].cpu().numpy()
                 row[f"{prefix}_reconstruction_change"] = float(
-                    np.abs(noisy_pred - pred).mean()
+                    np.abs(
+                        noisy_pred[:, ACTION_CHANNEL_INDICES]
+                        - pred[:, ACTION_CHANNEL_INDICES]
+                    ).mean()
                 )
                 row[f"{prefix}_input_change"] = float((noisy - x).abs().mean())
-                row[f"{prefix}_mae"] = float(np.abs(noisy_pred - target).mean())
+                row[f"{prefix}_mae"] = float(
+                    np.abs(
+                        noisy_pred[:, ACTION_CHANNEL_INDICES]
+                        - target[:, ACTION_CHANNEL_INDICES]
+                    ).mean()
+                )
             seq_len, edge = int(cfg.data.seq_len), int(exp.edge_codes)
             if len(target) >= seq_len and seq_len // 3 > 2 * edge:
                 start = ((len(target) - seq_len) // 2) // 3 * 3
