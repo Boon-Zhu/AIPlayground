@@ -14,12 +14,21 @@ import json
 import os
 from collections import OrderedDict
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import Any, NotRequired, TypedDict
 
 import numpy as np
 import torch
 from torch.utils.data import Dataset
 
+from src.data.missing_evidence import (
+    EVIDENCE_SCHEMA_VERSION,
+    EvidenceRecord,
+    EvidenceStatusCode,
+    MissingEvidenceSettings,
+    load_blendshape_evidence,
+    long_gap_record,
+    pad_window_evidence,
+)
 from src.models.text_encoder import summary_to_text
 
 
@@ -35,6 +44,34 @@ class MultimodalSample(TypedDict):
     valid_codes: int
     clip_id: str
     start_frame: int
+    evidence_status: NotRequired[torch.Tensor]
+    direct_frame_mask: NotRequired[torch.Tensor]
+    change_endpoint_weights: NotRequired[torch.Tensor]
+
+
+class BlendshapeSample(TypedDict):
+    """阶段 1 单窗口样本：Blendshape 与逐帧缺失证据。"""
+
+    blendshape: torch.Tensor
+    valid_frames: int
+    clip_id: str
+    start_frame: int
+    evidence_status: torch.Tensor
+    direct_frame_mask: torch.Tensor
+    change_endpoint_weights: torch.Tensor
+
+
+class BlendshapeBatch(TypedDict):
+    """阶段 1 collate 输出。"""
+
+    blendshape: torch.Tensor
+    valid_frames: torch.Tensor
+    clip_id: list[str]
+    start_frame: torch.Tensor
+    evidence_schema_version: str
+    evidence_status: torch.Tensor
+    direct_frame_mask: torch.Tensor
+    change_endpoint_weights: torch.Tensor
 
 
 class MultimodalBatch(TypedDict):
@@ -50,9 +87,13 @@ class MultimodalBatch(TypedDict):
     valid_codes: torch.Tensor
     clip_id: list[str]
     start_frame: torch.Tensor
+    evidence_schema_version: str
+    evidence_status: torch.Tensor
+    direct_frame_mask: torch.Tensor
+    change_endpoint_weights: torch.Tensor
 
 
-class BlendshapeDataset(Dataset[torch.Tensor]):
+class BlendshapeDataset(Dataset[torch.Tensor | BlendshapeSample]):
     """从 .npy/.pt 文件加载真实 Blendshape 序列。
 
     变长序列使用滑动窗口处理（窗口 T=seq_len, stride=stride, 50% overlap），
@@ -66,6 +107,8 @@ class BlendshapeDataset(Dataset[torch.Tensor]):
         seq_len: int = 90,
         stride: int = 45,
         files: list[str] | None = None,
+        return_evidence: bool = False,
+        missing_evidence: MissingEvidenceSettings | None = None,
     ) -> None:
         """
         Args:
@@ -74,9 +117,14 @@ class BlendshapeDataset(Dataset[torch.Tensor]):
             stride: 滑动窗口步长（帧数），默认 45（50% overlap）。
             files: 显式数据文件列表（T-5，阶段 1 按文件划分 train/val）；
                 为 None 时保持目录 glob 行为（向后兼容）。
+            return_evidence: True 时返回带逐帧证据的 dict；False 保持历史
+                ``torch.Tensor`` 返回契约为兼容旧实验入口。
+            missing_evidence: 证据权重与长缺失隔离策略。
         """
         self.seq_len = seq_len
         self.stride = stride
+        self.return_evidence = return_evidence
+        self.missing_evidence = missing_evidence or MissingEvidenceSettings()
 
         # 收集所有数据文件（显式列表优先，否则目录 glob）
         if files is None:
@@ -92,10 +140,36 @@ class BlendshapeDataset(Dataset[torch.Tensor]):
         # 预计算所有窗口索引: (file_idx, start_frame)
         self.windows: list[tuple[int, int]] = []
         self._file_cache: dict[int, np.ndarray] = {}
+        self._file_evidence: dict[int, EvidenceRecord] = {}
+        self.isolated_clips: list[Any] = []
 
         for file_idx, filepath in enumerate(self.files):
             data = self._load(filepath)
             T = data.shape[0]
+            if self.return_evidence or self.missing_evidence.enabled:
+                try:
+                    evidence = load_blendshape_evidence(
+                        filepath,
+                        frame_count=T,
+                        settings=self.missing_evidence,
+                        clip_id=Path(filepath).stem.removesuffix("_blendshape"),
+                    )
+                except ValueError as exc:
+                    raise ValueError(f"阶段 1 证据不可用: {filepath}: {exc}") from exc
+                self._file_evidence[file_idx] = evidence
+                threshold = self.missing_evidence.long_gap_frames
+                isolation = (
+                    long_gap_record(
+                        evidence,
+                        clip_id=Path(filepath).stem.removesuffix("_blendshape"),
+                        threshold_frames=threshold,
+                    )
+                    if threshold is not None
+                    else None
+                )
+                if isolation is not None:
+                    self.isolated_clips.append(isolation)
+                    continue
             if T >= seq_len:
                 # 从头开始按 stride 滑动
                 for start in range(0, T - seq_len + 1, stride):
@@ -137,7 +211,7 @@ class BlendshapeDataset(Dataset[torch.Tensor]):
     def __len__(self) -> int:
         return len(self.windows)
 
-    def __getitem__(self, idx: int) -> torch.Tensor:
+    def __getitem__(self, idx: int) -> torch.Tensor | BlendshapeSample:
         """
         Returns:
             Blendshape 窗口 (seq_len, 52) 的 FloatTensor。
@@ -152,7 +226,26 @@ class BlendshapeDataset(Dataset[torch.Tensor]):
             pad_width = ((0, self.seq_len - actual_len), (0, 0))
             window = np.pad(window, pad_width, mode="constant", constant_values=0.0)
 
-        return torch.from_numpy(window.copy()).float()
+        blend = torch.from_numpy(window.copy()).float()
+        if not self.return_evidence:
+            return blend
+        file_idx, start = self.windows[idx]
+        direct, endpoints, status = pad_window_evidence(
+            self._file_evidence[file_idx],
+            start=start,
+            length=self.seq_len,
+            settings=self.missing_evidence,
+        )
+        clip_id = Path(self.files[file_idx]).stem.removesuffix("_blendshape")
+        return {
+            "blendshape": blend,
+            "valid_frames": min(self.seq_len, data.shape[0] - start),
+            "clip_id": clip_id,
+            "start_frame": start,
+            "evidence_status": status,
+            "direct_frame_mask": direct,
+            "change_endpoint_weights": endpoints,
+        }
 
     def window_valid_frames(self, idx: int) -> int:
         """返回第 idx 个窗口的有效帧数（T-11，评估掩码用）。
@@ -167,7 +260,7 @@ class BlendshapeDataset(Dataset[torch.Tensor]):
         return min(self.seq_len, T - start)
 
 
-class SyntheticBlendshapeDataset(Dataset[torch.Tensor]):
+class SyntheticBlendshapeDataset(Dataset[torch.Tensor | BlendshapeSample]):
     """合成 Blendshape 数据集：正弦波叠加 + 高斯噪声。
 
     每帧为 52 维独立正弦波（随机频率、相位、振幅）+ 独立高斯噪声。
@@ -181,6 +274,7 @@ class SyntheticBlendshapeDataset(Dataset[torch.Tensor]):
         seq_len: int = 90,
         noise_std: float = 0.02,
         seed: int = 42,
+        return_evidence: bool = False,
     ) -> None:
         """
         Args:
@@ -188,6 +282,7 @@ class SyntheticBlendshapeDataset(Dataset[torch.Tensor]):
             seq_len: 每样本帧数，必须能被 3 整除。
             noise_std: 高斯噪声标准差。
             seed: 随机种子，确保确定性。
+            return_evidence: True 时返回合成可靠证据，供阶段 1 训练入口消费。
         """
         if seq_len % 3 != 0:
             raise ValueError(f"seq_len={seq_len} 必须能被 3 整除（3× 时间压缩要求）")
@@ -196,6 +291,7 @@ class SyntheticBlendshapeDataset(Dataset[torch.Tensor]):
         self.seq_len = seq_len
         self.noise_std = noise_std
         self.seed = seed
+        self.return_evidence = return_evidence
 
         rng = np.random.RandomState(seed)
 
@@ -229,12 +325,23 @@ class SyntheticBlendshapeDataset(Dataset[torch.Tensor]):
     def __len__(self) -> int:
         return self.num_samples
 
-    def __getitem__(self, idx: int) -> torch.Tensor:
+    def __getitem__(self, idx: int) -> torch.Tensor | BlendshapeSample:
         """
         Returns:
             Blendshape 序列 (seq_len, 52) 的 FloatTensor，值域 [0, 1]。
         """
-        return self.data[idx]
+        blend = self.data[idx]
+        if not self.return_evidence:
+            return blend
+        return {
+            "blendshape": blend,
+            "valid_frames": self.seq_len,
+            "clip_id": f"synthetic_{idx}",
+            "start_frame": 0,
+            "evidence_status": torch.zeros(self.seq_len, dtype=torch.int8),
+            "direct_frame_mask": torch.ones(self.seq_len, dtype=torch.bool),
+            "change_endpoint_weights": torch.ones(self.seq_len, dtype=torch.float32),
+        }
 
     def window_valid_frames(self, idx: int) -> int:
         """合成样本窗口恒为完整帧数（与 BlendshapeDataset 接口对称，T-11）。"""
@@ -271,6 +378,7 @@ class MultimodalDataset(Dataset[MultimodalSample]):
         audio_feature_dim: int = 1280,
         audio_feature_fps: float = 50.0,
         max_cached_clips: int = 32,
+        missing_evidence: MissingEvidenceSettings | None = None,
     ) -> None:
         """构建多模态数据集。
 
@@ -284,6 +392,7 @@ class MultimodalDataset(Dataset[MultimodalSample]):
             audio_feature_dim: Whisper 特征维度，默认 1280（ADR 0001）。
             audio_feature_fps: Whisper 特征帧率，默认 50.0。
             max_cached_clips: 有界 LRU 缓存容量（B3-35）。
+            missing_evidence: 逐帧缺失证据权重与长缺失隔离策略。
         """
         if seq_len % 3 != 0:
             raise ValueError(f"seq_len={seq_len} 必须能被 3 整除（B3-16 契约）")
@@ -303,15 +412,38 @@ class MultimodalDataset(Dataset[MultimodalSample]):
         self.audio_feature_dim = audio_feature_dim
         self.audio_feature_fps = audio_feature_fps
         self.max_cached_clips = max_cached_clips
+        self.missing_evidence = missing_evidence or MissingEvidenceSettings()
 
         self._clip_T: dict[str, int] = {}
         self._cache: OrderedDict[str, dict[str, Any]] = OrderedDict()
+        self._clip_evidence: dict[str, EvidenceRecord] = {}
+        self.isolated_clips: list[Any] = []
         self.windows: list[tuple[int, int]] = []
 
         for clip_idx, clip_id in enumerate(self.clip_ids):
             self._validate_clip_files(clip_id)
             T = self._clip_blendshape_T(clip_id)
             self._clip_T[clip_id] = T
+            evidence = load_blendshape_evidence(
+                self.data_dir / clip_id / f"{clip_id}_blendshape.npy",
+                frame_count=T,
+                settings=self.missing_evidence,
+                clip_id=clip_id,
+            )
+            self._clip_evidence[clip_id] = evidence
+            threshold = self.missing_evidence.long_gap_frames
+            isolation = (
+                long_gap_record(
+                    evidence,
+                    clip_id=clip_id,
+                    threshold_frames=threshold,
+                )
+                if threshold is not None
+                else None
+            )
+            if isolation is not None:
+                self.isolated_clips.append(isolation)
+                continue
             self._add_clip_windows(clip_idx, T)
 
     # ---- 片段加载 -----------------------------------------------------------
@@ -379,6 +511,7 @@ class MultimodalDataset(Dataset[MultimodalSample]):
             "codes": codes,
             "words": words,
             "summary": summary,
+            "evidence": self._clip_evidence[clip_id],
         }
         self._cache[clip_id] = data
         if len(self._cache) > self.max_cached_clips:
@@ -473,6 +606,12 @@ class MultimodalDataset(Dataset[MultimodalSample]):
 
         n_codes = self.seq_len // 3
         valid_codes = min(max(len(data["codes"]) - start // 3, 0), n_codes)
+        direct_mask, endpoint_weights, evidence_status = pad_window_evidence(
+            data["evidence"],
+            start=start,
+            length=self.seq_len,
+            settings=self.missing_evidence,
+        )
 
         return {
             "audio_features": self._window_audio(data["audio_features"], start),
@@ -484,6 +623,9 @@ class MultimodalDataset(Dataset[MultimodalSample]):
             "valid_codes": valid_codes,
             "clip_id": clip_id,
             "start_frame": start,
+            "evidence_status": evidence_status,
+            "direct_frame_mask": direct_mask,
+            "change_endpoint_weights": endpoint_weights,
         }
 
 
@@ -571,6 +713,9 @@ class SyntheticMultimodalDataset(Dataset[MultimodalSample]):
             "valid_codes": self.seq_len // 3,
             "clip_id": f"synthetic_{idx}",
             "start_frame": 0,
+            "evidence_status": torch.zeros(self.seq_len, dtype=torch.int8),
+            "direct_frame_mask": torch.ones(self.seq_len, dtype=torch.bool),
+            "change_endpoint_weights": torch.ones(self.seq_len, dtype=torch.float32),
         }
 
 
@@ -597,6 +742,37 @@ def multimodal_collate(batch: list[MultimodalSample]) -> MultimodalBatch:
     valid_codes = torch.tensor([int(b["valid_codes"]) for b in batch], dtype=torch.long)
     start_frames = torch.tensor(
         [int(b["start_frame"]) for b in batch], dtype=torch.long
+    )
+    evidence_status = torch.stack(
+        [
+            b.get(
+                "evidence_status",
+                _legacy_evidence_status(
+                    int(b["valid_frames"]), b["blendshape"].shape[0]
+                ),
+            )
+            for b in batch
+        ]
+    )
+    direct_frame_mask = torch.stack(
+        [
+            b.get(
+                "direct_frame_mask",
+                _legacy_direct_mask(int(b["valid_frames"]), b["blendshape"].shape[0]),
+            )
+            for b in batch
+        ]
+    )
+    change_endpoint_weights = torch.stack(
+        [
+            b.get(
+                "change_endpoint_weights",
+                _legacy_endpoint_weights(
+                    int(b["valid_frames"]), b["blendshape"].shape[0]
+                ),
+            )
+            for b in batch
+        ]
     )
     texts = [str(b["text"]) for b in batch]
     clip_ids = [str(b["clip_id"]) for b in batch]
@@ -625,4 +801,71 @@ def multimodal_collate(batch: list[MultimodalSample]) -> MultimodalBatch:
         "valid_codes": valid_codes,
         "clip_id": clip_ids,
         "start_frame": start_frames,
+        "evidence_schema_version": EVIDENCE_SCHEMA_VERSION,
+        "evidence_status": evidence_status,
+        "direct_frame_mask": direct_frame_mask,
+        "change_endpoint_weights": change_endpoint_weights,
+    }
+
+
+def _legacy_evidence_status(valid_frames: int, length: int) -> torch.Tensor:
+    """旧手工 batch fixture 的兼容默认：真实帧按证据未知，padding 同样未知。"""
+    del valid_frames
+    return torch.full(
+        (length,),
+        int(EvidenceStatusCode.UNKNOWN),
+        dtype=torch.int8,
+    )
+
+
+def _legacy_direct_mask(valid_frames: int, length: int) -> torch.Tensor:
+    """旧手工 fixture 未提供证据时保持原有窗口掩码行为。"""
+    return torch.arange(length) < valid_frames
+
+
+def _legacy_endpoint_weights(valid_frames: int, length: int) -> torch.Tensor:
+    """旧手工 fixture 未提供证据时保持原有窗口掩码行为。"""
+    return (torch.arange(length) < valid_frames).to(torch.float32)
+
+
+def blendshape_collate(
+    batch: list[torch.Tensor | BlendshapeSample],
+) -> BlendshapeBatch:
+    """聚合阶段 1 样本；兼容旧实验直接返回 Tensor 的 Dataset。"""
+    if not batch:
+        raise ValueError("blendshape_collate 收到空 batch")
+    blends: list[torch.Tensor] = []
+    statuses: list[torch.Tensor] = []
+    direct_masks: list[torch.Tensor] = []
+    endpoint_weights: list[torch.Tensor] = []
+    valid_frames: list[int] = []
+    clip_ids: list[str] = []
+    start_frames: list[int] = []
+    for index, sample in enumerate(batch):
+        if isinstance(sample, torch.Tensor):
+            length = sample.shape[0]
+            blends.append(sample)
+            valid_frames.append(length)
+            statuses.append(_legacy_evidence_status(length, length))
+            direct_masks.append(_legacy_direct_mask(length, length))
+            endpoint_weights.append(_legacy_endpoint_weights(length, length))
+            clip_ids.append(f"legacy_{index}")
+            start_frames.append(0)
+            continue
+        blends.append(sample["blendshape"])
+        valid_frames.append(int(sample["valid_frames"]))
+        statuses.append(sample["evidence_status"])
+        direct_masks.append(sample["direct_frame_mask"])
+        endpoint_weights.append(sample["change_endpoint_weights"])
+        clip_ids.append(str(sample["clip_id"]))
+        start_frames.append(int(sample["start_frame"]))
+    return {
+        "blendshape": torch.stack(blends),
+        "valid_frames": torch.tensor(valid_frames, dtype=torch.long),
+        "clip_id": clip_ids,
+        "start_frame": torch.tensor(start_frames, dtype=torch.long),
+        "evidence_schema_version": EVIDENCE_SCHEMA_VERSION,
+        "evidence_status": torch.stack(statuses),
+        "direct_frame_mask": torch.stack(direct_masks),
+        "change_endpoint_weights": torch.stack(endpoint_weights),
     }

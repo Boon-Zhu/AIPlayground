@@ -276,6 +276,7 @@ class TestSyntheticDataset:
         """合成数据集输出形状应为 (seq_len, 52)。"""
         ds = SyntheticBlendshapeDataset(num_samples=8, seq_len=90, seed=42)
         sample = ds[0]
+        assert isinstance(sample, torch.Tensor)
         assert sample.shape == (90, 52)
 
     def test_value_range(self):
@@ -283,6 +284,7 @@ class TestSyntheticDataset:
         ds = SyntheticBlendshapeDataset(num_samples=8, seq_len=90, seed=42)
         for i in range(len(ds)):
             sample = ds[i]
+            assert isinstance(sample, torch.Tensor)
             assert sample.min() >= 0.0, f"样本 {i} 最小值 {sample.min()} < 0"
             assert sample.max() <= 1.0, f"样本 {i} 最大值 {sample.max()} > 1"
 
@@ -298,5 +300,11 @@ class TestSyntheticDataset:
         """相同 seed 应产生相同数据。"""
         ds1 = SyntheticBlendshapeDataset(num_samples=4, seq_len=90, seed=42)
         ds2 = SyntheticBlendshapeDataset(num_samples=4, seq_len=90, seed=42)
-        assert torch.allclose(ds1[0], ds2[0])
-        assert torch.allclose(ds1[-1], ds2[-1])
+        first, last = ds1[0], ds2[0]
+        assert isinstance(first, torch.Tensor)
+        assert isinstance(last, torch.Tensor)
+        assert torch.allclose(first, last)
+        first, last = ds1[-1], ds2[-1]
+        assert isinstance(first, torch.Tensor)
+        assert isinstance(last, torch.Tensor)
+        assert torch.allclose(first, last)

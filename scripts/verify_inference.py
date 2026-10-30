@@ -54,6 +54,11 @@ from src.inference.evaluation import (  # noqa: E402
     per_channel_mae,
     vqvae_roundtrip,
 )
+from src.data.missing_evidence import (  # noqa: E402
+    MissingEvidenceSettings,
+    load_blendshape_evidence,
+    long_gap_record,
+)
 from src.inference.visualize import (  # noqa: E402
     BLENDSHAPE_NAMES,
     plot_channel_ranking,
@@ -115,6 +120,7 @@ class SampleResult:
     selected: list[ClipRef] = field(default_factory=list)
     excluded: Counter[str] = field(default_factory=Counter)
     candidates: Counter[str] = field(default_factory=Counter)
+    isolation_records: list[dict[str, Any]] = field(default_factory=list)
 
 
 def source_of(clip_id: str) -> str:
@@ -171,6 +177,7 @@ def collect_clips(
     raw_root: Path | None = None,
     failure_ids: set[str] | None = None,
     overrun_ids: set[str] | None = None,
+    long_gap_frames: int | None = None,
 ) -> SampleResult:
     """扫描 ``data/processed`` 并按排除规则收集候选片段。"""
     result = SampleResult()
@@ -206,6 +213,28 @@ def collect_clips(
             if missing:
                 result.excluded["六件套缺失"] += 1
                 continue
+            if long_gap_frames is not None:
+                blendshape_path = clip_dir / f"{clip_id}_blendshape.npy"
+                frame_count = int(np.load(blendshape_path, mmap_mode="r").shape[0])
+                evidence = load_blendshape_evidence(
+                    blendshape_path,
+                    frame_count=frame_count,
+                    settings=MissingEvidenceSettings(
+                        enabled=True,
+                        long_gap_frames=long_gap_frames,
+                        unknown_policy="mask",
+                    ),
+                    clip_id=clip_id,
+                )
+                isolation = long_gap_record(
+                    evidence,
+                    clip_id=clip_id,
+                    threshold_frames=long_gap_frames,
+                )
+                if isolation is not None:
+                    result.excluded["长缺失隔离"] += 1
+                    result.isolation_records.append(isolation.to_dict())
+                    continue
             duration = wav_duration(clip_dir / f"{clip_id}_vocals.wav")
             if duration > MAX_DURATION_S or duration < MIN_DURATION_S:
                 result.excluded["时长越界"] += 1
@@ -798,6 +827,12 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--quality", default="data/quality/alignment-overrun.json", help="越界排除清单"
     )
     parser.add_argument(
+        "--long-gap-frames",
+        type=int,
+        default=None,
+        help="显式长缺失判据（帧）；缺省不启用，不提供生产默认值",
+    )
+    parser.add_argument(
         "--per-source", type=int, default=DEFAULT_PER_SOURCE, help="每个来源抽样条数"
     )
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED, help="抽样随机种子")
@@ -856,6 +891,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         processed_root,
         raw_root=Path(args.raw_root),
         overrun_ids=load_overrun_ids(Path(args.quality)),
+        long_gap_frames=args.long_gap_frames,
     )
     selected = sample_clips(
         sample.selected, args.per_source, args.seed, sources=sources
@@ -868,6 +904,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "sources": list(sources),
         "candidates": dict(sample.candidates),
         "excluded": dict(sample.excluded),
+        "isolation_records": sample.isolation_records,
         "selected": [
             {
                 "clip_id": clip.clip_id,

@@ -7,6 +7,7 @@ loss 有限，不断言收敛。
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -15,6 +16,7 @@ import torch
 from omegaconf import DictConfig, OmegaConf
 
 from src.data.dataset import BlendshapeDataset
+from src.data.missing_evidence import EvidenceStatus, write_blendshape_evidence
 from src.models.vq_vae import VQVAE
 from src.training.train_vqvae import build_data, run
 
@@ -145,6 +147,48 @@ class TestRun:
         ckpt_dir = Path(cfg.training.checkpoint_dir) / "vqvae"
         assert not (ckpt_dir / "best.pt").exists()
         assert (ckpt_dir / "vqvae_final.pt").is_file()
+
+    def test_all_long_gap_clips_fail_clearly_and_write_report(
+        self, tmp_path: Path
+    ) -> None:
+        """整片段隔离导致空训练集时明确失败，审计记录先原子落盘。"""
+        for clip_id in ("clip_gap_a", "clip_gap_b"):
+            path = tmp_path / "data" / f"{clip_id}_blendshape.npy"
+            _make_blendshape_file(path, 6)
+            write_blendshape_evidence(
+                path,
+                statuses=[
+                    EvidenceStatus.RELIABLE,
+                    EvidenceStatus.UNKNOWN,
+                    EvidenceStatus.UNKNOWN,
+                    EvidenceStatus.UNKNOWN,
+                    EvidenceStatus.RELIABLE,
+                    EvidenceStatus.RELIABLE,
+                ],
+                reasons=["ok", "missing", "missing", "missing", "ok", "ok"],
+                metadata={"fixture": "test_only_long_gap"},
+            )
+        cfg = _make_cfg(tmp_path, synthetic=False)
+        cfg.data.missing_evidence = {
+            "enabled": True,
+            "unknown_policy": "mask",
+            "interpolated_endpoint_weight": 0.4,  # TEST ONLY
+            "pair_weight_floor": 0.1,  # TEST ONLY
+            "long_gap_frames": 2,  # TEST ONLY，不是生产冻结判据
+        }
+
+        with pytest.raises(ValueError, match="训练集为空"):
+            run(cfg)
+
+        report = json.loads(
+            (tmp_path / "outputs" / "missing_evidence_vqvae.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        assert {entry["clip_id"] for entry in report["isolated_clips"]} == {
+            "clip_gap_a",
+            "clip_gap_b",
+        }
 
 
 class TestBuildData:

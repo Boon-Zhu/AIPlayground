@@ -13,7 +13,7 @@ import math
 import os
 import random
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import hydra
 import numpy as np
@@ -23,7 +23,19 @@ from torch import nn
 from torch.utils.data import DataLoader, Dataset, Subset
 from torch.utils.tensorboard import SummaryWriter
 
-from src.data.dataset import BlendshapeDataset, SyntheticBlendshapeDataset
+from src.data.dataset import (
+    BlendshapeDataset,
+    BlendshapeBatch,
+    BlendshapeSample,
+    SyntheticBlendshapeDataset,
+    blendshape_collate,
+)
+from src.data.missing_evidence import (
+    EvidenceStatusCode,
+    LongGapRecord,
+    MissingEvidenceSettings,
+    write_isolation_report,
+)
 from src.data.utils import resolve_device
 from src.models.vq_vae import VQVAE
 from src.training.losses import vqvae_loss
@@ -35,7 +47,11 @@ logger = logging.getLogger(__name__)
 _LOG_FILE_HANDLERS: dict[Path, logging.FileHandler] = {}
 
 # 阶段 1 数据源：真实 BlendshapeDataset 或合成数据的 Subset 包装
-BlendshapeSource = BlendshapeDataset | Subset[torch.Tensor]
+BlendshapeSource = (
+    BlendshapeDataset
+    | SyntheticBlendshapeDataset
+    | Subset[torch.Tensor | BlendshapeSample]
+)
 
 
 def _window_valid_frames(ds: BlendshapeSource, idx: int) -> int:
@@ -81,12 +97,14 @@ def build_data(cfg: DictConfig) -> tuple[BlendshapeSource, BlendshapeSource]:
         (train_dataset, val_dataset)。
     """
     seq_len = int(cfg.data.seq_len)
+    evidence_settings = MissingEvidenceSettings.from_config(cfg.data)
     if cfg.data.synthetic.enabled:
         ds: Dataset = SyntheticBlendshapeDataset(
             num_samples=int(cfg.data.synthetic.num_samples),
             seq_len=seq_len,
             noise_std=float(cfg.data.synthetic.noise_std),
             seed=int(cfg.data.synthetic.seed),
+            return_evidence=True,
         )
         train_idx, val_idx = _split_train_val(len(ds), int(cfg.seed))
         return Subset(ds, train_idx), Subset(ds, val_idx)
@@ -101,14 +119,35 @@ def build_data(cfg: DictConfig) -> tuple[BlendshapeSource, BlendshapeSource]:
             seq_len=seq_len,
             stride=int(cfg.data.stride),
             files=train_files,
+            return_evidence=True,
+            missing_evidence=evidence_settings,
         ),
         BlendshapeDataset(
             str(cfg.training.data_dir),
             seq_len=seq_len,
             stride=int(cfg.data.stride),
             files=val_files,
+            return_evidence=True,
+            missing_evidence=evidence_settings,
         ),
     )
+
+
+def _isolated_records(source: BlendshapeSource) -> list[LongGapRecord]:
+    """取数据源中的整片段长缺失隔离记录。"""
+    dataset = source.dataset if isinstance(source, Subset) else source
+    return list(getattr(dataset, "isolated_clips", []))
+
+
+def _move_blendshape_batch(
+    batch: BlendshapeBatch, device: torch.device
+) -> BlendshapeBatch:
+    """把阶段 1 张量批次迁移到目标设备。"""
+    moved = {
+        key: value.to(device) if isinstance(value, torch.Tensor) else value
+        for key, value in batch.items()
+    }
+    return cast(BlendshapeBatch, moved)
 
 
 def build_model(cfg: DictConfig) -> VQVAE:
@@ -172,12 +211,28 @@ def train_epoch(
         "velocity": 0.0,
         "commitment": 0.0,
     }
+    evidence_sums: dict[str, float] = {
+        "direct_frames": 0.0,
+        "interpolated_endpoints": 0.0,
+        "edge_copy_endpoints": 0.0,
+        "unknown_endpoints": 0.0,
+        "change_pairs": 0.0,
+        "pair_weight_mass": 0.0,
+    }
     n = 0
     log_interval = int(cfg.training.log_interval)
-    for batch_idx, x in enumerate(loader):
-        x = x.to(device)
-        out = model(x)
-        loss_dict = vqvae_loss(out, x, cfg.training.loss_weights)
+    for batch_idx, raw_batch in enumerate(loader):
+        batch = _move_blendshape_batch(raw_batch, device)
+        x = batch["blendshape"]
+        out = model(x, valid_frames=batch["valid_frames"])
+        loss_dict = vqvae_loss(
+            out,
+            x,
+            cfg.training.loss_weights,
+            valid_frames=batch["valid_frames"],
+            direct_frame_mask=batch["direct_frame_mask"],
+            change_endpoint_weights=batch["change_endpoint_weights"],
+        )
         optimizer.zero_grad()
         loss_dict["total"].backward()
         nn.utils.clip_grad_norm_(model.parameters(), float(cfg.training.grad_clip_norm))
@@ -186,6 +241,42 @@ def train_epoch(
 
         for key in sums:
             sums[key] += float(loss_dict[key].item())
+        direct_frames = float(batch["direct_frame_mask"].sum().item())
+        interpolated_endpoints = float(
+            (batch["evidence_status"] == int(EvidenceStatusCode.INTERPOLATED)).sum()
+        )
+        valid_positions = (
+            torch.arange(x.shape[1], device=device)[None, :]
+            < batch["valid_frames"][:, None]
+        )
+        edge_copy_endpoints = float(
+            (
+                (batch["evidence_status"] == int(EvidenceStatusCode.EDGE_COPY))
+                & valid_positions
+            ).sum()
+        )
+        unknown_endpoints = float(
+            (
+                (batch["evidence_status"] == int(EvidenceStatusCode.UNKNOWN))
+                & valid_positions
+            ).sum()
+        )
+        pair_weights = torch.minimum(
+            batch["change_endpoint_weights"][:, 1:],
+            batch["change_endpoint_weights"][:, :-1],
+        )
+        change_pairs = float((pair_weights > 0).sum().item())
+        pair_weight_mass = float(pair_weights.sum().item())
+        evidence_values = {
+            "direct_frames": direct_frames,
+            "interpolated_endpoints": interpolated_endpoints,
+            "edge_copy_endpoints": edge_copy_endpoints,
+            "unknown_endpoints": unknown_endpoints,
+            "change_pairs": change_pairs,
+            "pair_weight_mass": pair_weight_mass,
+        }
+        for key, value in evidence_values.items():
+            evidence_sums[key] += value
         n += 1
         global_step += 1
 
@@ -198,7 +289,33 @@ def train_epoch(
                 "train/loss", float(loss_dict["total"].item()), global_step
             )
             writer.add_scalar("train/lr", lr, global_step)
-    return {key: value / max(n, 1) for key, value in sums.items()}, global_step
+            writer.add_scalar(
+                "train/evidence_direct_frames", direct_frames, global_step
+            )
+            writer.add_scalar(
+                "train/evidence_interpolated_endpoints",
+                interpolated_endpoints,
+                global_step,
+            )
+            writer.add_scalar(
+                "train/evidence_edge_copy_endpoints",
+                edge_copy_endpoints,
+                global_step,
+            )
+            writer.add_scalar(
+                "train/evidence_unknown_endpoints",
+                unknown_endpoints,
+                global_step,
+            )
+            writer.add_scalar("train/evidence_change_pairs", change_pairs, global_step)
+            writer.add_scalar(
+                "train/evidence_pair_weight_mass",
+                pair_weight_mass,
+                global_step,
+            )
+    metrics = {key: value / max(n, 1) for key, value in sums.items()}
+    metrics.update({key: value / max(n, 1) for key, value in evidence_sums.items()})
+    return metrics, global_step
 
 
 def evaluate(
@@ -222,13 +339,23 @@ def evaluate(
     with torch.no_grad():
         for start in range(0, n, batch_size):
             idxs = list(range(start, min(start + batch_size, n)))
-            x = torch.stack([val_dataset[j] for j in idxs]).to(device)
-            vf = torch.tensor(
-                [_window_valid_frames(val_dataset, j) for j in idxs], dtype=torch.long
+            batch = _move_blendshape_batch(
+                blendshape_collate([val_dataset[j] for j in idxs]),
+                device,
             )
-            out = model(x)
-            loss_dict = vqvae_loss(out, x, cfg.training.loss_weights)
-            metrics = compute_blendshape_metrics(out["reconstructed"], x, vf)
+            x = batch["blendshape"]
+            out = model(x, valid_frames=batch["valid_frames"])
+            loss_dict = vqvae_loss(
+                out,
+                x,
+                cfg.training.loss_weights,
+                valid_frames=batch["valid_frames"],
+                direct_frame_mask=batch["direct_frame_mask"],
+                change_endpoint_weights=batch["change_endpoint_weights"],
+            )
+            metrics = compute_blendshape_metrics(
+                out["reconstructed"], x, batch["valid_frames"]
+            )
             sums["loss"] += float(loss_dict["total"].item()) * len(idxs)
             for key, value in metrics.items():
                 sums[key] += value * len(idxs)
@@ -319,12 +446,35 @@ def run(cfg: DictConfig) -> None:
     device = resolve_device(str(cfg.training.device))
     model = build_model(cfg).to(device)
     train_ds, val_ds = build_data(cfg)
+    isolated = {
+        record.clip_id: record
+        for source in (train_ds, val_ds)
+        for record in _isolated_records(source)
+    }
+    write_isolation_report(
+        output_dir / "missing_evidence_vqvae.json",
+        stage="stage1",
+        records=sorted(isolated.values(), key=lambda record: record.clip_id),
+        evidence_summary={"isolated_clips": len(isolated)},
+    )
+    if isolated:
+        logger.warning(
+            "缺失证据长缺失隔离: %d 个源片段，记录见 %s",
+            len(isolated),
+            output_dir / "missing_evidence_vqvae.json",
+        )
+    if len(train_ds) == 0:
+        raise ValueError(
+            "阶段 1 训练集为空（可能全部被长缺失隔离）；记录见 "
+            f"{output_dir / 'missing_evidence_vqvae.json'}"
+        )
     train_loader = DataLoader(
         train_ds,
         batch_size=int(cfg.training.batch_size),
         shuffle=True,
         num_workers=int(cfg.training.num_workers),
         drop_last=False,
+        collate_fn=blendshape_collate,
     )
     optimizer = build_optimizer(cfg, model)
     scheduler = build_scheduler(cfg, optimizer, len(train_loader))

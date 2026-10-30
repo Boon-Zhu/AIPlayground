@@ -29,6 +29,12 @@ from src.data.dataset import (
     SyntheticMultimodalDataset,
     multimodal_collate,
 )
+from src.data.missing_evidence import (
+    EvidenceStatusCode,
+    LongGapRecord,
+    MissingEvidenceSettings,
+    write_isolation_report,
+)
 from src.data.utils import resolve_device
 from src.models.model import BlendshapeGenerator
 from src.models.vq_vae import VQVAE
@@ -136,6 +142,7 @@ def build_data(
         (train_dataset, val_dataset, test_dataset)。v0.1 仅评估验证集，test 只打印规模。
     """
     seq_len = int(cfg.data.seq_len)
+    evidence_settings = MissingEvidenceSettings.from_config(cfg.data)
     if cfg.data.synthetic.enabled:
         ds = SyntheticMultimodalDataset(
             num_samples=int(cfg.data.synthetic.num_samples),
@@ -179,6 +186,7 @@ def build_data(
             audio_feature_dim=int(cfg.data.audio_feature_dim),
             audio_feature_fps=float(cfg.data.audio_feature_fps),
             max_cached_clips=int(cfg.data.max_cached_clips),
+            missing_evidence=evidence_settings,
         )
 
     train_dataset, val_dataset = _make(train_ids), _make(val_ids)
@@ -186,6 +194,12 @@ def build_data(
         _make(test_ids) if build_test else Subset(train_dataset, [])
     )
     return train_dataset, val_dataset, test_dataset
+
+
+def _isolated_records(source: TransformerSource) -> list[LongGapRecord]:
+    """取阶段 2 数据源中的整片段长缺失隔离记录。"""
+    dataset = source.dataset if isinstance(source, Subset) else source
+    return list(getattr(dataset, "isolated_clips", []))
 
 
 def build_model(cfg: DictConfig) -> BlendshapeGenerator:
@@ -240,6 +254,9 @@ def _move_batch(batch: MultimodalBatch, device: torch.device) -> MultimodalBatch
         "valid_frames",
         "valid_codes",
         "start_frame",
+        "evidence_status",
+        "direct_frame_mask",
+        "change_endpoint_weights",
     ):
         if key in moved:
             moved[key] = moved[key].to(device)
@@ -264,6 +281,15 @@ def train_epoch(
         "ce": 0.0,
         "velocity_consistency": 0.0,
     }
+    evidence_sums: dict[str, float] = {
+        "direct_frames": 0.0,
+        "interpolated_endpoints": 0.0,
+        "edge_copy_endpoints": 0.0,
+        "unknown_endpoints": 0.0,
+        "change_pairs": 0.0,
+        "pair_weight_mass": 0.0,
+        "ce_codes": 0.0,
+    }
     n = 0
     log_interval = int(cfg.training.log_interval)
     for batch in loader:
@@ -284,6 +310,7 @@ def train_epoch(
             batch["valid_frames"],
             model.vqvae,
             float(tcfg.softmax_temperature),
+            change_endpoint_weights=batch["change_endpoint_weights"],
         )["velocity_consistency"]
         total = tcfg.loss_weights.ce * ce + tcfg.loss_weights.velocity_consistency * vel
 
@@ -296,6 +323,44 @@ def train_epoch(
         sums["total"] += float(total.item())
         sums["ce"] += float(ce.item())
         sums["velocity_consistency"] += float(vel.item())
+        direct_frames = float(batch["direct_frame_mask"].sum().item())
+        interpolated_endpoints = float(
+            (batch["evidence_status"] == int(EvidenceStatusCode.INTERPOLATED)).sum()
+        )
+        valid_positions = (
+            torch.arange(batch["blendshape"].shape[1], device=device)[None, :]
+            < batch["valid_frames"][:, None]
+        )
+        edge_copy_endpoints = float(
+            (
+                (batch["evidence_status"] == int(EvidenceStatusCode.EDGE_COPY))
+                & valid_positions
+            ).sum()
+        )
+        unknown_endpoints = float(
+            (
+                (batch["evidence_status"] == int(EvidenceStatusCode.UNKNOWN))
+                & valid_positions
+            ).sum()
+        )
+        pair_weights = torch.minimum(
+            batch["change_endpoint_weights"][:, 1:],
+            batch["change_endpoint_weights"][:, :-1],
+        )
+        change_pairs = float((pair_weights > 0).sum().item())
+        pair_weight_mass = float(pair_weights.sum().item())
+        ce_codes = float(batch["valid_codes"].sum().item())
+        evidence_values = {
+            "direct_frames": direct_frames,
+            "interpolated_endpoints": interpolated_endpoints,
+            "edge_copy_endpoints": edge_copy_endpoints,
+            "unknown_endpoints": unknown_endpoints,
+            "change_pairs": change_pairs,
+            "pair_weight_mass": pair_weight_mass,
+            "ce_codes": ce_codes,
+        }
+        for key, value in evidence_values.items():
+            evidence_sums[key] += value
         n += 1
         global_step += 1
 
@@ -307,7 +372,34 @@ def train_epoch(
             )
             writer.add_scalar("train/loss", float(total.item()), global_step)
             writer.add_scalar("train/lr", lr, global_step)
-    return {key: value / max(n, 1) for key, value in sums.items()}, global_step
+            writer.add_scalar(
+                "train/evidence_direct_frames", direct_frames, global_step
+            )
+            writer.add_scalar(
+                "train/evidence_interpolated_endpoints",
+                interpolated_endpoints,
+                global_step,
+            )
+            writer.add_scalar(
+                "train/evidence_edge_copy_endpoints",
+                edge_copy_endpoints,
+                global_step,
+            )
+            writer.add_scalar(
+                "train/evidence_unknown_endpoints",
+                unknown_endpoints,
+                global_step,
+            )
+            writer.add_scalar("train/evidence_change_pairs", change_pairs, global_step)
+            writer.add_scalar(
+                "train/evidence_pair_weight_mass",
+                pair_weight_mass,
+                global_step,
+            )
+            writer.add_scalar("train/evidence_ce_codes", ce_codes, global_step)
+    metrics = {key: value / max(n, 1) for key, value in sums.items()}
+    metrics.update({key: value / max(n, 1) for key, value in evidence_sums.items()})
+    return metrics, global_step
 
 
 def evaluate(
@@ -331,13 +423,13 @@ def evaluate(
         "velocity_mae": 0.0,
         "correct_codes": 0.0,
     }
-    denominators: dict[str, int] = {
-        "ce": 0,
-        "mse": 0,
-        "mae": 0,
-        "velocity_consistency": 0,
-        "velocity_mae": 0,
-        "correct_codes": 0,
+    denominators: dict[str, float] = {
+        "ce": 0.0,
+        "mse": 0.0,
+        "mae": 0.0,
+        "velocity_consistency": 0.0,
+        "velocity_mae": 0.0,
+        "correct_codes": 0.0,
     }
     with torch.no_grad():
         for start in range(0, n, batch_size):
@@ -380,15 +472,21 @@ def evaluate(
                 numerators["correct_codes"] += acc * code_positions
                 denominators["correct_codes"] += code_positions
 
-            if frame_pairs > 0:
+            endpoint_weights = batch["change_endpoint_weights"]
+            pair_weights = torch.minimum(
+                endpoint_weights[:, 1:], endpoint_weights[:, :-1]
+            )
+            weighted_pairs = float(pair_weights.sum().item())
+            if weighted_pairs > 0:
                 vel = velocity_consistency_loss(
                     out["logits"],
                     batch["blendshape"],
                     batch["valid_frames"],
                     model.vqvae,
                     float(tcfg.softmax_temperature),
+                    change_endpoint_weights=batch["change_endpoint_weights"],
                 )["velocity_consistency"]
-                velocity_positions = frame_pairs * n_channels
+                velocity_positions = weighted_pairs * n_channels
                 numerators["velocity_consistency"] += (
                     float(vel.item()) * velocity_positions
                 )
@@ -470,6 +568,28 @@ def run(cfg: DictConfig) -> None:
     device = resolve_device(str(cfg.training.device))
     model = build_model(cfg).to(device)
     train_ds, val_ds, test_ds = build_data(cfg)
+    isolated = {
+        record.clip_id: record
+        for source in (train_ds, val_ds, test_ds)
+        for record in _isolated_records(source)
+    }
+    report_path = output_dir / "missing_evidence_transformer.json"
+    write_isolation_report(
+        report_path,
+        stage="stage2",
+        records=sorted(isolated.values(), key=lambda record: record.clip_id),
+        evidence_summary={"isolated_clips": len(isolated)},
+    )
+    if isolated:
+        logger.warning(
+            "缺失证据长缺失隔离: %d 个源片段，记录见 %s",
+            len(isolated),
+            report_path,
+        )
+    if len(train_ds) == 0:
+        raise ValueError(
+            f"阶段 2 训练集为空（可能全部被长缺失隔离）；记录见 {report_path}"
+        )
     train_loader = DataLoader(
         train_ds,
         batch_size=int(tcfg.batch_size),
