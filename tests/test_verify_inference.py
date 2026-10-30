@@ -16,6 +16,8 @@ import numpy as np
 import pytest
 import soundfile as sf
 
+from src.data.missing_evidence import EvidenceStatus, write_blendshape_evidence
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "scripts" / "verify_inference.py"
 
@@ -118,6 +120,50 @@ def test_collect_clips_applies_exclusions(mod: Any, tmp_path: Path) -> None:
     assert result.excluded["时长越界"] == 1
     assert result.excluded["六件套缺失"] == 1
     assert result.candidates["etk"] == 1
+
+
+def test_collect_clips_excludes_long_missing_evidence_with_audit(
+    mod: Any, tmp_path: Path
+) -> None:
+    """片段验收入口按显式判据隔离长缺失，并保留规则与受影响范围。"""
+    processed, raw, _quality = _make_roots(tmp_path)
+    clip_id = "etk_G00001_01_01_001"
+    blendshape = processed / "B1" / clip_id / f"{clip_id}_blendshape.npy"
+    statuses = [EvidenceStatus.RELIABLE] * 30
+    statuses[10:14] = [EvidenceStatus.UNKNOWN] * 4
+    for other in processed.glob("*/*/*_blendshape.npy"):
+        if other == blendshape:
+            continue
+        write_blendshape_evidence(
+            other,
+            statuses=[EvidenceStatus.RELIABLE] * 30,
+            reasons=["ok"] * 30,
+            metadata={"fixture": "test_only_reliable"},
+        )
+    write_blendshape_evidence(
+        blendshape,
+        statuses=statuses,
+        reasons=[
+            "ok" if status == EvidenceStatus.RELIABLE else "missing"
+            for status in statuses
+        ],
+        metadata={"fixture": "test_only_long_gap"},
+    )
+
+    result = mod.collect_clips(
+        processed,
+        batches=("B1", "B4", "B5"),
+        raw_root=raw,
+        overrun_ids=set(),
+        long_gap_frames=3,
+    )
+
+    assert clip_id not in {clip.clip_id for clip in result.selected}
+    assert result.excluded["长缺失隔离"] == 1
+    assert result.isolation_records[0]["clip_id"] == clip_id
+    assert result.isolation_records[0]["affected_ranges"] == [
+        {"start_frame": 10, "end_frame": 14, "length": 4}
+    ]
 
 
 def test_sample_clips_is_deterministic_and_stratified(mod: Any, tmp_path: Path) -> None:

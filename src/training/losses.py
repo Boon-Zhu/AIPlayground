@@ -24,6 +24,8 @@ def vqvae_loss(
     target: torch.Tensor,
     weights: DictConfig,
     valid_frames: torch.Tensor | None = None,
+    direct_frame_mask: torch.Tensor | None = None,
+    change_endpoint_weights: torch.Tensor | None = None,
 ) -> dict[str, torch.Tensor]:
     """VQ-VAE 阶段 1 损失（T-4：velocity 用 L1）。
 
@@ -32,25 +34,55 @@ def vqvae_loss(
         target: 目标 Blendshape (B, T, 52)。
         weights: cfg.loss_weights（l1 / velocity / commitment）。
         valid_frames: 可选有效帧数；仅有效帧及其内部帧间差分计入损失。
+        direct_frame_mask: 可选直接动作监督掩码 (B, T)；覆盖 valid_frames 的
+            帧资格，但不改变 commitment 等内部训练项。
+        change_endpoint_weights: 可选变化端点权重 (B, T)。相邻 pair 使用
+            ``min(w[t], w[t+1])``；零权端点不参与，插值端点的有限非零权重由
+            Dataset 证据配置显式提供。
     Returns:
         {"total", "l1", "velocity", "commitment"}，各分量已乘权重。
     """
     recon = out["reconstructed"]
-    if valid_frames is None:
+    if valid_frames is None and direct_frame_mask is None:
         l1 = F.l1_loss(recon, target)
-        velocity = F.l1_loss(_frame_diff(recon), _frame_diff(target))
     else:
-        mask = (
-            torch.arange(target.shape[1], device=target.device)[None, :]
-            < valid_frames.to(target.device)[:, None]
-        )
+        mask = _valid_frame_mask(target, valid_frames)
+        if direct_frame_mask is not None:
+            if direct_frame_mask.shape != mask.shape:
+                raise ValueError(
+                    f"direct_frame_mask 形状 {tuple(direct_frame_mask.shape)} "
+                    f"与目标帧范围 {tuple(mask.shape)} 不一致"
+                )
+            mask = mask & direct_frame_mask.to(device=target.device, dtype=torch.bool)
         l1 = ((recon - target).abs() * mask.unsqueeze(-1)).sum() / (
             mask.sum().clamp(min=1) * target.shape[-1]
         )
-        mask_v = mask[:, 1:] & mask[:, :-1]
-        velocity = (
-            (_frame_diff(recon) - _frame_diff(target)).abs() * mask_v.unsqueeze(-1)
-        ).sum() / (mask_v.sum().clamp(min=1) * target.shape[-1])
+
+    valid_mask = _valid_frame_mask(target, valid_frames)
+    if change_endpoint_weights is None:
+        pair_weights = valid_mask[:, 1:].to(dtype=recon.dtype) * valid_mask[:, :-1].to(
+            dtype=recon.dtype
+        )
+    else:
+        if change_endpoint_weights.shape != valid_mask.shape:
+            raise ValueError(
+                f"change_endpoint_weights 形状 "
+                f"{tuple(change_endpoint_weights.shape)} 与目标帧范围 "
+                f"{tuple(valid_mask.shape)} 不一致"
+            )
+        endpoint_weights = change_endpoint_weights.to(
+            device=target.device, dtype=recon.dtype
+        )
+        if not torch.isfinite(endpoint_weights).all():
+            raise ValueError("change_endpoint_weights 必须全部有限")
+        if (endpoint_weights < 0).any():
+            raise ValueError("change_endpoint_weights 必须非负")
+        endpoint_weights = endpoint_weights * valid_mask.to(dtype=recon.dtype)
+        pair_weights = torch.minimum(endpoint_weights[:, 1:], endpoint_weights[:, :-1])
+
+    velocity = (
+        (_frame_diff(recon) - _frame_diff(target)).abs() * pair_weights.unsqueeze(-1)
+    ).sum() / (pair_weights.sum().clamp(min=1e-8) * target.shape[-1])
     commitment = out["commitment_loss"]
 
     l1_w = weights.l1 * l1
@@ -62,6 +94,19 @@ def vqvae_loss(
         "velocity": velocity_w,
         "commitment": commitment_w,
     }
+
+
+def _valid_frame_mask(
+    target: torch.Tensor,
+    valid_frames: torch.Tensor | None,
+) -> torch.Tensor:
+    """返回 (B, T) 的窗口有效帧掩码；缺省时全部有效。"""
+    if valid_frames is None:
+        return torch.ones(target.shape[:2], device=target.device, dtype=torch.bool)
+    return (
+        torch.arange(target.shape[1], device=target.device)[None, :]
+        < valid_frames.to(target.device)[:, None]
+    )
 
 
 def cross_entropy_loss(
@@ -94,6 +139,7 @@ def velocity_consistency_loss(
     valid_frames: torch.Tensor,
     vqvae: VQVAE,
     temperature: float = 1.0,
+    change_endpoint_weights: torch.Tensor | None = None,
 ) -> dict[str, torch.Tensor]:
     """阶段 2 辅助损失：直通估计（STE）velocity 一致性（T-2/ADR 0004）。
 
@@ -106,6 +152,9 @@ def velocity_consistency_loss(
         valid_frames: 每样本有效帧数 (B,)。
         vqvae: 冻结的 VQVAE（B3-21）。
         temperature: softmax 温度。
+        change_endpoint_weights: 可选逐帧证据权重 (B, 3*T_code)。相邻
+            Blendshape 帧 pair 使用 ``min(w[t], w[t+1])``；未知/边缘复制/
+            padding 为零，内部插值使用 Dataset 显式配置的有限非零权重。
     Returns:
         {"velocity_consistency"}。
     """
@@ -126,7 +175,23 @@ def velocity_consistency_loss(
     diff = (
         (pred[:, 1:] - pred[:, :-1]) - (blendshape[:, 1:] - blendshape[:, :-1])
     ).abs()
-    loss = (diff * mask_v.unsqueeze(-1)).sum() / (
-        mask_v.sum().clamp(min=1.0) * pred.shape[2]
+    if change_endpoint_weights is None:
+        pair_weights = mask_v.to(dtype=diff.dtype)
+    else:
+        if change_endpoint_weights.shape != arange.shape:
+            raise ValueError(
+                f"change_endpoint_weights 形状 "
+                f"{tuple(change_endpoint_weights.shape)} 与预测帧范围 "
+                f"{tuple(arange.shape)} 不一致"
+            )
+        endpoints = change_endpoint_weights.to(device=pred.device, dtype=diff.dtype)
+        if not torch.isfinite(endpoints).all():
+            raise ValueError("change_endpoint_weights 必须全部有限")
+        if (endpoints < 0).any():
+            raise ValueError("change_endpoint_weights 必须非负")
+        endpoints = endpoints * arange.to(dtype=diff.dtype)
+        pair_weights = torch.minimum(endpoints[:, 1:], endpoints[:, :-1])
+    loss = (diff * pair_weights.unsqueeze(-1)).sum() / (
+        pair_weights.sum().clamp(min=1e-8) * pred.shape[2]
     )
     return {"velocity_consistency": loss}

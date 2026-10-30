@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import threading
 import time
@@ -324,6 +325,45 @@ class TestMocked:
             out = extractor.extract_to_file("dummy.mp4", str(output))
         assert os.path.isfile(str(output))
         np.testing.assert_array_equal(out, np.load(str(output)))
+
+    def test_extract_to_file_saves_normalized_frame_evidence(
+        self, extractor, tmp_path
+    ) -> None:
+        """生产提取把原始缺失事实写成可追溯 sidecar，不把插值帧标成可靠。"""
+        n = 5
+        bs_seq = [
+            None,
+            [0.5] * 52,
+            None,
+            [0.5] * 52,
+            None,
+        ]
+        cap = _mock_video_capture(n)
+        results = _mock_detect_results(bs_seq)
+        output = tmp_path / "evidence_blendshape.npy"
+
+        p1, p2, p3 = self._patch_extract(extractor, cap, results, n)
+        with p1, p2, p3:
+            extractor.extract_to_file("dummy.mp4", str(output))
+
+        evidence = json.loads(
+            (tmp_path / "evidence_blendshape_evidence.json").read_text(encoding="utf-8")
+        )
+        assert evidence["schema_version"] == "blendshape-evidence-v1"
+        assert evidence["frame_status"] == [
+            "edge_copy",
+            "reliable",
+            "interpolated",
+            "reliable",
+            "edge_copy",
+        ]
+        assert evidence["frame_reason"] == [
+            "no_face",
+            "ok",
+            "no_face",
+            "ok",
+            "no_face",
+        ]
 
     def test_extract_to_file_writes_atomically(self, extractor, tmp_path) -> None:
         """原子写（2026-09-24）：产物以「文件存在 = 完整」为前提，不留 .tmp。"""
