@@ -20,9 +20,19 @@ import torch
 from omegaconf import DictConfig, OmegaConf
 from torch import nn
 
+from src.data.dataset import MultimodalDataset
+from src.data.text_provenance import (
+    summary_provenance_payload,
+    summary_source_fingerprint,
+)
 from src.models.model import BlendshapeGenerator
 from src.models.vq_vae import VQVAE
+from src.training.context_admission import (
+    ContextAdmissionError,
+    freeze_context_admission,
+)
 from src.training.train_transformer import (
+    build_data,
     build_model,
     discover_clip_ids,
     generate_smoke,
@@ -208,8 +218,38 @@ def _make_clip(data_dir: Path, clip_id: str, t_frames: int = 90) -> None:
         json.dumps([{"text": "你", "start": 0.2, "end": 0.5, "score": 0.9}]),
         encoding="utf-8",
     )
-    (clip_dir / f"{clip_id}_summary.json").write_text(
-        json.dumps({"emotion": "平静", "traits": ["沉稳"], "context": "日常"}),
+    source_path = clip_dir / f"{clip_id}_context_source.json"
+    source_path.write_text(
+        json.dumps(
+            {
+                "current_line": "你",
+                "dialogue_context": "日常",
+                "character_overview": {"name": "甲"},
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    summary = {"emotion": "平静", "traits": ["沉稳"], "context": "日常"}
+    summary_bytes = json.dumps(summary, ensure_ascii=False).encode("utf-8")
+    (clip_dir / f"{clip_id}_summary.json").write_bytes(summary_bytes)
+    source_fingerprint = summary_source_fingerprint(
+        current_line="你",
+        dialogue_context="日常",
+        character_overview={"name": "甲"},
+        summarizer_config={"summary_mode": "deterministic"},
+        source_files={"context": source_path},
+    )
+    (clip_dir / f"{clip_id}_summary_provenance.json").write_text(
+        json.dumps(
+            summary_provenance_payload(
+                summary=summary,
+                source_fingerprint=source_fingerprint,
+                summary_bytes=summary_bytes,
+                source_files={"context": source_path},
+            ),
+            ensure_ascii=False,
+        ),
         encoding="utf-8",
     )
 
@@ -269,6 +309,190 @@ class TestRun:
 
 
 class TestSplits:
+    def test_real_build_data_consumes_frozen_context_admission(
+        self, tmp_path: Path
+    ) -> None:
+        data_dir = tmp_path / "data"
+        split_ids = {
+            "train": ["train_conflict", "train_clean_a", "train_clean_b"],
+            "val": ["val_suspicion", "val_clean_a", "val_clean_b"],
+            "test": ["test_clean_a", "test_clean_b", "test_clean_c"],
+        }
+        for clip_id in [clip_id for ids in split_ids.values() for clip_id in ids]:
+            _make_clip(data_dir, clip_id)
+
+        splits_path = tmp_path / "splits.json"
+        splits_path.write_text(json.dumps(split_ids), encoding="utf-8")
+        observations_path = tmp_path / "context_observations.json"
+        observations: list[dict[str, object]] = []
+        for split, ids in split_ids.items():
+            for clip_id in ids:
+                classification = "none"
+                evidence: list[dict[str, str]] = []
+                if clip_id == "train_conflict":
+                    classification = "confirmed_conflict"
+                    evidence = [{"code": "speaker_mismatch", "detail": "角色错配"}]
+                elif clip_id == "val_suspicion":
+                    classification = "evidence_backed_suspicion"
+                    evidence = [{"code": "context_conflict", "detail": "语境冲突"}]
+                observations.append(
+                    {
+                        "clip_id": clip_id,
+                        "classification": classification,
+                        "review_status": (
+                            "reviewed"
+                            if classification == "confirmed_conflict"
+                            else "unreviewed"
+                        ),
+                        "evidence": evidence,
+                        "impact_scope": {
+                            "fields": ["character_overview"] if evidence else [],
+                            "description": "fixture",
+                        },
+                        "source_files": [f"data/{clip_id}/{clip_id}_summary.json"],
+                        "split": split,
+                    }
+                )
+        observations_path.write_text(
+            json.dumps(
+                {
+                    "schema_version": "context-observations/v1",
+                    "observations": observations,
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        criteria_path = tmp_path / "criteria.json"
+        criteria_path.write_text(
+            json.dumps(
+                {
+                    "criteria_version": "fixture-training-gate-v1",
+                    "failure_rate": {
+                        "metric": "unresolved_fraction",
+                        "threshold": 0.5,
+                        "comparison": "gt",
+                    },
+                    "systemic_evidence_codes": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+        decision = freeze_context_admission(
+            round_id="fixture-training-round",
+            splits_path=splits_path,
+            observations_path=observations_path,
+            criteria_path=criteria_path,
+            output_dir=tmp_path / "admission",
+        )
+        assert decision.status == "allow"
+
+        cfg = _make_cfg(tmp_path, splits_file=str(splits_path))
+        cfg.data.synthetic.enabled = False
+        cfg.training.data_dir = str(data_dir)
+        cfg.training.transformer.context_gate = {
+            "enabled": True,
+            "manifest": str(decision.manifest_path),
+        }
+
+        train_ds, val_ds, test_ds = build_data(cfg)
+
+        assert isinstance(train_ds, MultimodalDataset)
+        assert isinstance(val_ds, MultimodalDataset)
+        assert isinstance(test_ds, MultimodalDataset)
+        assert train_ds.clip_ids == ["train_clean_a", "train_clean_b"]
+        assert val_ds.clip_ids == ["val_clean_a", "val_clean_b"]
+        assert test_ds.clip_ids == ["test_clean_a", "test_clean_b", "test_clean_c"]
+
+    def test_real_build_data_rejects_blocked_context_admission(
+        self, tmp_path: Path
+    ) -> None:
+        data_dir = tmp_path / "data"
+        split_ids = {
+            "train": ["train_conflict"],
+            "val": ["val_clean"],
+            "test": ["test_clean"],
+        }
+        for ids in split_ids.values():
+            for clip_id in ids:
+                _make_clip(data_dir, clip_id)
+        splits_path = tmp_path / "splits.json"
+        splits_path.write_text(json.dumps(split_ids), encoding="utf-8")
+        observations_path = tmp_path / "observations.json"
+        observations_path.write_text(
+            json.dumps(
+                {
+                    "schema_version": "context-observations/v1",
+                    "observations": [
+                        {
+                            "clip_id": "train_conflict",
+                            "classification": "confirmed_conflict",
+                            "review_status": "reviewed",
+                            "evidence": [
+                                {"code": "speaker_mismatch", "detail": "角色错配"}
+                            ],
+                            "impact_scope": {
+                                "fields": ["character_overview"],
+                                "description": "角色概述冲突",
+                            },
+                            "source_files": [
+                                "data/train_conflict/train_conflict_summary.json"
+                            ],
+                        },
+                        *[
+                            {
+                                "clip_id": clip_id,
+                                "classification": "none",
+                                "review_status": "unreviewed",
+                                "evidence": [],
+                                "impact_scope": {
+                                    "fields": [],
+                                    "description": "无已知影响",
+                                },
+                                "source_files": [
+                                    f"data/{clip_id}/{clip_id}_summary.json"
+                                ],
+                            }
+                            for clip_id in ("val_clean", "test_clean")
+                        ],
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        criteria_path = tmp_path / "criteria.json"
+        criteria_path.write_text(
+            json.dumps(
+                {
+                    "criteria_version": "fixture-block-v1",
+                    "failure_rate": {
+                        "metric": "unresolved_fraction",
+                        "threshold": 0.0,
+                        "comparison": "gt",
+                    },
+                    "systemic_evidence_codes": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+        decision = freeze_context_admission(
+            round_id="fixture-block-round",
+            splits_path=splits_path,
+            observations_path=observations_path,
+            criteria_path=criteria_path,
+            output_dir=tmp_path / "admission",
+        )
+        cfg = _make_cfg(tmp_path, splits_file=str(splits_path))
+        cfg.data.synthetic.enabled = False
+        cfg.training.data_dir = str(data_dir)
+        cfg.training.transformer.context_gate = {
+            "enabled": True,
+            "manifest": str(decision.manifest_path),
+        }
+
+        with pytest.raises(ContextAdmissionError, match="禁止阶段 2 启动"):
+            build_data(cfg)
+
     def test_discover_clip_ids_filters_incomplete(self, tmp_path: Path) -> None:
         _make_clip(tmp_path / "data", "clip_001")
         _make_clip(tmp_path / "data", "clip_002", t_frames=90)
