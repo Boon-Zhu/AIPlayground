@@ -16,7 +16,7 @@
     避免逐帧 matplotlib 重绘。
   - 中文文案经 PIL + Noto Sans CJK 渲染（matplotlib 默认字体无中文字形）。
 
-术语见 CONTEXT.md（Blendshape / 时间对齐信号 / 当前台词）。
+术语见 GLOSSARY.md（Blendshape / 时间对齐信号 / 当前台词）。
 """
 
 from __future__ import annotations

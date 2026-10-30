@@ -8,7 +8,7 @@
 
 核心结论（来自 §10.5.1）：先实现模型接口，再实现多模态 Dataset。本批次产出三个模块的**输入/输出形状契约**，供后半的 Dataset 定义 tensor shape。
 
-三个模块的规格来源：音频编码器 [§10.2 模块2](../architecture/ModelConstruction.md#模块2音频编码器)、文本编码器 [§10.2 模块3](../architecture/ModelConstruction.md#模块3文本编码器)、时间对齐信号 [CONTEXT.md:47](../../CONTEXT.md)、以及 [ADR 0001](../architecture/ADR.md)（音频离线预提取）、[ADR 0002](../architecture/ADR.md)（文本 [CLS] 单向量）、[ADR 0003](../architecture/ADR.md)（逐词对齐交互）。
+三个模块的规格来源：音频编码器 [§10.2 模块2](../architecture/ModelConstruction.md#模块2音频编码器)、文本编码器 [§10.2 模块3](../architecture/ModelConstruction.md#模块3文本编码器)、时间对齐信号 [GLOSSARY.md:47](../../GLOSSARY.md)、以及 [ADR 0001](../architecture/ADR.md)（音频离线预提取）、[ADR 0002](../architecture/ADR.md)（文本 [CLS] 单向量）、[ADR 0003](../architecture/ADR.md)（逐词对齐交互）。
 
 ### 本次范围
 
@@ -32,7 +32,7 @@
 | 决策编号 | 决策项 | 选择 | 理由 |
 |---------|--------|------|------|
 | B3-1 | 对齐信号编码方式 | **逐词时间序列**：每个词用正弦时间编码 (start,end) → d_model，输出 `(N_words, d_model)` | 保留逐词时间定位，契合 ADR 0003「浅层关注音素边界、深层关注语义段落」；丢弃 `text`/`score` 字段，v0.1 仅用时间边界 |
-| B3-2 | 文本+对齐组合方式 | **序列维度拼接**：`K/V = [文本嵌入; 对齐序列]`，长度 `1 + N_words` | 符合 CONTEXT.md「拼接」语义；文本作为独立 token 被注意力单独加权；拼接逻辑在**后半 fusion** 实现，本批次只保证两模块输出形状可拼接 |
+| B3-2 | 文本+对齐组合方式 | **序列维度拼接**：`K/V = [文本嵌入; 对齐序列]`，长度 `1 + N_words` | 符合 GLOSSARY.md「拼接」语义；文本作为独立 token 被注意力单独加权；拼接逻辑在**后半 fusion** 实现，本批次只保证两模块输出形状可拼接 |
 | B3-3 | 编码器冻结策略 | 音频、文本**均冻结**（`freeze: true`），仅投影层可训练 | 与 ADR 0001 一致（v0.1 音频离线预提取、无梯度）；可微调留待 v0.2+；保留 `freeze` 开关便于后续解冻 |
 | B3-4 | 文本嵌入维度 | BERT-zh hidden_size=**768**，经 `Linear(768, d_model)` 投影到 **512** | bert-base-chinese 固定 768；K/V 维度必须等于 Q 维度 = d_model(512)，投影是架构强制 |
 | B3-5 | 音频特征时序 | Whisper encoder 输出 1280 维 ~50Hz → `Linear(1280, d_model)` → 插值到 30 FPS | §10.2「每~20ms一帧，插值对齐到 30 FPS」；**30→10Hz 码率下采样属后半 fusion/Dataset 职责**，不在本批次 |
@@ -179,7 +179,7 @@ alignment:
 
 ## 七、配置变更汇总
 
-`configs/model/default.yaml` 保留现有 VQ-VAE 平铺键，末尾追加三节（内容见 §4.3 / §5.3 / §6.3）。`d_model` 三处均为 512，与 [CONTEXT.md:60](../../CONTEXT.md) Fusion 超参数一致（B3-7）。`device`/`dtype` 存字符串、运行时解析，沿用 asr_align 惯例（G16/G17）。
+`configs/model/default.yaml` 保留现有 VQ-VAE 平铺键，末尾追加三节（内容见 §4.3 / §5.3 / §6.3）。`d_model` 三处均为 512，与 [GLOSSARY.md:60](../../GLOSSARY.md) Fusion 超参数一致（B3-7）。`device`/`dtype` 存字符串、运行时解析，沿用 asr_align 惯例（G16/G17）。
 
 ## 八、依赖变更
 

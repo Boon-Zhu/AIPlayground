@@ -2,7 +2,7 @@
 
 v0.1（2026-09-23 起）默认使用**确定性装配**：现有数据源的上下文都在 512 token
 以内，LLM 压缩的原始动机（长上下文压缩）不成立，故直接由现有字段拼装
-CONTEXT.md 标准格式 {emotion, traits, context}；`LLMTextSummarizer` 保留，
+GLOSSARY.md 标准格式 {emotion, traits, context}；`LLMTextSummarizer` 保留，
 供未来长上下文数据源或对照实验使用。
 
 Usage:

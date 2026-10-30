@@ -289,7 +289,7 @@ def preprocessor(default_cfg) -> ClipPreprocessor:
 
 | 决策 | 选择 | 依据 |
 |------|------|------|
-| 类名 | `ClipPreprocessor` | 与 `clip_id` 命名一致，遵循 CONTEXT.md |
+| 类名 | `ClipPreprocessor` | 与 `clip_id` 命名一致，遵循 GLOSSARY.md |
 | 便捷函数名 | `preprocess_clips` | 动词+名词，对称 `extract_blendshapes` 等 |
 | CLI 框架 | argparse（G9 模式） | 遵循其他管线脚本的约定 |
 | 视频切分 | **独立脚本 `video_splitter.py`** | 保持 preprocess.py 单一职责：接收已切好的 `{clip_id}/` 目录 |

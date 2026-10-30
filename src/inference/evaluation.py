@@ -9,7 +9,7 @@
 验收口径（V-4）：帧数偏差超容差即契约违规；未违规时只比较两个序列的
 重叠前 ``min(T_gt, T_pred)`` 帧——不再沿用「静默截断」的旧做法。
 
-术语见 CONTEXT.md（Blendshape / 离散码 / 推理结果）。
+术语见 GLOSSARY.md（Blendshape / 离散码 / 推理结果）。
 """
 
 from __future__ import annotations

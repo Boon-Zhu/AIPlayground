@@ -7,7 +7,7 @@
 
 ## 阅读入口与已有证据
 
-开始前读取 [AGENTS.md](../../AGENTS.md)、[CONTEXT.md](../../CONTEXT.md)和
+开始前读取 [AGENTS.md](../../AGENTS.md)、[GLOSSARY.md](../../GLOSSARY.md)和
 [首批复核](vqvae-code-investigation-review.md)。需要历史细节时再查
 [首批交付](vqvae-code-investigation-findings.md)与[首轮小结](../reports/vqvae-round1-summary.md)。
 编写代码、执行命令和使用 GPU 时，按 AGENTS.md 指引读取相关规范。

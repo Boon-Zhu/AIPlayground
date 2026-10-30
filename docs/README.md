@@ -15,7 +15,7 @@ docs/
 └── archive/           # 已被取代的历史草稿
 ```
 
-领域术语表在仓库根目录 [CONTEXT.md](../CONTEXT.md)，是命名唯一权威来源。
+领域术语表在仓库根目录 [GLOSSARY.md](../GLOSSARY.md)，是命名唯一权威来源。
 
 ## 按任务查找
 
@@ -24,7 +24,7 @@ docs/
 | 了解项目需求与整体架构 | [architecture/ModelConstruction.md](architecture/ModelConstruction.md) |
 | 查架构选型理由 | [architecture/ADR.md](architecture/ADR.md) |
 | 写代码前查规范 | [standards/CodeStandards.md](standards/CodeStandards.md) |
-| 确认领域术语 | [CONTEXT.md](../CONTEXT.md) |
+| 确认领域术语 | [GLOSSARY.md](../GLOSSARY.md) |
 | 修改 VQ-VAE | [plans/vq-vae-plan.md](plans/vq-vae-plan.md) |
 | 讨论表情生成 loss、口型与眨眼监督设计 | [plans/loss-design-discussion.md](plans/loss-design-discussion.md) |
 | 审阅表情生成 loss 语义规格与待标定边界 | [plans/loss-design-spec.md](plans/loss-design-spec.md) |

@@ -4,7 +4,7 @@
 
 ## 预先审查的实验边界
 
-已阅读本仓库 AGENTS.md、CONTEXT.md、相关开发规范，以及上一轮[主模型末端解码调查](main-model-decoding-investigation.md)、[独立复核](main-model-decoding-review.md)和[冻结权重 controls](vqvae-controls-round1.md)。
+已阅读本仓库 AGENTS.md、GLOSSARY.md、相关开发规范，以及上一轮[主模型末端解码调查](main-model-decoding-investigation.md)、[独立复核](main-model-decoding-review.md)和[冻结权重 controls](vqvae-controls-round1.md)。
 
 1. **固定历史的音频错配**：分别固定右移真值历史和上一轮保存的正确音频 argmax 自由历史，仅用旧 controls 指定的同来源 donor 替换音频。文本摘要、时间对齐信号、窗口、码块位置和 Decoder 不变。错配输出不能反馈给主模型。物理指标仍解码完整 30 码后裁到 `3*valid_codes`，保证与上一轮配对。
 2. **真值前缀后的短续写**：预设前缀为 5、10 码，各自由续写 10 步；每个前缀仅纳入 `valid_codes >= prefix+10` 的固定队列。释放后第 1 步对应零基绝对位置 `prefix`，与同位置的教师强制及原始自由生成比较 CE、准确率和 argmax 一致率。第 1 步应复现教师强制该位置 logits，后续只反馈自身 argmax。禁止将注入真值本身计入续写得分。最终限定范围省略非必要的 KL 辅助指标。

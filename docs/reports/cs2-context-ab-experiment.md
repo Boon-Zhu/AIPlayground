@@ -84,7 +84,7 @@
 - 18 个 `context.json`（A 9 + B 9）全部通过校验：三字段齐全、`character_overview` 为**嵌套对象**（不是 JSON 字符串）、子字段严格为 `name` / `traits` / `current_emotion`，与 `docs/plans/preprocess-plan.md` §4.1 一致。
 - `current_line` 直接取 `transcript.txt`；`dialogue_context` 取相邻 ±2 句并带说话人标签；`character_overview` 为本次实验的核心差异字段。
 - `video_0045` 仅产出 `source_provenance.md`，标记 `category: variety`，未产出 `context.json`（符合「综艺止步第 1 层」）。
-- CONTEXT.md 的 `character_overview` 还允许 `background` / `notes`；本实验按任务卡「三字段 + 严格对齐 §4.1」只保留三字段，未自行扩展。
+- GLOSSARY.md 的 `character_overview` 还允许 `background` / `notes`；本实验按任务卡「三字段 + 严格对齐 §4.1」只保留三字段，未自行扩展。
 
 ---
 

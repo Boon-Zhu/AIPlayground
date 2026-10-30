@@ -921,4 +921,4 @@ Q4.6 的额外静止稳定性容差已由 ACK-STATIC-TOLERANCE-1029 确认：GT 
 
 当前没有新增正式 ADR。后续讨论产生的建议、候选损失项和实验设想，只有经用户明确确认为架构决策后，才应进入相应架构或实现文档。
 
-相关术语以 [CONTEXT.md](../../CONTEXT.md) 为准；正式架构决策入口为 [ADR.md](../architecture/ADR.md)。
+相关术语以 [GLOSSARY.md](../../GLOSSARY.md) 为准；正式架构决策入口为 [ADR.md](../architecture/ADR.md)。

@@ -4,7 +4,7 @@
 
 ## 实审范围与证据等级
 
-已逐行阅读 [diagnose_history_perturbation.py](../../scripts/diagnose_history_perturbation.py)、[history_perturbation.yaml](../../configs/training/history_perturbation.yaml)、[test_history_perturbation.py](../../tests/test_history_perturbation.py) 和[运行前协议](history-perturbation-investigation.md)，并对照 AGENTS、CONTEXT、开发规则、旧音频历史报告、旧脚本及现有产物。
+已逐行阅读 [diagnose_history_perturbation.py](../../scripts/diagnose_history_perturbation.py)、[history_perturbation.yaml](../../configs/training/history_perturbation.yaml)、[test_history_perturbation.py](../../tests/test_history_perturbation.py) 和[运行前协议](history-perturbation-investigation.md)，并对照 AGENTS、GLOSSARY、开发规则、旧音频历史报告、旧脚本及现有产物。
 
 审查版本：
 

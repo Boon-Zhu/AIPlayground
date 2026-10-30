@@ -7,7 +7,7 @@
 
 按 [§10.5.1](../architecture/ModelConstruction.md#1051-第三批与数据集实现次序决议) 执行次序，第三批前半（Whisper 音频编码器 + BERT-zh 文本编码器 + 时间对齐嵌入层）已于 2026-08-15 完成，本批次实现第 2 步：**Fusion Transformer + 主模型组装**。多模态 Dataset（第 3 步）与真实样本端到端冒烟（第 4 步）不在本次范围。
 
-规格来源：[§10.2 模块4](../architecture/ModelConstruction.md#模块4跨模态融合-transformer)（跨模态融合 Transformer）、[CONTEXT.md:60](../../CONTEXT.md)（Fusion Transformer 术语与超参数）、[ADR 0003](../architecture/ADR.md)（6 层 Decoder + 每层 Cross-Attention）、以及第三批前半决议 B3-2（K/V 拼接契约）、B3-5（30→10Hz 归属）、B3-8（max_words=200 Dataset 契约）。
+规格来源：[§10.2 模块4](../architecture/ModelConstruction.md#模块4跨模态融合-transformer)（跨模态融合 Transformer）、[GLOSSARY.md:60](../../GLOSSARY.md)（Fusion Transformer 术语与超参数）、[ADR 0003](../architecture/ADR.md)（6 层 Decoder + 每层 Cross-Attention）、以及第三批前半决议 B3-2（K/V 拼接契约）、B3-5（30→10Hz 归属）、B3-8（max_words=200 Dataset 契约）。
 
 ### 本次范围
 
@@ -221,7 +221,7 @@ fusion:
 3. `src/models/model.py`（依赖 fusion 接口 + 三个编码器 + VQVAE）
 4. `tests/test_fusion.py` + `tests/test_model.py`
 5. 全量验证：`ruff check` / `ruff format` / `pyright` / `pytest`
-6. 收尾：更新 `AGENTS.md`/`CLAUDE.md` 与 `.codex/rules/implementation-status.md`/`.claude/rules/implementation-status.md`；按 domain-modeling 流程将「码嵌入 / 码预测头 / 起始嵌入 / 码块」等新术语补入 `CONTEXT.md`（§十二 #9）
+6. 收尾：更新 `AGENTS.md`/`CLAUDE.md` 与 `.codex/rules/implementation-status.md`/`.claude/rules/implementation-status.md`；按 domain-modeling 流程将「码嵌入 / 码预测头 / 起始嵌入 / 码块」等新术语补入 `GLOSSARY.md`（§十二 #9）
 
 ## 八、验证步骤
 
@@ -290,7 +290,7 @@ pytest tests/ -v                # 全量回归：139 + 新增 26 = 165 项
 6. **位置编码 dtype**：`pos_enc` 相加前 `.to(dtype=seq.dtype)`（实测 bf16 + fp32 会提升为 fp32，与「跟随输入」不符）。
 7. **插值路径**：`${model.d_model}` 改为 `${..d_model}`（实测：绝对路径单独加载 YAML 抛 `InterpolationKeyError`，相对路径组合/单独均正常）。
 8. **插值一致性测试**：明确用 `hydra.initialize` + `compose` 组合 `config.yaml` 后断言（现有测试均手写 `OmegaConf.create`，不走 YAML）。
-9. **术语登记**：收尾时按 domain-modeling 流程将「码嵌入 / 码预测头 / 起始嵌入 / 码块」补入 `CONTEXT.md`（AGENTS.md：CONTEXT.md 为命名唯一权威）。
+9. **术语登记**：收尾时按 domain-modeling 流程将「码嵌入 / 码预测头 / 起始嵌入 / 码块」补入 `GLOSSARY.md`（AGENTS.md：GLOSSARY.md 为命名唯一权威）。
 10. **代码片段修正**：`start.expand(B,1,512)` → `self.start[None, None].expand(B, 1, self.d_model)`（一维参数不能直接 expand 到三维）；`hidden[:, -1]` 显式注明依赖「码块在拼接尾部」。
 11. **测试计数**：实现后按实际数量收尾 → 139 + 新增 26 = 165 项（fusion 14 + model 12）。
 12. **配置命名**：`max_seq_len` → `max_input_len`（语义为拼接后输入长度上限，避免误读为单侧长度）。

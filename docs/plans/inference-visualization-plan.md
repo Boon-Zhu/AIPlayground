@@ -3,7 +3,7 @@
 > 状态：✅ 已实现（2026-10-08）
 > 关联：[cloud-full-training-run.md](../reports/cloud-full-training-run.md)（质量现状与瓶颈诊断）、
 > [inference-api-plan.md](inference-api-plan.md)（第五批 I-1…I-13，推理契约）、
-> [CONTEXT.md](../../CONTEXT.md)（术语权威）
+> [GLOSSARY.md](../../GLOSSARY.md)（术语权威）
 
 ## 一、目的与结论
 

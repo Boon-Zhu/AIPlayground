@@ -10,7 +10,7 @@
     → BlendshapeGenerator.generate_codes → VQ-VAE 解码
     → Savitzky-Golay 平滑 → clip 到 [0, 1] → 落盘
 
-领域术语见 CONTEXT.md（推理 API / 推理请求 / 推理结果 / Blendshape 平滑）。
+领域术语见 GLOSSARY.md（推理 API / 推理请求 / 推理结果 / Blendshape 平滑）。
 """
 
 from __future__ import annotations
@@ -54,7 +54,7 @@ class InferenceRequest:
 
     Attributes:
         audio: 输入音频路径（wav，任意采样率，内部重采样到 16kHz 单声道）。
-        current_line: 当前台词（必填，CONTEXT.md 标准术语）。
+        current_line: 当前台词（必填，GLOSSARY.md 标准术语）。
         dialogue_context: 对话上下文（前后各 2~3 句相邻对白）。
         character_overview: 角色概述（dict 或 JSON 字符串）。
         summary: 预装配文本摘要（``{emotion, traits, context}``）；提供时优先于

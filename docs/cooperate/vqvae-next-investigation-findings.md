@@ -179,7 +179,7 @@ test 9.3 min（按 30 FPS 帧数计；其余准入）。
   train∩test 59 个家族、val∩test 56 个。与 [音频上下文报告](../reports/vqvae-audio-context-round1.md)
   的"58 个共享"一致，这里是按片段补齐量化。
 - etk 按录制组、cncvs 按说话人划分：0 个跨组/跨说话人共享。
-- 说明：CONTEXT.md 决议 7"同一角色/场景不跨 split"在当前 cs2_video 实现中体现为
+- 说明：GLOSSARY.md 决议 7"同一角色/场景不跨 split"在当前 cs2_video 实现中体现为
   **逐片段 mode**；本次仍只记录，不重划、不据此挑验证样本。
 
 ### 3.4 元数据覆盖率

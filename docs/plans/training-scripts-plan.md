@@ -394,5 +394,5 @@ python -m src.training.train_transformer epochs=1 batch_size=2  # 合成多模�
 ## 十四、修订记录
 
 - 2026-08-31：初稿（含 T-1…T-9 决议与用户确认项）。
-- 2026-08-31：Grilling 修订——T-2 改直通估计（ADR 0004 + CONTEXT.md 术语「velocity 一致性损失」同步落盘）、T-3 细化（滚动/里程碑保留、自回归冒烟、best 准则）、新增 T-10…T-12。
+- 2026-08-31：Grilling 修订——T-2 改直通估计（ADR 0004 + GLOSSARY.md 术语「velocity 一致性损失」同步落盘）、T-3 细化（滚动/里程碑保留、自回归冒烟、best 准则）、新增 T-10…T-12。
 - 2026-08-31：GPU 选型修订（T-13）——按 FP32 算力/价格比推荐 RTX 4090/24GB，新增 `cudnn_benchmark` 配置键与 §九 选型表。

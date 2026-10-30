@@ -25,7 +25,7 @@
 | 源文件 | 内容 | 何时查阅 |
 |--------|------|---------|
 | [docs/README.md](docs/README.md) | **文档索引**（按任务查找） | **找任何文档时** |
-| [CONTEXT.md](CONTEXT.md) | **领域术语表**（中英文标准映射） | **任何命名前必须查阅** |
+| [GLOSSARY.md](GLOSSARY.md) | **领域术语表**（中英文标准映射） | **任何命名前必须查阅** |
 | [docs/standards/CodeStandards.md](docs/standards/CodeStandards.md) | 代码规范 | 编写任何代码前 |
 | [docs/architecture/ADR.md](docs/architecture/ADR.md) | 架构决策记录（6 条 ADR） | 架构选型或变更时 |
 | [docs/architecture/ModelConstruction.md](docs/architecture/ModelConstruction.md) | 架构设计、模块规格、训练策略 | 理解模块边界或训练流程时 |
@@ -43,9 +43,9 @@
 
 常用命令：`ruff check src/ tests/`、`ruff format src/ tests/`、`pyright src/ tests/`、`pytest tests/ -v`。
 
-### ⚠️ CONTEXT.md —— 命名唯一权威来源
+### ⚠️ GLOSSARY.md —— 命名唯一权威来源
 
-CONTEXT.md 定义本项目**标准术语映射**。所有变量名、类名、注释、文档字符串、commit message 必须使用其标准术语，禁止自创别名（违反即 blocking）。关键术语：Blendshape / 离散码 / 码本 / 时间对齐信号 / LLM 文本摘要 / 当前台词 / 对话上下文 / 角色概述。
+GLOSSARY.md 定义本项目**标准术语映射**。所有变量名、类名、注释、文档字符串、commit message 必须使用其标准术语，禁止自创别名（违反即 blocking）。关键术语：Blendshape / 离散码 / 码本 / 时间对齐信号 / LLM 文本摘要 / 当前台词 / 对话上下文 / 角色概述。
 
 ## 硬性约束
 
@@ -56,9 +56,9 @@ CONTEXT.md 定义本项目**标准术语映射**。所有变量名、类名、�
 
 ## Codex 工作约定
 
-- **命名**：涉及领域术语前先读 CONTEXT.md；术语有歧义时按 domain-modeling 技能处理
+- **命名**：涉及领域术语前先读 GLOSSARY.md；术语有歧义时按 domain-modeling 技能处理
 - **设计压力测试**：方案/计划需要推敲时使用 `grilling` 或 `grill-with-docs` 技能（逐个提问、给出推荐答案）
-- **领域建模**：维护 CONTEXT.md 与 docs/adr/ 时使用 `domain-modeling` 技能
+- **领域建模**：维护 GLOSSARY.md 与 docs/adr/ 时使用 `domain-modeling` 技能
 - **云端跑批**：在 AutoDL 实例上验环境、传数据、跑训练或推理、收尾（取回产物/保存镜像/关机释放）时使用 `autodl-cloud-run` 技能；版本、速度、费用等实测事实见 [.codex/rules/development-environment.md](.codex/rules/development-environment.md)
 - **权限**：执行策略见 [.codex/execpolicy.rules](.codex/execpolicy.rules)，审批与沙箱设置见 [.codex/config.toml](.codex/config.toml)
 - **Claude 侧维护（暂缓）**：2026-09-05 起暂停维护 `CLAUDE.md` 与 `.claude/`，CLAUDE.md指向当前文件，规范以本文件与 `.codex/rules/` 为唯一权威；恢复使用 Claude Code 时再一次性全量同步，并恢复双向维护约定

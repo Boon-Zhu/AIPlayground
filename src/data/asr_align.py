@@ -1,7 +1,7 @@
 """ASR 时间对齐器：Qwen3-ForcedAligner → 词级时间戳 JSON。
 
 使用 Qwen3-ForcedAligner-0.6B 对已知参考文本进行词级时间对齐，
-输出 CONTEXT.md 标准格式 [{start, end, text, score}, ...]。
+输出 GLOSSARY.md 标准格式 [{start, end, text, score}, ...]。
 
 Usage:
     # CLI
