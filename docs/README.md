@@ -26,6 +26,8 @@ docs/
 | 写代码前查规范 | [standards/CodeStandards.md](standards/CodeStandards.md) |
 | 确认领域术语 | [CONTEXT.md](../CONTEXT.md) |
 | 修改 VQ-VAE | [plans/vq-vae-plan.md](plans/vq-vae-plan.md) |
+| 讨论表情生成 loss、口型与眨眼监督设计 | [plans/loss-design-discussion.md](plans/loss-design-discussion.md) |
+| 审阅表情生成 loss 语义规格与待标定边界 | [plans/loss-design-spec.md](plans/loss-design-spec.md) |
 | 修改数据管线（MediaPipe / preprocess） | [plans/mediapipe-plan.md](plans/mediapipe-plan.md)、[plans/preprocess-plan.md](plans/preprocess-plan.md) |
 | 修改 video_splitter | [plans/video-splitter-plan.md](plans/video-splitter-plan.md) |
 | 跑 preprocess 生产批次 | [plans/preprocess-production-run-plan.md](plans/preprocess-production-run-plan.md) |
@@ -50,6 +52,8 @@ docs/
 | 查单个历史离散码错误的持续影响与反馈累积 | [reports/history-perturbation-investigation.md](reports/history-perturbation-investigation.md)、[独立复核](reports/history-perturbation-review.md) |
 | 查训练片段是否同样自主生成退化 | [reports/train-val-history-investigation.md](reports/train-val-history-investigation.md)、[独立复核](reports/train-val-history-review.md) |
 | 查自回归实现契约与验证 batch 聚合缺陷 | [reports/autoregressive-contract-investigation.md](reports/autoregressive-contract-investigation.md)、[独立复核](reports/autoregressive-contract-review.md) |
+| 查 Q2 自身预测历史训练的相关团队研究 | [reports/self-history-training-research.md](reports/self-history-training-research.md)（文献调研完成；Q2 候选方向已确认，具体方法与训练对照待验证；未批准或启动实验） |
+| 查固定验收片段 52 维真值 Blendshape 的幅度与时间尺度 | [reports/truth-motion-statistics-investigation.md](reports/truth-motion-statistics-investigation.md) |
 | 查验证聚合修复、BERT 懒加载与 resume 生命周期复核 | [验证聚合修复](reports/validation-aggregation-fix.md)、[生命周期调查](reports/text-encoder-lifecycle-investigation.md)、[独立复核](reports/aggregation-fix-and-lifecycle-review.md) |
 | 查 BERT train/eval 生命周期修复与固定候选 loss/物理排序复核 | [BERT 修复](reports/text-encoder-lifecycle-fix.md)、[loss 排序](reports/loss-ranking-investigation.md)、[独立复核](reports/bert-fix-and-loss-ranking-review.md) |
 | 判断扩容后二次训练的入口与对照条件 | [reports/training-expansion-readiness.md](reports/training-expansion-readiness.md) |
@@ -102,6 +106,8 @@ docs/
 | [fusion-model-plan.md](plans/fusion-model-plan.md) | 第三批后半：Fusion Transformer + 主模型 | ✅ 完成 |
 | [multimodal-dataset-plan.md](plans/multimodal-dataset-plan.md) | 第三批收尾：多模态 Dataset | ✅ 完成 |
 | [training-scripts-plan.md](plans/training-scripts-plan.md) | 第四批：训练脚本 | ✅ 完成 |
+| [loss-design-discussion.md](plans/loss-design-discussion.md) | 表情生成 loss 的口型约束、眨眼事件匹配与未决问题 | 讨论中；未实施、未实验 |
+| [loss-design-spec.md](plans/loss-design-spec.md) | 两阶段 loss 的语义、验收边界与暂定参数清单 | 本地语义规格；未实现；参数待标定 |
 | [inference-api-plan.md](plans/inference-api-plan.md) | 第五批：推理 API + 后处理（库 / CLI / 常驻服务、Savitzky-Golay、可视化） | ✅ 完成（2026-10-05） |
 | [inference-visualization-plan.md](plans/inference-visualization-plan.md) | 第六批：推理验收可视化（分层抽样、指标阶梯、复核视频内核） | ✅ 完成（2026-10-08） |
 | [ch-sims-import-plan.md](plans/ch-sims-import-plan.md) | CH-SIMS v2 导入 | ✅ 完成 |
@@ -133,6 +139,8 @@ docs/
 | [history-perturbation-review.md](reports/history-perturbation-review.md) | 单个历史离散码替换的独立设计、实现与产物复核 |
 | [train-val-history-investigation.md](reports/train-val-history-investigation.md) | 冻结主模型在来源及长度匹配的训练/验证片段上的教师强制与自主生成对照 |
 | [train-val-history-review.md](reports/train-val-history-review.md) | 训练/验证历史对照的独立设计、实现与产物复核 |
+| [self-history-training-research.md](reports/self-history-training-research.md) | Q2 自身预测历史训练的团队文献调研与候选边界；方向已决，具体方法与训练对照待验证 |
+| [truth-motion-statistics-investigation.md](reports/truth-motion-statistics-investigation.md) | 固定验收片段 45 片的 52 维真值幅度、时间尺度、眼部/其他组及来源差异；不设定 loss 数值 |
 | [autoregressive-contract-investigation.md](reports/autoregressive-contract-investigation.md) | 自回归契约差分、验证聚合反例与扩容对照的影响边界 |
 | [autoregressive-contract-review.md](reports/autoregressive-contract-review.md) | 自回归及验证聚合排查的独立实现与证据复核 |
 | [validation-aggregation-fix.md](reports/validation-aggregation-fix.md) | 阶段 2 验证全局有效位置聚合修复、独立分母回归、resume 与阶段 1 风险边界 |
