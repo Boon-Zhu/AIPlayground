@@ -100,6 +100,56 @@ def _make_blendshape_file(path: Path, t_frames: int) -> None:
     )
 
 
+def _make_multispan_calibration_fixture(
+    tmp_path: Path,
+    *,
+    spans: tuple[int, ...] = (1, 2, 4),
+) -> tuple[Path, Path, Path]:
+    """构造真实训练配置校验所需的完整 TEST ONLY 标定资产。"""
+    data_root = tmp_path / "data"
+    clip_id = "clip_calibration_guard"
+    path = data_root / clip_id / f"{clip_id}_blendshape.npy"
+    _make_blendshape_file(path, 9)
+    write_blendshape_evidence(
+        path,
+        statuses=[EvidenceStatus.RELIABLE] * 9,
+        reasons=["ok"] * 9,
+        metadata={"fixture": "TEST ONLY calibration guard"},
+    )
+    splits_path = tmp_path / "splits.json"
+    splits_path.write_text(
+        json.dumps({"train": [clip_id], "val": [], "test": []}),
+        encoding="utf-8",
+    )
+    scope_path = tmp_path / "scope.json"
+    scope_path.write_text(
+        json.dumps(
+            {
+                "schema_version": "loss-calibration-scope/v1",
+                "admission_version": "TEST ONLY guard-v1",
+                "split": "train",
+                "clips": {
+                    clip_id: {"status": "admitted", "reason": "fixture"},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    asset_path = tmp_path / "calibration.json"
+    asset = build_loss_scale_calibration(
+        data_root=data_root,
+        splits_path=splits_path,
+        scope_path=scope_path,
+        spans=list(spans),  # TEST ONLY
+        quantiles=[0.9, 0.95, 0.99],
+        endpoint_scale_floor=0.01,  # TEST ONLY
+        activity_reference_floor=0.02,  # TEST ONLY
+        provisional_quantile=0.95,
+    )
+    write_loss_scale_calibration(asset_path, asset)
+    return data_root, splits_path, asset_path
+
+
 class TestRun:
     def test_synthetic_run_produces_checkpoints(self, tmp_path: Path) -> None:
         """合成数据 epochs=1：三个 checkpoint 产物存在，裸导出可加载。"""
@@ -226,6 +276,212 @@ class TestRun:
         }
 
         with pytest.raises(ValueError, match="loss_calibration"):
+            run(cfg)
+
+    @pytest.mark.parametrize(
+        ("missing_evidence", "match"),
+        [
+            (
+                {
+                    "enabled": False,
+                    "interpolated_endpoint_weight": 0.4,  # TEST ONLY
+                    "pair_weight_floor": 0.1,  # TEST ONLY
+                    "long_gap_frames": None,
+                    "unknown_policy": "mask",
+                },
+                "missing_evidence.enabled",
+            ),
+            (
+                {
+                    "enabled": True,
+                    "interpolated_endpoint_weight": None,
+                    "pair_weight_floor": None,
+                    "long_gap_frames": None,
+                    "unknown_policy": "mask",
+                },
+                "interpolated_endpoint_weight",
+            ),
+        ],
+    )
+    def test_multispan_mode_requires_evidence_gate_and_parameters(
+        self,
+        tmp_path: Path,
+        missing_evidence: dict[str, object],
+        match: str,
+    ) -> None:
+        """历史证据关闭或插值参数缺失时，真实入口在训练前明确失败。"""
+        data_root, splits_path, asset_path = _make_multispan_calibration_fixture(
+            tmp_path
+        )
+        cfg = _make_cfg(tmp_path)
+        cfg.training.data_dir = str(data_root)
+        cfg.data.missing_evidence = missing_evidence
+        cfg.training.loss_calibration = {
+            "enabled": True,
+            "asset_path": str(asset_path),
+            "splits_file": str(splits_path),
+            "spans": [1, 2, 4],
+            "quantile": 0.95,
+            "allow_partial_evidence": False,
+        }
+        cfg.training.loss_weights.multi_span_change = 1.0  # TEST ONLY
+        cfg.training.change_supervision = {
+            "objective": "multi_span_directional_change",
+            "penalty": "l1",
+            "span_weights": {"1": 0.2, "2": 0.3, "4": 0.5},  # TEST ONLY
+            "huber_delta": None,
+        }
+
+        with pytest.raises(ValueError, match=match):
+            run(cfg)
+
+    @pytest.mark.parametrize(
+        ("configured_spans", "span_weights", "match"),
+        [
+            ([1, 3], {"1": 0.5, "3": 0.5}, "逐项加倍"),
+            ([1, 1.9], {"1": 1.0}, "正整数"),
+        ],
+    )
+    def test_multispan_training_config_rejects_invalid_span_sequence(
+        self,
+        tmp_path: Path,
+        configured_spans: list[int | float],
+        span_weights: dict[str, float],
+        match: str,
+    ) -> None:
+        """训练配置必须复用严格正整数倍增序列，不得截断或接受普通升序。"""
+        data_root, splits_path, asset_path = _make_multispan_calibration_fixture(
+            tmp_path
+        )
+        cfg = _make_cfg(tmp_path)
+        cfg.training.data_dir = str(data_root)
+        cfg.data.missing_evidence = {
+            "enabled": True,
+            "interpolated_endpoint_weight": 0.4,  # TEST ONLY
+            "pair_weight_floor": 0.1,  # TEST ONLY
+            "long_gap_frames": None,
+            "unknown_policy": "mask",
+        }
+        cfg.training.loss_calibration = {
+            "enabled": True,
+            "asset_path": str(asset_path),
+            "splits_file": str(splits_path),
+            "spans": configured_spans,
+            "quantile": 0.95,
+            "allow_partial_evidence": False,
+        }
+        cfg.training.loss_weights.multi_span_change = 1.0  # TEST ONLY
+        cfg.training.change_supervision = {
+            "objective": "multi_span_directional_change",
+            "penalty": "l1",
+            "span_weights": span_weights,
+            "huber_delta": None,
+        }
+
+        with pytest.raises(ValueError, match=match):
+            run(cfg)
+
+    def test_multispan_training_config_rejects_noncanonical_span_weight_key(
+        self, tmp_path: Path
+    ) -> None:
+        """Hydra 字符串键只允许规范整数文本，不得把其他文本截断后匹配。"""
+        data_root, splits_path, asset_path = _make_multispan_calibration_fixture(
+            tmp_path
+        )
+        cfg = _make_cfg(tmp_path)
+        cfg.training.data_dir = str(data_root)
+        cfg.data.missing_evidence = {
+            "enabled": True,
+            "interpolated_endpoint_weight": 0.4,  # TEST ONLY
+            "pair_weight_floor": 0.1,  # TEST ONLY
+            "long_gap_frames": None,
+            "unknown_policy": "mask",
+        }
+        cfg.training.loss_calibration = {
+            "enabled": True,
+            "asset_path": str(asset_path),
+            "splits_file": str(splits_path),
+            "spans": [1, 2, 4],
+            "quantile": 0.95,
+            "allow_partial_evidence": False,
+        }
+        cfg.training.loss_weights.multi_span_change = 1.0  # TEST ONLY
+        cfg.training.change_supervision = {
+            "objective": "multi_span_directional_change",
+            "penalty": "l1",
+            "span_weights": {"1": 0.2, "2.0": 0.3, "4": 0.5},  # TEST ONLY
+            "huber_delta": None,
+        }
+
+        with pytest.raises(ValueError, match="整数键"):
+            run(cfg)
+
+    def test_multispan_mode_accepts_geometric_spans_starting_above_one(
+        self, tmp_path: Path
+    ) -> None:
+        """新多跨度模式接受 d=2 的 [2,4,8]，04 资产和训练配置共用同一规则。"""
+        data_root, splits_path, asset_path = _make_multispan_calibration_fixture(
+            tmp_path,
+            spans=(2, 4, 8),
+        )
+        cfg = _make_cfg(tmp_path)
+        cfg.training.data_dir = str(data_root)
+        cfg.data.missing_evidence = {
+            "enabled": True,
+            "interpolated_endpoint_weight": 0.4,  # TEST ONLY
+            "pair_weight_floor": 0.1,  # TEST ONLY
+            "long_gap_frames": None,
+            "unknown_policy": "mask",
+        }
+        cfg.training.loss_calibration = {
+            "enabled": True,
+            "asset_path": str(asset_path),
+            "splits_file": str(splits_path),
+            "spans": [2, 4, 8],
+            "quantile": 0.95,
+            "allow_partial_evidence": False,
+        }
+        cfg.training.loss_weights.multi_span_change = 1.0  # TEST ONLY
+        cfg.training.change_supervision = {
+            "objective": "multi_span_directional_change",
+            "penalty": "l1",
+            "span_weights": {"2": 0.2, "4": 0.3, "8": 0.5},  # TEST ONLY
+            "huber_delta": None,
+        }
+
+        run(cfg)
+
+        state = torch.load(
+            tmp_path / "checkpoints" / "vqvae" / "checkpoint_epoch_1.pt",
+            weights_only=True,
+        )
+        assert state["stage1_change_supervision"]["spans"] == [2, 4, 8]
+        assert state["stage1_change_supervision"]["span_weights"] == {
+            2: 0.2,
+            4: 0.3,
+            8: 0.5,
+        }
+
+    def test_adjacent_velocity_calibration_requires_span_one(
+        self, tmp_path: Path
+    ) -> None:
+        """只有旧 adjacent_velocity 资产消费必须包含相邻跨度 1。"""
+        data_root, splits_path, asset_path = _make_multispan_calibration_fixture(
+            tmp_path,
+            spans=(2, 4, 8),
+        )
+        cfg = _make_cfg(tmp_path)
+        cfg.training.data_dir = str(data_root)
+        cfg.training.loss_calibration = {
+            "enabled": True,
+            "asset_path": str(asset_path),
+            "splits_file": str(splits_path),
+            "spans": [2, 4, 8],
+            "quantile": 0.95,
+            "allow_partial_evidence": False,
+        }
+
+        with pytest.raises(ValueError, match="adjacent_velocity.*span=1"):
             run(cfg)
 
     def test_run_consumes_complete_loss_calibration_asset(self, tmp_path: Path) -> None:

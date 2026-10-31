@@ -16,7 +16,11 @@ from omegaconf import DictConfig
 
 from src.blendshape import ACTION_CHANNEL_NAMES, action_channel_indices
 from src.models.vq_vae import VQVAE
-from src.training.loss_scale_calibration import LossScaleCalibration
+from src.training.loss_scale_calibration import (
+    LossScaleCalibration,
+    validate_change_span_weights,
+    validate_change_spans,
+)
 
 _CHANGE_OBJECTIVES = {
     "adjacent_velocity",
@@ -199,8 +203,9 @@ def _multi_span_change_loss(
     huber_delta: float | None,
 ) -> tuple[torch.Tensor, dict[int, torch.Tensor]]:
     """按跨度独立归约原始带方向增量，再显式组合跨度。"""
-    span_values = _validate_spans(spans)
-    weight_values = _validate_span_weights(span_weights, span_values)
+    span_values = tuple(validate_change_spans(spans))
+    normalized_weights = validate_change_span_weights(span_weights, span_values)
+    weight_values = tuple(normalized_weights[span] for span in span_values)
     delta = _validate_change_penalty(penalty, huber_delta)
     if scale_calibration is None:
         raise ValueError("多跨度变化目标必须提供版本化 scale_calibration")
@@ -277,29 +282,6 @@ def _channel_scales(
     if not torch.isfinite(scales).all() or bool((scales <= 0).any()):
         raise ValueError("标定尺度必须全部有限且大于零")
     return scales
-
-
-def _validate_spans(spans: Sequence[int] | None) -> tuple[int, ...]:
-    if not spans:
-        raise ValueError("多跨度变化目标必须显式提供 change_spans")
-    values = tuple(int(span) for span in spans)
-    if any(span < 1 for span in values):
-        raise ValueError("change_spans 必须全部为正整数")
-    if len(values) != len(set(values)) or values != tuple(sorted(values)):
-        raise ValueError("change_spans 必须无重复且升序")
-    return values
-
-
-def _validate_span_weights(
-    weights: Mapping[int, float] | None,
-    spans: Sequence[int],
-) -> tuple[float, ...]:
-    if weights is None or set(weights) != set(spans):
-        raise ValueError("change_span_weights 必须与 change_spans 一一对应")
-    values = tuple(float(weights[span]) for span in spans)
-    if any(not math.isfinite(value) or value <= 0 for value in values):
-        raise ValueError("change_span_weights 必须全部有限且大于零")
-    return values
 
 
 def _validate_change_penalty(

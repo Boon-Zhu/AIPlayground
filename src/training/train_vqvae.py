@@ -44,6 +44,8 @@ from src.models.vq_vae import VQVAE
 from src.training.loss_scale_calibration import (
     LossScaleCalibration,
     load_configured_loss_scale_calibration,
+    validate_change_span_weights,
+    validate_change_spans,
 )
 from src.training.losses import vqvae_loss
 from src.training.metrics import compute_blendshape_metrics
@@ -89,6 +91,7 @@ def _configured_change_supervision(
     """从 Hydra 读取并校验阶段 1 动态目标选择。"""
     raw = cfg.training.get("change_supervision")
     if raw is None:
+        _require_adjacent_span_one(cfg)
         return Stage1ChangeSupervision(
             objective="adjacent_velocity",
             penalty="l1",
@@ -105,6 +108,7 @@ def _configured_change_supervision(
     if objective == "adjacent_velocity":
         if penalty != "l1" or huber_delta is not None:
             raise ValueError("旧 adjacent_velocity 只允许 L1，且不得提供 Huber delta")
+        _require_adjacent_span_one(cfg)
         return Stage1ChangeSupervision(
             objective=objective,
             penalty=penalty,
@@ -119,20 +123,26 @@ def _configured_change_supervision(
         )
     if scale_calibration is None:
         raise ValueError("多跨度变化目标必须启用并成功加载 training.loss_calibration")
+    evidence_cfg = cfg.data.get("missing_evidence")
+    if not isinstance(evidence_cfg, Mapping) or not bool(
+        evidence_cfg.get("enabled", False)
+    ):
+        raise ValueError(
+            "多跨度变化目标要求 data.missing_evidence.enabled=true，"
+            "不得把历史 edge_copy 当作可靠动作端点"
+        )
+    evidence_settings = MissingEvidenceSettings.from_config(cfg.data)
+    if not evidence_settings.endpoint_weight_configured:
+        raise ValueError(
+            "多跨度变化目标必须显式配置 "
+            "data.missing_evidence.interpolated_endpoint_weight 与 pair_weight_floor"
+        )
     calibration_cfg = cfg.training.get("loss_calibration")
     if calibration_cfg is None:
         raise ValueError("多跨度变化目标缺少 training.loss_calibration.spans")
-    spans = tuple(int(value) for value in calibration_cfg.get("spans", []))
-    if not spans:
-        raise ValueError("多跨度变化目标必须提供非空 change_spans")
+    spans = tuple(validate_change_spans(calibration_cfg.get("spans", [])))
     raw_weights = raw.get("span_weights")
-    if not isinstance(raw_weights, Mapping):
-        raise ValueError("多跨度变化目标的 span_weights 必须是显式映射")
-    span_weights = {int(key): float(value) for key, value in raw_weights.items()}
-    if set(span_weights) != set(spans):
-        raise ValueError("span_weights 必须与 loss_calibration.spans 一一对应")
-    if any(not math.isfinite(value) or value <= 0 for value in span_weights.values()):
-        raise ValueError("span_weights 必须全部有限且大于零")
+    span_weights = validate_change_span_weights(raw_weights, spans)
     global_weight = cfg.training.loss_weights.get("multi_span_change")
     if global_weight is None:
         raise ValueError("多跨度变化目标必须显式配置 multi_span_change 权重")
@@ -151,6 +161,16 @@ def _configured_change_supervision(
         span_weights=span_weights,
         huber_delta=huber_delta,
     )
+
+
+def _require_adjacent_span_one(cfg: DictConfig) -> None:
+    """旧相邻 velocity 只在启用标定资产时要求 span=1。"""
+    calibration_cfg = cfg.training.get("loss_calibration")
+    if calibration_cfg is None or not bool(calibration_cfg.get("enabled", False)):
+        return
+    spans = validate_change_spans(calibration_cfg.get("spans"))
+    if 1 not in spans:
+        raise ValueError("adjacent_velocity 标定消费必须包含相邻跨度 span=1")
 
 
 def _window_valid_frames(ds: BlendshapeSource, idx: int) -> int:
