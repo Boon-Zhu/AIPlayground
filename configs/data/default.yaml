@@ -20,6 +20,12 @@ missing_evidence:
   pair_weight_floor: null
   long_gap_frames: null
 
+# 眨眼源片段参照消费（票 08）
+# sidecar 由显式检测判据生成；消费端不再使用检测阈值。
+blink_reference:
+  enabled: true
+  required: false         # 参照资产成为正式启用前提后再置 true，不在此冻结生产值
+
 # 合成数据配置（测试/开发阶段使用）
 # TODO(第四批): 训练脚本中读取 synthetic.seed 传入 SyntheticBlendshapeDataset，
 #   完成 YAML → 构造函数的桥接。当前构造函数使用 Python 默认值 seed=42。

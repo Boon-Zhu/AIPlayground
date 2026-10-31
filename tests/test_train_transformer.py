@@ -309,6 +309,36 @@ class TestRun:
 
 
 class TestSplits:
+    def test_real_build_data_passes_blink_reference_policy_to_dataset(
+        self, tmp_path: Path
+    ) -> None:
+        """阶段 2 数据入口从 Hydra 配置接入眨眼参照消费。"""
+        data_dir = tmp_path / "data"
+        split_ids = {
+            "train": ["train_blink"],
+            "val": ["val_blink"],
+            "test": ["test_blink"],
+        }
+        for ids in split_ids.values():
+            for clip_id in ids:
+                _make_clip(data_dir, clip_id)
+        splits_path = tmp_path / "splits.json"
+        splits_path.write_text(json.dumps(split_ids), encoding="utf-8")
+        cfg = _make_cfg(tmp_path, splits_file=str(splits_path))
+        cfg.data.synthetic.enabled = False
+        cfg.training.data_dir = str(data_dir)
+        cfg.data.blink_reference = {"enabled": True, "required": False}
+
+        train_ds, val_ds, test_ds = build_data(cfg)
+
+        for dataset in (train_ds, val_ds, test_ds):
+            assert isinstance(dataset, MultimodalDataset)
+            assert dataset.blink_references.enabled
+            sample = dataset[0]
+            blink_reference = sample.get("blink_reference")
+            assert blink_reference is not None
+            assert blink_reference["left"]["state"] == "incomplete_or_uncertain"
+
     def test_real_build_data_consumes_frozen_context_admission(
         self, tmp_path: Path
     ) -> None:

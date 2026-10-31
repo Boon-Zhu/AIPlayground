@@ -30,6 +30,7 @@ from src.data.dataset import (
     SyntheticBlendshapeDataset,
     blendshape_collate,
 )
+from src.data.blink_references import BlinkReferenceConsumerSettings
 from src.data.missing_evidence import (
     EvidenceStatusCode,
     LongGapRecord,
@@ -102,6 +103,7 @@ def build_data(cfg: DictConfig) -> tuple[BlendshapeSource, BlendshapeSource]:
     """
     seq_len = int(cfg.data.seq_len)
     evidence_settings = MissingEvidenceSettings.from_config(cfg.data)
+    blink_reference_settings = BlinkReferenceConsumerSettings.from_config(cfg.data)
     if cfg.data.synthetic.enabled:
         ds: Dataset = SyntheticBlendshapeDataset(
             num_samples=int(cfg.data.synthetic.num_samples),
@@ -125,6 +127,7 @@ def build_data(cfg: DictConfig) -> tuple[BlendshapeSource, BlendshapeSource]:
             files=train_files,
             return_evidence=True,
             missing_evidence=evidence_settings,
+            blink_references=blink_reference_settings,
         ),
         BlendshapeDataset(
             str(cfg.training.data_dir),
@@ -133,6 +136,7 @@ def build_data(cfg: DictConfig) -> tuple[BlendshapeSource, BlendshapeSource]:
             files=val_files,
             return_evidence=True,
             missing_evidence=evidence_settings,
+            blink_references=blink_reference_settings,
         ),
     )
 
