@@ -10,8 +10,9 @@
   训练配置消费接口。
 - `LossScaleCalibration.endpoint_scale()` 返回经独立端点下限保护的
   channel×span 尺度；`activity_reference()` 返回经独立活动下限保护的区间范围参照。
-- `load_configured_loss_scale_calibration()` 校验 schema、rule version、train split、
-  splits 指纹、通道/跨度、分位数、pending 覆盖和 admitted 源文件指纹。
+- `load_configured_loss_scale_calibration()` 校验 schema、精确 rule version、
+  train split、splits 指纹、通道/跨度、分位数、pending 覆盖、source summary
+  fingerprint 和每个 admitted 源文件 SHA。
 - `train_vqvae.run()` 在训练启动前消费配置；验证后的资产传入既有
   `train_epoch()` / `evaluate()` / `vqvae_loss()` 高层调用，并在 checkpoint 记录
   asset fingerprint、coverage 和 quantile。
@@ -20,6 +21,7 @@
 
 - `schema_version=loss-scale-calibration/v1`，
   `rule_version=loss-design-ticket-04/v1`。
+- 两个版本字段都必须精确匹配；重算内容指纹不能绕过未知 `rule_version`。
 - 只在 `scope.split=train` 时生成或消费；scope 的 clip 集合必须与冻结
   `splits.train` 完全一致，含 pending/excluded 状态与原因。
 - 通道集合排除 `_neutral`，顺序使用 `ACTION_CHANNEL_NAMES`；统计严格按
@@ -49,6 +51,9 @@
 4. 资产可被历史文件覆盖，测试失败；writer 改为默认拒绝覆盖后转绿。
 5. 无 pair 的窗口起初尝试读取空分位数失败；loss 对零 pair 返回有限 0 后转绿。
 6. 无端点下限的零尺度起初可进入训练；启动前尺度校验明确失败后转绿。
+7. `verify_sources=false` 起初能跳过 admitted 文件 SHA；训练消费改为无条件校验后转绿。
+8. 重签资产后的 source summary fingerprint 起初未被发现；资产加载强制复算后转绿。
+9. schema 正确但 rule version 未知的已重签资产起初可加载；精确版本校验后转绿。
 
 最终针对性测试：
 
@@ -61,7 +66,7 @@
   tests/test_dataset.py -q
 ```
 
-结果：`69 passed`。Ruff check/format、Pyright 为 0 errors，
+结果：`71 passed`。Ruff check/format、Pyright 为 0 errors，
 `git diff --check` 通过。
 
 覆盖内容：
@@ -73,7 +78,8 @@
 - pending admitted 子集保持 partial，默认拒绝训练，显式 opt-in 可消费；
 - 冻结准入理由排除 1 个 raw train 片段时，2/2 admitted 全覆盖仍可标为 complete；
 - 无 pending 但 admitted 只测到 1/2 时仍明确拒绝 complete；
-- schema 版本、splits/source 指纹、通道、跨度、分位数和待标定覆盖错配明确失败；
+- schema 与 rule 版本、splits/source 指纹、通道、跨度、分位数和待标定覆盖错配明确失败；
+- 训练配置即使出现 `verify_sources=false` 也仍校验 admitted 文件 SHA；
 - 真实 Hydra CLI 子进程生成并回读资产；
 - 阶段 1 真实入口只需 1 epoch 合成 fixture 即可完整消费，并在 checkpoint
   留下资产指纹；未运行真实训练。

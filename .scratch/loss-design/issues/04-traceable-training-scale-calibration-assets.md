@@ -36,3 +36,8 @@
 片段不参与标定，也不阻止 admitted 全覆盖；pending，或声明为 admitted 但未被实际
 标定的片段，会阻止 `complete`。历史 `21,354 / 22,146` 因仍有 792 个 pending，
 即使 21,354 个 admitted 已全部覆盖，也只能是 partial evidence。
+
+合并前复核补充：资产加载必须同时精确匹配 `schema_version` 与
+`CALIBRATION_RULE_VERSION`，即使手工重算 `asset_fingerprint` 也不能接受未知
+`rule_version`。训练配置消费无条件校验 source summary fingerprint 和每个 admitted
+源文件的 SHA；训练配置不提供跳过来源校验的开关。

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 import sys
@@ -81,6 +82,23 @@ def _write_scope(
         ),
         encoding="utf-8",
     )
+
+
+def _rewrite_asset_with_fresh_fingerprint(
+    path: Path,
+    payload: dict[str, object],
+) -> None:
+    """按资产 canonical 规则重签 JSON，模拟绕过内容指纹的未知 schema/rule。"""
+    unsigned = dict(payload)
+    unsigned.pop("asset_fingerprint", None)
+    encoded = json.dumps(
+        unsigned,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    unsigned["asset_fingerprint"] = hashlib.sha256(encoded).hexdigest()
+    path.write_text(json.dumps(unsigned, ensure_ascii=False), encoding="utf-8")
 
 
 def test_builds_partial_train_only_asset_with_equal_weighted_intra_clip_pairs(
@@ -261,7 +279,6 @@ def test_configs_keep_real_calibration_inputs_and_parameters_pending() -> None:
         "spans": [],
         "quantile": 0.95,
         "allow_partial_evidence": False,
-        "verify_sources": True,
     }
     assert calibration.data_root is None
     assert calibration.scope_file is None
@@ -414,7 +431,7 @@ def test_training_loss_consumes_loaded_fixed_endpoint_scales(tmp_path: Path) -> 
 def test_training_configuration_rejects_changed_admitted_source(
     tmp_path: Path,
 ) -> None:
-    """训练消费前同时校验 split 指纹和 admitted 源文件指纹。"""
+    """训练配置即使显式关闭诊断校验，也必须校验 admitted 源文件 SHA。"""
     data_root = tmp_path / "data"
     _write_clip(
         data_root,
@@ -460,11 +477,98 @@ def test_training_configuration_rejects_changed_admitted_source(
                     "spans": [1],
                     "quantile": 0.95,
                     "allow_partial_evidence": False,
-                    "verify_sources": True,
+                    "verify_sources": False,
                 }
             ),
             data_root=data_root,
         )
+
+
+def test_training_configuration_rejects_tampered_source_summary_fingerprint(
+    tmp_path: Path,
+) -> None:
+    """训练配置即使显式关闭诊断校验，也必须校验源数据汇总指纹。"""
+    data_root = tmp_path / "data"
+    _write_clip(
+        data_root,
+        "clip_summary",
+        channel_one=[0.0, 0.1],
+        statuses=[EvidenceStatus.RELIABLE, EvidenceStatus.RELIABLE],
+    )
+    splits_path = tmp_path / "splits.json"
+    splits_path.write_text(
+        json.dumps({"train": ["clip_summary"], "val": [], "test": []}),
+        encoding="utf-8",
+    )
+    scope_path = tmp_path / "scope.json"
+    _write_scope(scope_path, admitted=["clip_summary"], pending=[])
+    asset_path = tmp_path / "summary-calibration.json"
+    asset = build_loss_scale_calibration(
+        data_root=data_root,
+        splits_path=splits_path,
+        scope_path=scope_path,
+        spans=[1],
+        quantiles=[0.9, 0.95, 0.99],
+        endpoint_scale_floor=0.01,  # TEST ONLY
+        activity_reference_floor=0.02,  # TEST ONLY
+        provisional_quantile=0.95,
+    )
+    write_loss_scale_calibration(asset_path, asset)
+    payload = json.loads(asset_path.read_text(encoding="utf-8"))
+    payload["source_fingerprint"] = "0" * 64
+    _rewrite_asset_with_fresh_fingerprint(asset_path, payload)
+
+    with pytest.raises(ValueError, match="汇总指纹"):
+        load_configured_loss_scale_calibration(
+            {
+                "enabled": True,
+                "asset_path": str(asset_path),
+                "splits_file": str(splits_path),
+                "spans": [1],
+                "quantile": 0.95,
+                "allow_partial_evidence": False,
+                "verify_sources": False,
+            },
+            data_root=data_root,
+        )
+
+
+def test_unknown_rule_version_is_rejected_after_fingerprint_recompute(
+    tmp_path: Path,
+) -> None:
+    """schema 正确但未知 rule_version 的已重签资产仍必须拒绝。"""
+    data_root = tmp_path / "data"
+    _write_clip(
+        data_root,
+        "clip_rule",
+        channel_one=[0.0, 0.1],
+        statuses=[EvidenceStatus.RELIABLE, EvidenceStatus.RELIABLE],
+    )
+    splits_path = tmp_path / "splits.json"
+    splits_path.write_text(
+        json.dumps({"train": ["clip_rule"], "val": [], "test": []}),
+        encoding="utf-8",
+    )
+    scope_path = tmp_path / "scope.json"
+    _write_scope(scope_path, admitted=["clip_rule"], pending=[])
+    asset_path = tmp_path / "rule-calibration.json"
+    asset = build_loss_scale_calibration(
+        data_root=data_root,
+        splits_path=splits_path,
+        scope_path=scope_path,
+        spans=[1],
+        quantiles=[0.9, 0.95, 0.99],
+        endpoint_scale_floor=0.01,  # TEST ONLY
+        activity_reference_floor=0.02,  # TEST ONLY
+        provisional_quantile=0.95,
+    )
+    write_loss_scale_calibration(asset_path, asset)
+    payload = json.loads(asset_path.read_text(encoding="utf-8"))
+    payload["rule_version"] = "unknown-rule/v999"
+    _rewrite_asset_with_fresh_fingerprint(asset_path, payload)
+
+    with pytest.raises(ValueError, match="rule_version"):
+        load_loss_scale_calibration(asset_path)
 
 
 def test_empty_pair_asset_and_loss_are_stable_and_explicit(tmp_path: Path) -> None:

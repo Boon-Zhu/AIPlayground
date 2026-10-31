@@ -47,7 +47,6 @@ loss_calibration:
   spans: []
   quantile: 0.95
   allow_partial_evidence: false
-  verify_sources: true
 
 # 阶段 2：Transformer 训练（第四批新增，T-6 默认沿用阶段 1 值）
 transformer:

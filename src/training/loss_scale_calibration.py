@@ -319,25 +319,22 @@ def load_configured_loss_scale_calibration(
     if outside_train:
         raise ValueError(f"标定资产包含 train split 外片段: {outside_train}")
 
-    if bool(settings.get("verify_sources", True)):
-        fingerprints = payload.get("source_fingerprints")
-        if not isinstance(fingerprints, Mapping):
-            raise ValueError("标定资产缺少 source_fingerprints")
-        if payload.get("source_fingerprint") != _source_fingerprint(fingerprints):
-            raise ValueError("标定资产源数据汇总指纹不匹配")
-        root = Path(data_root)
-        for clip_id in admitted:
-            expected = fingerprints.get(clip_id)
-            if not isinstance(expected, Mapping):
-                raise ValueError(f"标定资产缺少 {clip_id} 的源数据指纹")
-            blend_path = root / clip_id / f"{clip_id}_blendshape.npy"
-            sidecar_path = evidence_path(blend_path)
-            if not blend_path.is_file() or not sidecar_path.is_file():
-                raise FileNotFoundError(f"{clip_id}: 标定源文件不存在")
-            if expected.get("blendshape") != _file_sha256(blend_path) or expected.get(
-                "evidence"
-            ) != _file_sha256(sidecar_path):
-                raise ValueError(f"{clip_id}: 源数据指纹与标定资产不一致")
+    fingerprints = payload.get("source_fingerprints")
+    if not isinstance(fingerprints, Mapping):
+        raise ValueError("标定资产缺少 source_fingerprints")
+    root = Path(data_root)
+    for clip_id in admitted:
+        expected = fingerprints.get(clip_id)
+        if not isinstance(expected, Mapping):
+            raise ValueError(f"标定资产缺少 {clip_id} 的源数据指纹")
+        blend_path = root / clip_id / f"{clip_id}_blendshape.npy"
+        sidecar_path = evidence_path(blend_path)
+        if not blend_path.is_file() or not sidecar_path.is_file():
+            raise FileNotFoundError(f"{clip_id}: 标定源文件不存在")
+        if expected.get("blendshape") != _file_sha256(blend_path) or expected.get(
+            "evidence"
+        ) != _file_sha256(sidecar_path):
+            raise ValueError(f"{clip_id}: 源数据指纹与标定资产不一致")
     return asset
 
 
@@ -507,6 +504,8 @@ def _load_scope(path: Path, splits: Mapping[str, list[str]]) -> dict[str, Any]:
 def _validate_payload(payload: Mapping[str, Any]) -> None:
     if payload.get("schema_version") != CALIBRATION_SCHEMA_VERSION:
         raise ValueError("标定资产 schema_version 不兼容")
+    if payload.get("rule_version") != CALIBRATION_RULE_VERSION:
+        raise ValueError("标定资产 rule_version 不兼容")
     scope = payload.get("scope")
     coverage = payload.get("coverage")
     if not isinstance(scope, Mapping) or not isinstance(coverage, Mapping):
@@ -579,6 +578,8 @@ def _validate_payload(payload: Mapping[str, Any]) -> None:
         or set(source_fingerprints) != set(admitted_ids)
     ):
         raise ValueError("标定资产源文件覆盖与 admitted/calibrated 计数不一致")
+    if payload.get("source_fingerprint") != _source_fingerprint(source_fingerprints):
+        raise ValueError("标定资产源数据汇总指纹不匹配")
     if payload.get("channels") != list(ACTION_CHANNEL_NAMES):
         raise ValueError("标定资产通道集合或顺序不兼容")
     spans = payload.get("spans")
