@@ -11,6 +11,8 @@ import json
 import math
 import os
 from dataclasses import dataclass
+from itertools import pairwise
+from numbers import Integral
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -100,7 +102,7 @@ def build_loss_scale_calibration(
     root = Path(data_root)
     split_path = Path(splits_path)
     scope_file = Path(scope_path)
-    span_values = _validate_spans(spans)
+    span_values = validate_change_spans(spans)
     quantile_values = _validate_quantiles(quantiles)
     selected = _validate_provisional_quantile(provisional_quantile, quantile_values)
     endpoint_floor = _validate_floor(endpoint_scale_floor, name="endpoint_scale_floor")
@@ -273,9 +275,7 @@ def load_configured_loss_scale_calibration(
         raise ValueError("training.loss_calibration.asset_path 必须显式提供")
     if not isinstance(splits_value, str) or not splits_value.strip():
         raise ValueError("training.loss_calibration.splits_file 必须显式提供")
-    expected_spans = _validate_spans(settings.get("spans"))
-    if 1 not in expected_spans:
-        raise ValueError("当前训练 loss 消费要求 spans 包含相邻跨度 1")
+    expected_spans = validate_change_spans(settings.get("spans"))
     quantile = str(settings.get("quantile", ""))
     if not quantile:
         raise ValueError("training.loss_calibration.quantile 必须显式提供")
@@ -584,7 +584,7 @@ def _validate_payload(payload: Mapping[str, Any]) -> None:
     if payload.get("channels") != list(ACTION_CHANNEL_NAMES):
         raise ValueError("标定资产通道集合或顺序不兼容")
     spans = payload.get("spans")
-    if not isinstance(spans, list) or spans != _validate_spans(spans):
+    if not isinstance(spans, list) or spans != validate_change_spans(spans):
         raise ValueError("标定资产 spans 非法")
     quantiles = payload.get("quantiles")
     if not isinstance(quantiles, Mapping):
@@ -656,15 +656,68 @@ def _validate_payload(payload: Mapping[str, Any]) -> None:
             raise ValueError(f"标定资产 floors.{name}.status 不兼容")
 
 
-def _validate_spans(values: Sequence[int] | Any) -> list[int]:
+def validate_change_spans(values: Sequence[int] | Any) -> list[int]:
+    """校验非空、严格正整数且按 d, 2d, 4d... 逐项加倍的跨度序列。"""
     if not isinstance(values, Sequence) or isinstance(values, (str, bytes)):
         raise ValueError("spans 必须是正整数数组")
-    result = [int(value) for value in values]
-    if not result or any(value < 1 for value in result):
+    raw_values = list(values)
+    if not raw_values or any(
+        isinstance(value, bool) or not isinstance(value, Integral)
+        for value in raw_values
+    ):
         raise ValueError("spans 必须是非空正整数数组")
-    if len(result) != len(set(result)) or result != sorted(result):
-        raise ValueError("spans 必须无重复且升序")
+    result = [int(value) for value in raw_values]
+    if any(value < 1 for value in result):
+        raise ValueError("spans 必须是非空正整数数组")
+    if any(current != previous * 2 for previous, current in pairwise(result)):
+        raise ValueError("spans 必须从首项开始按 d, 2d, 4d... 逐项加倍")
     return result
+
+
+def validate_change_span_weights(
+    weights: Mapping[Any, Any] | None,
+    spans: Sequence[int] | Any,
+) -> dict[int, float]:
+    """严格解析跨度权重键和值，并校验键集合与跨度一一对应。"""
+    if not isinstance(weights, Mapping):
+        raise ValueError("change_span_weights 必须是显式映射")
+    span_values = validate_change_spans(spans)
+    normalized: dict[int, float] = {}
+    for raw_key, raw_value in weights.items():
+        span = _parse_change_span_key(raw_key)
+        if span in normalized:
+            raise ValueError(f"change_span_weights 存在重复整数键: {span}")
+        if isinstance(raw_value, bool):
+            raise ValueError("change_span_weights 必须全部有限且大于零")
+        value = float(raw_value)
+        if not math.isfinite(value) or value <= 0.0:
+            raise ValueError("change_span_weights 必须全部有限且大于零")
+        normalized[span] = value
+    if set(normalized) != set(span_values):
+        raise ValueError("change_span_weights 必须与 change_spans 一一对应")
+    return normalized
+
+
+def _parse_change_span_key(value: Any) -> int:
+    """解析 Hydra 整数键；字符串必须是规范十进制文本且不得截断。"""
+    if isinstance(value, bool):
+        raise ValueError("change_span_weights 键必须是正整数键或规范整数字符串")
+    if isinstance(value, Integral):
+        parsed = int(value)
+    elif isinstance(value, str):
+        try:
+            parsed = int(value)
+        except ValueError as exc:
+            raise ValueError(
+                "change_span_weights 键必须是正整数键或规范整数字符串"
+            ) from exc
+        if str(parsed) != value:
+            raise ValueError("change_span_weights 键必须是正整数键或规范整数字符串")
+    else:
+        raise ValueError("change_span_weights 键必须是正整数键或规范整数字符串")
+    if parsed < 1:
+        raise ValueError("change_span_weights 键必须是正整数键或规范整数字符串")
+    return parsed
 
 
 def _validate_quantiles(values: Sequence[float] | Any) -> list[float]:

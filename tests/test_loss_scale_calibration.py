@@ -7,6 +7,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from typing import cast
 
 import numpy as np
 import pytest
@@ -321,7 +322,7 @@ def test_multispan_change_keeps_short_span_when_a_long_span_exceeds_window(
         data_root=data_root,
         splits_path=splits_path,
         scope_path=scope_path,
-        spans=[1, 4],  # TEST ONLY
+        spans=[1, 2, 4],  # TEST ONLY
         quantiles=[0.9, 0.95, 0.99],
         endpoint_scale_floor=1.0,  # TEST ONLY
         activity_reference_floor=1.0,  # TEST ONLY
@@ -352,15 +353,88 @@ def test_multispan_change_keeps_short_span_when_a_long_span_exceeds_window(
         change_endpoint_weights=torch.ones(1, 3),
         scale_calibration=load_loss_scale_calibration(asset_path),
         change_objective="multi_span_directional_change",
-        change_spans=(1, 4),
-        change_span_weights={1: 0.25, 4: 0.75},
+        change_spans=(1, 2, 4),
+        change_span_weights={1: 0.25, 2: 0.25, 4: 0.5},
     )
 
-    # span=1 的原始增量误差均值为 0.1；span=4 无 pair，按空集合跳过。
+    # span=1/2 的原始增量误差均值为 0.1/0.2；span=4 无 pair，按空集合跳过。
     assert losses["velocity"].item() == pytest.approx(0.0)
-    assert losses["multi_span_change"].item() == pytest.approx((0.25 * 0.1) / 51)
+    assert losses["multi_span_change"].item() == pytest.approx(0.075 / 51)
     assert losses["change_span_1"].item() == pytest.approx((0.25 * 0.1) / 51)
+    assert losses["change_span_2"].item() == pytest.approx((0.25 * 0.2) / 51)
     assert "change_span_4" not in losses
+
+
+def test_multispan_change_rejects_non_doubling_spans() -> None:
+    """多跨度组合必须从首项开始按 d, 2d, 4d... 逐项加倍。"""
+    target = torch.zeros(1, 3, 52)
+    with pytest.raises(ValueError, match="逐项加倍"):
+        vqvae_loss(
+            {
+                "reconstructed": torch.zeros_like(target),
+                "commitment_loss": torch.tensor(0.0),
+            },
+            target,
+            OmegaConf.create(
+                {
+                    "l1": 0.0,
+                    "velocity": 0.0,
+                    "multi_span_change": 1.0,
+                    "commitment": 0.0,
+                }
+            ),
+            change_objective="multi_span_directional_change",
+            change_spans=(1, 3),
+            change_span_weights={1: 0.5, 3: 0.5},
+        )
+
+
+def test_multispan_change_rejects_fractional_spans_without_truncation() -> None:
+    """浮点跨度不得被 int() 截断成合法整数。"""
+    target = torch.zeros(1, 3, 52)
+    with pytest.raises(ValueError, match="正整数"):
+        vqvae_loss(
+            {
+                "reconstructed": torch.zeros_like(target),
+                "commitment_loss": torch.tensor(0.0),
+            },
+            target,
+            OmegaConf.create(
+                {
+                    "l1": 0.0,
+                    "velocity": 0.0,
+                    "multi_span_change": 1.0,
+                    "commitment": 0.0,
+                }
+            ),
+            change_objective="multi_span_directional_change",
+            change_spans=cast("tuple[int, ...]", (1, 1.9)),
+            change_span_weights={1: 1.0},
+        )
+
+
+def test_multispan_change_rejects_fractional_span_weight_key() -> None:
+    """直接 loss 映射中的浮点键不得借 Python 相等性冒充整数键。"""
+    target = torch.zeros(1, 3, 52)
+    with pytest.raises(ValueError, match="整数键"):
+        vqvae_loss(
+            {
+                "reconstructed": torch.zeros_like(target),
+                "commitment_loss": torch.tensor(0.0),
+            },
+            target,
+            OmegaConf.create(
+                {
+                    "l1": 0.0,
+                    "velocity": 0.0,
+                    "multi_span_change": 1.0,
+                    "commitment": 0.0,
+                }
+            ),
+            change_objective="multi_span_directional_change",
+            change_spans=(1,),
+            change_span_weights=cast("dict[int, float]", {1.0: 1.0}),
+        )
 
 
 def test_multispan_change_supports_explicit_huber_comparison(
@@ -1111,6 +1185,53 @@ def test_training_configuration_validates_every_configured_span_scale(
             },
             data_root=data_root,
         )
+
+
+def test_configured_calibration_accepts_geometric_spans_starting_above_one(
+    tmp_path: Path,
+) -> None:
+    """通用 04 加载器不得强制 span=1；[2,4,8] 是合法倍增序列。"""
+    data_root = tmp_path / "data"
+    _write_clip(
+        data_root,
+        "clip_span_origin_two",
+        channel_one=np.linspace(0.0, 0.8, 9).tolist(),
+        statuses=[EvidenceStatus.RELIABLE] * 9,
+    )
+    splits_path = tmp_path / "splits.json"
+    splits_path.write_text(
+        json.dumps({"train": ["clip_span_origin_two"], "val": [], "test": []}),
+        encoding="utf-8",
+    )
+    scope_path = tmp_path / "scope.json"
+    _write_scope(scope_path, admitted=["clip_span_origin_two"], pending=[])
+    asset_path = tmp_path / "span-origin-two.json"
+    asset = build_loss_scale_calibration(
+        data_root=data_root,
+        splits_path=splits_path,
+        scope_path=scope_path,
+        spans=[2, 4, 8],  # TEST ONLY
+        quantiles=[0.9, 0.95, 0.99],
+        endpoint_scale_floor=0.01,  # TEST ONLY
+        activity_reference_floor=0.02,  # TEST ONLY
+        provisional_quantile=0.95,
+    )
+    write_loss_scale_calibration(asset_path, asset)
+
+    loaded = load_configured_loss_scale_calibration(
+        {
+            "enabled": True,
+            "asset_path": str(asset_path),
+            "splits_file": str(splits_path),
+            "spans": [2, 4, 8],
+            "quantile": 0.95,
+            "allow_partial_evidence": False,
+        },
+        data_root=data_root,
+    )
+
+    assert loaded is not None
+    assert loaded.payload["spans"] == [2, 4, 8]
 
 
 def test_training_configuration_rejects_tampered_source_summary_fingerprint(
