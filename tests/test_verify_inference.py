@@ -10,12 +10,20 @@ import importlib.util
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
 import pytest
 import soundfile as sf
+import torch
 
+from src.blendshape import BLENDSHAPE_NAMES
+from src.data.blink_references import (
+    BlinkDetectionSettings,
+    build_blink_source_reference,
+    write_blink_source_reference,
+)
 from src.data.missing_evidence import EvidenceStatus, write_blendshape_evidence
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -304,3 +312,79 @@ def test_report_only_rebuilds_from_metrics(mod: Any, tmp_path: Path) -> None:
     assert "etk_X" in text
     assert "jawOpen" in text
     assert "已登记失败 2" in text
+    assert "眨眼参照三态" in text
+    assert "硬事件评分：未生成" in text
+
+
+def test_evaluate_clip_records_blink_coverage_without_hard_event_score(
+    mod: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """片段验收消费源参照，但不提前产生 09 的硬事件通过/失败。"""
+    processed, raw, _quality = _make_roots(tmp_path)
+    clip_id = "etk_G00001_01_01_001"
+    clip_dir = processed / "B1" / clip_id
+    blend_path = clip_dir / f"{clip_id}_blendshape.npy"
+    sequence = np.zeros((30, 52), dtype=np.float32)
+    right = BLENDSHAPE_NAMES.index("eyeBlinkRight")
+    sequence[15, right] = 0.9
+    np.save(blend_path, sequence)
+    statuses = [EvidenceStatus.RELIABLE] * 30
+    write_blendshape_evidence(
+        blend_path,
+        statuses=statuses,
+        reasons=["ok"] * 30,
+        metadata={"fixture": "TEST ONLY inference-blink-v1"},
+    )
+    source = build_blink_source_reference(
+        clip_id=clip_id,
+        sequence=sequence,
+        evidence_statuses=statuses,
+        fps=30,
+        settings=BlinkDetectionSettings(
+            close_threshold=0.8,
+            pair_tolerance_frames=1,
+            plateau_atol=1e-6,
+            source_start_known=True,
+            source_end_known=True,
+        ),
+        rule_version="TEST ONLY inference-blink-v1",
+    )
+    write_blink_source_reference(blend_path, source)
+    raw_clip = raw / "B1" / clip_id
+    raw_clip.mkdir(parents=True)
+    (raw_clip / "transcript.txt").write_text("测试台词", encoding="utf-8")
+    clip = mod.ClipRef(
+        clip_id=clip_id,
+        source="etk",
+        batch="B1",
+        processed_dir=clip_dir,
+        raw_dir=raw_clip,
+        duration_s=1.0,
+    )
+    result = SimpleNamespace(
+        blendshape=np.zeros((30, 52), dtype=np.float32),
+        codes=torch.zeros(10, dtype=torch.long),
+        warnings=[],
+        timings_ms={},
+    )
+    engine = SimpleNamespace(infer=lambda _request: result)
+    monkeypatch.setattr(mod, "vqvae_roundtrip", lambda gt, _vqvae: gt.copy())
+    monkeypatch.setattr(mod, "plot_comparison", lambda *_args, **_kwargs: None)
+
+    outcome = mod.evaluate_clip(
+        clip,
+        engine,
+        object(),
+        video_source="none",
+        out_dir=tmp_path / "out",
+        make_video=False,
+    )
+
+    assert outcome.blink_reference["left"]["state"] == "explicit_none"
+    assert outcome.blink_reference["right"]["state"] == "complete"
+    assert outcome.blink_event_score is None
+    payload = outcome.to_dict()
+    assert payload["blink_reference"]["right"]["event_ids"] == [
+        source.events[0].event_id
+    ]
+    assert payload["blink_event_score"] is None

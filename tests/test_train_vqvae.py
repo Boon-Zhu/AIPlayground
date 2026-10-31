@@ -192,6 +192,26 @@ class TestRun:
 
 
 class TestBuildData:
+    def test_real_build_data_passes_blink_reference_policy_to_dataset(
+        self, tmp_path: Path
+    ) -> None:
+        """阶段 1 训练入口实际接入眨眼参照消费策略。"""
+        for name in ("a", "b", "c"):
+            _make_blendshape_file(tmp_path / f"{name}_blendshape.npy", 90)
+        cfg = _make_cfg(tmp_path, synthetic=False)
+        cfg.data.blink_reference = {"enabled": True, "required": False}
+
+        train_ds, val_ds = build_data(cfg)
+
+        for dataset in (train_ds, val_ds):
+            assert isinstance(dataset, BlendshapeDataset)
+            assert dataset.blink_references.enabled
+            sample = dataset[0]
+            assert not isinstance(sample, torch.Tensor)
+            blink_reference = sample.get("blink_reference")
+            assert blink_reference is not None
+            assert blink_reference["left"]["state"] == "incomplete_or_uncertain"
+
     def test_real_files_split_3_to_2_1(self, tmp_path: Path) -> None:
         """3 个真实文件 → train 2 / val 1（T-5 精确规则）。"""
         for name in ("a", "b", "c"):

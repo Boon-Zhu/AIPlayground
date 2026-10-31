@@ -22,6 +22,7 @@ from torch.utils.data import DataLoader, Subset
 from torch.utils.tensorboard import SummaryWriter
 
 from src.blendshape import N_ACTION_CHANNELS
+from src.data.blink_references import BlinkReferenceConsumerSettings
 from src.data.dataset import (
     MultimodalBatch,
     MultimodalDataset,
@@ -144,6 +145,7 @@ def build_data(
     """
     seq_len = int(cfg.data.seq_len)
     evidence_settings = MissingEvidenceSettings.from_config(cfg.data)
+    blink_reference_settings = BlinkReferenceConsumerSettings.from_config(cfg.data)
     if cfg.data.synthetic.enabled:
         ds = SyntheticMultimodalDataset(
             num_samples=int(cfg.data.synthetic.num_samples),
@@ -205,6 +207,7 @@ def build_data(
             audio_feature_fps=float(cfg.data.audio_feature_fps),
             max_cached_clips=int(cfg.data.max_cached_clips),
             missing_evidence=evidence_settings,
+            blink_references=blink_reference_settings,
         )
 
     train_dataset, val_dataset = _make(train_ids), _make(val_ids)
