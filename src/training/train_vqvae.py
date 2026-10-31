@@ -12,6 +12,8 @@ import logging
 import math
 import os
 import random
+from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
@@ -57,6 +59,98 @@ BlendshapeSource = (
     | SyntheticBlendshapeDataset
     | Subset[torch.Tensor | BlendshapeSample]
 )
+
+
+@dataclass(frozen=True)
+class Stage1ChangeSupervision:
+    """阶段 1 动态监督的互斥选择与显式跨度参数。"""
+
+    objective: str
+    penalty: str
+    spans: tuple[int, ...] | None
+    span_weights: dict[int, float] | None
+    huber_delta: float | None
+
+    def to_dict(self) -> dict[str, Any]:
+        """转成可写入 checkpoint 的审计字段。"""
+        return {
+            "objective": self.objective,
+            "penalty": self.penalty,
+            "spans": None if self.spans is None else list(self.spans),
+            "span_weights": self.span_weights,
+            "huber_delta": self.huber_delta,
+        }
+
+
+def _configured_change_supervision(
+    cfg: DictConfig,
+    scale_calibration: LossScaleCalibration | None,
+) -> Stage1ChangeSupervision:
+    """从 Hydra 读取并校验阶段 1 动态目标选择。"""
+    raw = cfg.training.get("change_supervision")
+    if raw is None:
+        return Stage1ChangeSupervision(
+            objective="adjacent_velocity",
+            penalty="l1",
+            spans=None,
+            span_weights=None,
+            huber_delta=None,
+        )
+    objective = str(raw.get("objective", ""))
+    penalty = str(raw.get("penalty", ""))
+    huber_raw = raw.get("huber_delta")
+    huber_delta = None if huber_raw is None else float(huber_raw)
+    if penalty not in {"l1", "huber"}:
+        raise ValueError("training.change_supervision.penalty 只允许 l1 / huber")
+    if objective == "adjacent_velocity":
+        if penalty != "l1" or huber_delta is not None:
+            raise ValueError("旧 adjacent_velocity 只允许 L1，且不得提供 Huber delta")
+        return Stage1ChangeSupervision(
+            objective=objective,
+            penalty=penalty,
+            spans=None,
+            span_weights=None,
+            huber_delta=huber_delta,
+        )
+    if objective != "multi_span_directional_change":
+        raise ValueError(
+            "training.change_supervision.objective 只允许 "
+            "adjacent_velocity / multi_span_directional_change"
+        )
+    if scale_calibration is None:
+        raise ValueError("多跨度变化目标必须启用并成功加载 training.loss_calibration")
+    calibration_cfg = cfg.training.get("loss_calibration")
+    if calibration_cfg is None:
+        raise ValueError("多跨度变化目标缺少 training.loss_calibration.spans")
+    spans = tuple(int(value) for value in calibration_cfg.get("spans", []))
+    if not spans:
+        raise ValueError("多跨度变化目标必须提供非空 change_spans")
+    raw_weights = raw.get("span_weights")
+    if not isinstance(raw_weights, Mapping):
+        raise ValueError("多跨度变化目标的 span_weights 必须是显式映射")
+    span_weights = {int(key): float(value) for key, value in raw_weights.items()}
+    if set(span_weights) != set(spans):
+        raise ValueError("span_weights 必须与 loss_calibration.spans 一一对应")
+    if any(not math.isfinite(value) or value <= 0 for value in span_weights.values()):
+        raise ValueError("span_weights 必须全部有限且大于零")
+    global_weight = cfg.training.loss_weights.get("multi_span_change")
+    if global_weight is None:
+        raise ValueError("多跨度变化目标必须显式配置 multi_span_change 权重")
+    if not math.isfinite(float(global_weight)) or float(global_weight) <= 0:
+        raise ValueError("multi_span_change 权重必须有限且大于零")
+    if penalty == "huber" and (
+        huber_delta is None or not math.isfinite(huber_delta) or huber_delta <= 0.0
+    ):
+        raise ValueError("Huber 变化目标必须提供有限正 huber_delta")
+    if penalty == "l1" and huber_delta is not None:
+        raise ValueError("L1 变化目标不得同时提供 huber_delta")
+    return Stage1ChangeSupervision(
+        objective=objective,
+        penalty=penalty,
+        spans=spans,
+        span_weights=span_weights,
+        huber_delta=huber_delta,
+    )
 
 
 def _window_valid_frames(ds: BlendshapeSource, idx: int) -> int:
@@ -213,13 +307,19 @@ def train_epoch(
     *,
     scale_calibration: LossScaleCalibration | None = None,
     scale_quantile: str = "0.95",
+    change_supervision: Stage1ChangeSupervision | None = None,
 ) -> tuple[dict[str, float], int]:
     """跑一个训练 epoch，返回各项损失均值与更新后的全局步数。"""
     model.train()
+    change_supervision = change_supervision or _configured_change_supervision(
+        cfg,
+        scale_calibration,
+    )
     sums: dict[str, float] = {
         "total": 0.0,
         "l1": 0.0,
         "velocity": 0.0,
+        "multi_span_change": 0.0,
         "commitment": 0.0,
     }
     evidence_sums: dict[str, float] = {
@@ -245,6 +345,11 @@ def train_epoch(
             change_endpoint_weights=batch["change_endpoint_weights"],
             scale_calibration=scale_calibration,
             scale_quantile=scale_quantile,
+            change_objective=change_supervision.objective,
+            change_spans=change_supervision.spans,
+            change_span_weights=change_supervision.span_weights,
+            change_penalty=change_supervision.penalty,
+            change_huber_delta=change_supervision.huber_delta,
         )
         optimizer.zero_grad()
         loss_dict["total"].backward()
@@ -252,7 +357,9 @@ def train_epoch(
         optimizer.step()
         scheduler.step()
 
-        for key in sums:
+        for key in loss_dict:
+            sums.setdefault(key, 0.0)
+        for key in loss_dict:
             sums[key] += float(loss_dict[key].item())
         direct_frames = float(batch["direct_frame_mask"].sum().item())
         interpolated_endpoints = float(
@@ -280,6 +387,21 @@ def train_epoch(
         )
         change_pairs = float((pair_weights > 0).sum().item())
         pair_weight_mass = float(pair_weights.sum().item())
+        normalized_endpoints = batch["change_endpoint_weights"] * valid_positions.to(
+            dtype=batch["change_endpoint_weights"].dtype
+        )
+        span_pair_stats: dict[str, float] = {}
+        for span in change_supervision.spans or (1,):
+            span_pair_weights = torch.minimum(
+                normalized_endpoints[:, span:],
+                normalized_endpoints[:, :-span],
+            )
+            span_pair_stats[f"change_span_{span}_pairs"] = float(
+                (span_pair_weights > 0).sum().item()
+            )
+            span_pair_stats[f"change_span_{span}_weight_mass"] = float(
+                span_pair_weights.sum().item()
+            )
         evidence_values = {
             "direct_frames": direct_frames,
             "interpolated_endpoints": interpolated_endpoints,
@@ -287,8 +409,10 @@ def train_epoch(
             "unknown_endpoints": unknown_endpoints,
             "change_pairs": change_pairs,
             "pair_weight_mass": pair_weight_mass,
+            **span_pair_stats,
         }
         for key, value in evidence_values.items():
+            evidence_sums.setdefault(key, 0.0)
             evidence_sums[key] += value
         n += 1
         global_step += 1
@@ -301,6 +425,12 @@ def train_epoch(
             writer.add_scalar(
                 "train/loss", float(loss_dict["total"].item()), global_step
             )
+            for component, value in loss_dict.items():
+                writer.add_scalar(
+                    f"train/loss/{component}",
+                    float(value.item()),
+                    global_step,
+                )
             writer.add_scalar("train/lr", lr, global_step)
             writer.add_scalar(
                 "train/evidence_direct_frames", direct_frames, global_step
@@ -326,6 +456,12 @@ def train_epoch(
                 pair_weight_mass,
                 global_step,
             )
+            for key, value in span_pair_stats.items():
+                writer.add_scalar(
+                    f"train/evidence_{key}",
+                    value,
+                    global_step,
+                )
     metrics = {key: value / max(n, 1) for key, value in sums.items()}
     metrics.update({key: value / max(n, 1) for key, value in evidence_sums.items()})
     return metrics, global_step
@@ -339,6 +475,7 @@ def evaluate(
     *,
     scale_calibration: LossScaleCalibration | None = None,
     scale_quantile: str = "0.95",
+    change_supervision: Stage1ChangeSupervision | None = None,
 ) -> dict[str, float]:
     """阶段 1 验证：手动切批 + valid_frames 掩码（T-11）。
 
@@ -349,6 +486,10 @@ def evaluate(
     if n == 0:
         return {}
     model.eval()
+    change_supervision = change_supervision or _configured_change_supervision(
+        cfg,
+        scale_calibration,
+    )
     batch_size = int(cfg.training.batch_size)
     sums: dict[str, float] = {"loss": 0.0, "mse": 0.0, "mae": 0.0, "velocity_mae": 0.0}
     count = 0
@@ -370,11 +511,20 @@ def evaluate(
                 change_endpoint_weights=batch["change_endpoint_weights"],
                 scale_calibration=scale_calibration,
                 scale_quantile=scale_quantile,
+                change_objective=change_supervision.objective,
+                change_spans=change_supervision.spans,
+                change_span_weights=change_supervision.span_weights,
+                change_penalty=change_supervision.penalty,
+                change_huber_delta=change_supervision.huber_delta,
             )
             metrics = compute_blendshape_metrics(
                 out["reconstructed"], x, batch["valid_frames"]
             )
             sums["loss"] += float(loss_dict["total"].item()) * len(idxs)
+            for key, value in loss_dict.items():
+                metric_key = f"loss_{key}"
+                sums.setdefault(metric_key, 0.0)
+                sums[metric_key] += float(value.item()) * len(idxs)
             for key, value in metrics.items():
                 sums[key] += value * len(idxs)
             count += len(idxs)
@@ -476,6 +626,7 @@ def run(cfg: DictConfig) -> None:
         if calibration_settings is not None
         else "0.95"
     )
+    change_supervision = _configured_change_supervision(cfg, scale_calibration)
     model = build_model(cfg).to(device)
     train_ds, val_ds = build_data(cfg)
     isolated = {
@@ -545,6 +696,7 @@ def run(cfg: DictConfig) -> None:
             global_step,
             scale_calibration=scale_calibration,
             scale_quantile=scale_quantile,
+            change_supervision=change_supervision,
         )
         for key, value in train_metrics.items():
             writer.add_scalar(f"train_epoch/{key}", value, epoch)
@@ -562,6 +714,7 @@ def run(cfg: DictConfig) -> None:
                 cfg,
                 scale_calibration=scale_calibration,
                 scale_quantile=scale_quantile,
+                change_supervision=change_supervision,
             )
             for key, value in val_metrics.items():
                 writer.add_scalar(f"val/{key}", value, epoch)
@@ -585,8 +738,10 @@ def run(cfg: DictConfig) -> None:
                     "asset_fingerprint": scale_calibration.payload["asset_fingerprint"],
                     "coverage": scale_calibration.payload["coverage"],
                     "quantile": scale_quantile,
+                    "change_supervision": change_supervision.to_dict(),
                 }
             ),
+            "stage1_change_supervision": change_supervision.to_dict(),
         }
         _save_checkpoint(ckpt_dir / f"checkpoint_epoch_{epoch}.pt", state)
         _cleanup_old_checkpoints(

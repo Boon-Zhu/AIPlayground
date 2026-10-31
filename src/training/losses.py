@@ -7,7 +7,8 @@ velocity 一致性（T-2/ADR 0004：前向 argmax 硬解码、反向 soft 权重
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import math
+from collections.abc import Mapping, Sequence
 
 import torch
 import torch.nn.functional as F
@@ -16,6 +17,11 @@ from omegaconf import DictConfig
 from src.blendshape import ACTION_CHANNEL_NAMES, action_channel_indices
 from src.models.vq_vae import VQVAE
 from src.training.loss_scale_calibration import LossScaleCalibration
+
+_CHANGE_OBJECTIVES = {
+    "adjacent_velocity",
+    "multi_span_directional_change",
+}
 
 
 def _frame_diff(x: torch.Tensor) -> torch.Tensor:
@@ -34,6 +40,11 @@ def vqvae_loss(
     change_endpoint_weights: torch.Tensor | None = None,
     scale_calibration: LossScaleCalibration | None = None,
     scale_quantile: str = "0.95",
+    change_objective: str = "adjacent_velocity",
+    change_spans: Sequence[int] | None = None,
+    change_span_weights: Mapping[int, float] | None = None,
+    change_penalty: str = "l1",
+    change_huber_delta: float | None = None,
 ) -> dict[str, torch.Tensor]:
     """VQ-VAE 阶段 1 损失（T-4：velocity 用 L1）。
 
@@ -51,9 +62,16 @@ def vqvae_loss(
         scale_calibration: 可选的版本化训练尺度资产。提供时只对既有相邻
             ``span=1`` 变化项使用固定 channel×span 尺度；缺省保持历史行为。
         scale_quantile: 资产分位数键；只接受资产显式列出的候选。
+        change_objective: 动态目标选择。``adjacent_velocity`` 保留旧相邻
+            差分；``multi_span_directional_change`` 使用多跨度原始增量。
+            两种动态目标互斥，不会同时从总损失取得梯度。
+        change_spans: 多跨度模式的显式跨度组合；要求资产包含同集合。
+        change_span_weights: 多跨度模式各跨度先独立归约后的显式权重。
+        change_penalty: ``l1`` 主候选或 ``huber`` 对照。
+        change_huber_delta: Huber 的显式正 delta；L1 模式不使用。
     Returns:
-        {"total", "l1", "velocity", "commitment"}，各分量已乘权重；
-        ``_neutral`` 不参与 l1 与 velocity。
+        loss 分项字典，各分量已乘权重。多跨度模式额外返回每个
+        ``change_span_<k>`` 的加权贡献；``_neutral`` 不参与动作分项。
     """
     recon = out["reconstructed"]
     indices = action_channel_indices(
@@ -62,6 +80,11 @@ def vqvae_loss(
     )
     recon_action = recon[..., indices]
     target_action = target[..., indices]
+    if change_objective not in _CHANGE_OBJECTIVES:
+        raise ValueError(
+            f"未知阶段 1 变化目标 {change_objective!r}；"
+            f"可选 {sorted(_CHANGE_OBJECTIVES)}"
+        )
 
     if valid_frames is None and direct_frame_mask is None:
         l1 = F.l1_loss(recon_action, target_action)
@@ -100,38 +123,204 @@ def vqvae_loss(
         endpoint_weights = endpoint_weights * valid_mask.to(dtype=recon.dtype)
         pair_weights = torch.minimum(endpoint_weights[:, 1:], endpoint_weights[:, :-1])
 
-    change_error = (_frame_diff(recon_action) - _frame_diff(target_action)).abs()
-    if scale_calibration is not None and bool((pair_weights > 0).any()):
-        action_names = (
-            ACTION_CHANNEL_NAMES
-            if channel_names is None
-            else tuple(name for name in channel_names if name != "_neutral")
+    velocity = torch.zeros((), device=recon.device, dtype=recon.dtype)
+    multi_span_change = torch.zeros((), device=recon.device, dtype=recon.dtype)
+    span_components: dict[int, torch.Tensor] = {}
+    if change_objective == "adjacent_velocity":
+        change_error = (_frame_diff(recon_action) - _frame_diff(target_action)).abs()
+        if scale_calibration is not None and bool((pair_weights > 0).any()):
+            change_error = change_error / _channel_scales(
+                scale_calibration,
+                channel_names=channel_names,
+                span=1,
+                quantile=scale_quantile,
+                device=change_error.device,
+                dtype=change_error.dtype,
+            )
+        velocity = (change_error * pair_weights.unsqueeze(-1)).sum() / (
+            pair_weights.sum().clamp(min=1e-8) * len(indices)
         )
-        scales = torch.tensor(
-            [
-                scale_calibration.endpoint_scale(name, 1, scale_quantile)
-                for name in action_names
-            ],
-            device=change_error.device,
-            dtype=change_error.dtype,
+    else:
+        multi_span_change, span_components = _multi_span_change_loss(
+            recon_action,
+            target_action,
+            valid_mask,
+            change_endpoint_weights,
+            scale_calibration,
+            channel_names=channel_names,
+            spans=change_spans,
+            span_weights=change_span_weights,
+            quantile=scale_quantile,
+            penalty=change_penalty,
+            huber_delta=change_huber_delta,
         )
-        if scales.shape != (len(action_names),):
-            raise ValueError("标定尺度数量与动作通道不一致")
-        change_error = change_error / scales
-    velocity = (change_error * pair_weights.unsqueeze(-1)).sum() / (
-        pair_weights.sum().clamp(min=1e-8) * len(indices)
-    )
     commitment = out["commitment_loss"]
 
     l1_w = weights.l1 * l1
-    velocity_w = weights.velocity * velocity
+    velocity_w = (
+        weights.velocity * velocity
+        if change_objective == "adjacent_velocity"
+        else torch.zeros_like(velocity)
+    )
+    if change_objective == "multi_span_directional_change":
+        multi_span_weight = weights.get("multi_span_change")
+        if multi_span_weight is None:
+            raise ValueError(
+                "多跨度变化目标必须显式配置 loss_weights.multi_span_change"
+            )
+        multi_span_w = multi_span_weight * multi_span_change
+    else:
+        multi_span_w = torch.zeros_like(multi_span_change)
     commitment_w = weights.commitment * commitment
-    return {
-        "total": l1_w + velocity_w + commitment_w,
+    result = {
+        "total": l1_w + velocity_w + multi_span_w + commitment_w,
         "l1": l1_w,
         "velocity": velocity_w,
+        "multi_span_change": multi_span_w,
         "commitment": commitment_w,
     }
+    for span, component in span_components.items():
+        result[f"change_span_{span}"] = component * float(weights.multi_span_change)
+    return result
+
+
+def _multi_span_change_loss(
+    prediction: torch.Tensor,
+    target: torch.Tensor,
+    valid_mask: torch.Tensor,
+    endpoint_weights: torch.Tensor | None,
+    scale_calibration: LossScaleCalibration | None,
+    *,
+    channel_names: Sequence[str] | None,
+    spans: Sequence[int] | None,
+    span_weights: Mapping[int, float] | None,
+    quantile: str,
+    penalty: str,
+    huber_delta: float | None,
+) -> tuple[torch.Tensor, dict[int, torch.Tensor]]:
+    """按跨度独立归约原始带方向增量，再显式组合跨度。"""
+    span_values = _validate_spans(spans)
+    weight_values = _validate_span_weights(span_weights, span_values)
+    delta = _validate_change_penalty(penalty, huber_delta)
+    if scale_calibration is None:
+        raise ValueError("多跨度变化目标必须提供版本化 scale_calibration")
+    span_scales = {
+        span: _channel_scales(
+            scale_calibration,
+            channel_names=channel_names,
+            span=span,
+            quantile=quantile,
+            device=prediction.device,
+            dtype=prediction.dtype,
+        )
+        for span in span_values
+    }
+    if len(target) == 0 or target.shape[1] <= max(span_values):
+        return target.new_zeros(()), {}
+
+    combined = target.new_zeros(())
+    components: dict[int, torch.Tensor] = {}
+    for span, span_weight in zip(span_values, weight_values, strict=True):
+        pair_mask = valid_mask[:, span:] & valid_mask[:, :-span]
+        if endpoint_weights is None:
+            pair_weights = pair_mask.to(dtype=prediction.dtype)
+        else:
+            endpoints = endpoint_weights.to(
+                device=prediction.device,
+                dtype=prediction.dtype,
+            )
+            pair_weights = torch.minimum(endpoints[:, span:], endpoints[:, :-span])
+            pair_weights = pair_weights * pair_mask.to(dtype=prediction.dtype)
+        if not bool((pair_weights > 0).any()):
+            continue
+        signed_error = (prediction[:, span:] - prediction[:, :-span]) - (
+            target[:, span:] - target[:, :-span]
+        )
+        scales = span_scales[span]
+        normalized_error = signed_error / scales
+        if penalty == "l1":
+            per_pair_error = normalized_error.abs()
+        else:
+            assert delta is not None
+            per_pair_error = F.smooth_l1_loss(
+                normalized_error,
+                torch.zeros_like(normalized_error),
+                reduction="none",
+                beta=delta,
+            )
+        per_channel = (per_pair_error * pair_weights.unsqueeze(-1)).sum(
+            dim=(0, 1)
+        ) / pair_weights.sum().clamp(min=1e-8)
+        span_value = per_channel.mean()
+        component = span_value * span_weight
+        components[span] = component
+        combined = combined + component
+    return combined, components
+
+
+def _channel_scales(
+    calibration: LossScaleCalibration,
+    *,
+    channel_names: Sequence[str] | None,
+    span: int,
+    quantile: str,
+    device: torch.device,
+    dtype: torch.dtype,
+) -> torch.Tensor:
+    """读取固定 channel×span 尺度并校验为有限正数。"""
+    action_names = (
+        ACTION_CHANNEL_NAMES
+        if channel_names is None
+        else tuple(name for name in channel_names if name != "_neutral")
+    )
+    values = [calibration.endpoint_scale(name, span, quantile) for name in action_names]
+    scales = torch.tensor(values, device=device, dtype=dtype)
+    if scales.shape != (len(action_names),):
+        raise ValueError("标定尺度数量与动作通道不一致")
+    if not torch.isfinite(scales).all() or bool((scales <= 0).any()):
+        raise ValueError("标定尺度必须全部有限且大于零")
+    return scales
+
+
+def _validate_spans(spans: Sequence[int] | None) -> tuple[int, ...]:
+    if not spans:
+        raise ValueError("多跨度变化目标必须显式提供 change_spans")
+    values = tuple(int(span) for span in spans)
+    if any(span < 1 for span in values):
+        raise ValueError("change_spans 必须全部为正整数")
+    if len(values) != len(set(values)) or values != tuple(sorted(values)):
+        raise ValueError("change_spans 必须无重复且升序")
+    return values
+
+
+def _validate_span_weights(
+    weights: Mapping[int, float] | None,
+    spans: Sequence[int],
+) -> tuple[float, ...]:
+    if weights is None or set(weights) != set(spans):
+        raise ValueError("change_span_weights 必须与 change_spans 一一对应")
+    values = tuple(float(weights[span]) for span in spans)
+    if any(not math.isfinite(value) or value <= 0 for value in values):
+        raise ValueError("change_span_weights 必须全部有限且大于零")
+    return values
+
+
+def _validate_change_penalty(
+    penalty: str,
+    huber_delta: float | None,
+) -> float | None:
+    if penalty not in {"l1", "huber"}:
+        raise ValueError("change_penalty 只允许 l1 / huber")
+    if penalty == "l1":
+        if huber_delta is not None:
+            raise ValueError("L1 变化目标不应同时提供 change_huber_delta")
+        return None
+    if huber_delta is None:
+        raise ValueError("Huber 变化目标必须显式提供 change_huber_delta")
+    delta = float(huber_delta)
+    if not math.isfinite(delta) or delta <= 0.0:
+        raise ValueError("change_huber_delta 必须有限且大于零")
+    return delta
 
 
 def _valid_frame_mask(

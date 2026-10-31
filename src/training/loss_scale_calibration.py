@@ -295,8 +295,9 @@ def load_configured_loss_scale_calibration(
     candidates = payload["quantiles"]["candidates"]
     if not any(math.isclose(float(quantile), float(value)) for value in candidates):
         raise ValueError(f"标定资产不支持 quantile={quantile}")
-    for channel in ACTION_CHANNEL_NAMES:
-        asset.endpoint_scale(channel, 1, quantile)
+    for span in expected_spans:
+        for channel in ACTION_CHANNEL_NAMES:
+            asset.endpoint_scale(channel, span, quantile)
     coverage = payload["coverage"]
     if not bool(settings.get("allow_partial_evidence", False)) and not bool(
         coverage.get("is_complete", False)

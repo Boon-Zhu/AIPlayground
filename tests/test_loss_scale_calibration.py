@@ -218,6 +218,402 @@ def test_builds_partial_train_only_asset_with_equal_weighted_intra_clip_pairs(
     }
 
 
+def test_multispan_change_uses_raw_increments_with_explicit_span_weights(
+    tmp_path: Path,
+) -> None:
+    """手算 fixture：跨度先各自归约，且保留方向增量而不是除以跨度形成速率。"""
+    data_root = tmp_path / "data"
+    target_channel = [0.0, 0.1, 0.2, 0.4, 0.8]
+    _write_clip(
+        data_root,
+        "clip_multispan",
+        channel_one=target_channel,
+        statuses=[EvidenceStatus.RELIABLE] * 5,
+    )
+    splits_path = tmp_path / "splits.json"
+    splits_path.write_text(
+        json.dumps({"train": ["clip_multispan"], "val": [], "test": []}),
+        encoding="utf-8",
+    )
+    scope_path = tmp_path / "scope.json"
+    _write_scope(scope_path, admitted=["clip_multispan"], pending=[])
+    asset_path = tmp_path / "multispan.json"
+    asset = build_loss_scale_calibration(
+        data_root=data_root,
+        splits_path=splits_path,
+        scope_path=scope_path,
+        spans=[1, 2, 4],  # TEST ONLY，不是生产跨度配置
+        quantiles=[0.9, 0.95, 0.99],
+        endpoint_scale_floor=1.0,  # TEST ONLY：固定单位尺度以隔离归约语义
+        activity_reference_floor=1.0,  # TEST ONLY，不是生产下限
+        provisional_quantile=0.95,
+    )
+    write_loss_scale_calibration(asset_path, asset)
+    loaded = load_loss_scale_calibration(asset_path)
+
+    target = torch.zeros(1, 5, 52)
+    reconstruction = torch.zeros(1, 5, 52, requires_grad=True)
+    target[0, :, 1] = torch.tensor(target_channel)
+    with torch.no_grad():
+        reconstruction[0, :, 1] = torch.tensor([0.0, 0.2, 0.4, 0.8, 1.0])
+
+    losses = vqvae_loss(
+        {
+            "reconstructed": reconstruction,
+            "commitment_loss": torch.tensor(0.0),
+        },
+        target,
+        OmegaConf.create(
+            {
+                "l1": 0.0,
+                "velocity": 10.0,
+                "multi_span_change": 1.0,
+                "commitment": 0.0,
+            }
+        ),
+        valid_frames=torch.tensor([5]),
+        direct_frame_mask=torch.ones(1, 5, dtype=torch.bool),
+        change_endpoint_weights=torch.ones(1, 5),
+        scale_calibration=loaded,
+        change_objective="multi_span_directional_change",
+        change_spans=(1, 2, 4),
+        change_span_weights={1: 0.2, 2: 0.3, 4: 0.5},
+    )
+
+    # 单通道未除以 k 的均值为：span1=0.15、span2=1/6、span4=0.2；
+    # 显式跨度组合后为 0.18，再对 51 个动作通道取平均。
+    assert losses["velocity"].item() == pytest.approx(0.0)
+    assert losses["multi_span_change"].item() == pytest.approx(0.18 / 51)
+    assert losses["change_span_1"].item() == pytest.approx((0.2 * 0.15) / 51)
+    assert losses["change_span_2"].item() == pytest.approx((0.3 * (1.0 / 6.0)) / 51)
+    assert losses["change_span_4"].item() == pytest.approx((0.5 * 0.2) / 51)
+    losses["multi_span_change"].backward()
+    assert reconstruction.grad is not None
+    assert torch.isfinite(reconstruction.grad).all()
+    assert reconstruction.grad.abs().sum() > 0
+
+
+def test_multispan_change_supports_explicit_huber_comparison(
+    tmp_path: Path,
+) -> None:
+    """Huber 仅作为显式对照；固定尺度归一化后按指定 delta 手算。"""
+    data_root = tmp_path / "data"
+    _write_clip(
+        data_root,
+        "clip_huber",
+        channel_one=[0.0, 0.0, 0.0],
+        statuses=[EvidenceStatus.RELIABLE] * 3,
+    )
+    splits_path = tmp_path / "splits.json"
+    splits_path.write_text(
+        json.dumps({"train": ["clip_huber"], "val": [], "test": []}),
+        encoding="utf-8",
+    )
+    scope_path = tmp_path / "scope.json"
+    _write_scope(scope_path, admitted=["clip_huber"], pending=[])
+    asset_path = tmp_path / "huber.json"
+    asset = build_loss_scale_calibration(
+        data_root=data_root,
+        splits_path=splits_path,
+        scope_path=scope_path,
+        spans=[1, 2],  # TEST ONLY
+        quantiles=[0.9, 0.95, 0.99],
+        endpoint_scale_floor=0.5,  # TEST ONLY：验证 Huber 在归一化后计算
+        activity_reference_floor=1.0,  # TEST ONLY
+        provisional_quantile=0.95,
+    )
+    write_loss_scale_calibration(asset_path, asset)
+    loaded = load_loss_scale_calibration(asset_path)
+    target = torch.zeros(1, 3, 52)
+    reconstruction = torch.zeros(1, 3, 52)
+    reconstruction[0, :, 1] = torch.tensor([0.0, 2.0, 4.0])
+
+    losses = vqvae_loss(
+        {
+            "reconstructed": reconstruction,
+            "commitment_loss": torch.tensor(0.0),
+        },
+        target,
+        OmegaConf.create(
+            {
+                "l1": 0.0,
+                "velocity": 0.0,
+                "multi_span_change": 1.0,
+                "commitment": 0.0,
+            }
+        ),
+        valid_frames=torch.tensor([3]),
+        change_endpoint_weights=torch.ones(1, 3),
+        scale_calibration=loaded,
+        change_objective="multi_span_directional_change",
+        change_spans=(1, 2),
+        change_span_weights={1: 0.25, 2: 0.75},
+        change_penalty="huber",
+        change_huber_delta=1.0,  # TEST ONLY
+    )
+
+    # 原始误差 2/4 先用固定尺度 0.5 归一化为 4/8，再应用 Huber(delta=1)：
+    # span1 均值 3.5，span2 为 7.5；加权后 6.5，再对 51 通道平均。
+    assert losses["multi_span_change"].item() == pytest.approx(6.5 / 51)
+
+
+def test_multispan_change_excludes_padding_edge_neutral_and_keeps_finite_gradient(
+    tmp_path: Path,
+) -> None:
+    """无效跨度端点与 `_neutral` 不贡献 loss/梯度，动作预测梯度保持有限。"""
+    data_root = tmp_path / "data"
+    _write_clip(
+        data_root,
+        "clip_mask",
+        channel_one=[0.0, 0.0, 0.0, 0.0, 0.0],
+        statuses=[
+            EvidenceStatus.RELIABLE,
+            EvidenceStatus.RELIABLE,
+            EvidenceStatus.RELIABLE,
+            EvidenceStatus.EDGE_COPY,
+            EvidenceStatus.UNKNOWN,
+        ],
+    )
+    splits_path = tmp_path / "splits.json"
+    splits_path.write_text(
+        json.dumps({"train": ["clip_mask"], "val": [], "test": []}),
+        encoding="utf-8",
+    )
+    scope_path = tmp_path / "scope.json"
+    _write_scope(scope_path, admitted=["clip_mask"], pending=[])
+    asset_path = tmp_path / "mask.json"
+    asset = build_loss_scale_calibration(
+        data_root=data_root,
+        splits_path=splits_path,
+        scope_path=scope_path,
+        spans=[1, 2],  # TEST ONLY
+        quantiles=[0.9, 0.95, 0.99],
+        endpoint_scale_floor=1.0,  # TEST ONLY
+        activity_reference_floor=1.0,  # TEST ONLY
+        provisional_quantile=0.95,
+    )
+    write_loss_scale_calibration(asset_path, asset)
+    loaded = load_loss_scale_calibration(asset_path)
+
+    target = torch.zeros(1, 5, 52)
+    prediction = torch.zeros(1, 5, 52, requires_grad=True)
+    with torch.no_grad():
+        prediction[:, 3:, 1] = 10.0  # 边缘复制与 padding 区
+        prediction[:, :, 0] = 20.0  # `_neutral`
+
+    losses = vqvae_loss(
+        {
+            "reconstructed": prediction,
+            "commitment_loss": torch.tensor(0.0),
+        },
+        target,
+        OmegaConf.create(
+            {
+                "l1": 0.0,
+                "velocity": 99.0,
+                "multi_span_change": 1.0,
+                "commitment": 0.0,
+            }
+        ),
+        valid_frames=torch.tensor([3]),
+        direct_frame_mask=torch.tensor([[True, True, True, False, False]]),
+        change_endpoint_weights=torch.tensor([[1.0, 1.0, 1.0, 0.0, 0.0]]),
+        scale_calibration=loaded,
+        change_objective="multi_span_directional_change",
+        change_spans=(1, 2),
+        change_span_weights={1: 0.5, 2: 0.5},
+    )
+
+    assert losses["multi_span_change"].item() == pytest.approx(0.0)
+    losses["multi_span_change"].backward()
+    assert prediction.grad is not None
+    assert torch.isfinite(prediction.grad).all()
+    assert torch.count_nonzero(prediction.grad[:, 3:]) == 0
+    assert torch.count_nonzero(prediction.grad[..., 0]) == 0
+
+
+def test_multispan_change_preserves_change_direction(tmp_path: Path) -> None:
+    """预测下降与真值上升是反向变化，不能靠比较两个绝对值伪装成一致。"""
+    data_root = tmp_path / "data"
+    _write_clip(
+        data_root,
+        "clip_direction",
+        channel_one=[0.0, 0.2],
+        statuses=[EvidenceStatus.RELIABLE] * 2,
+    )
+    splits_path = tmp_path / "splits.json"
+    splits_path.write_text(
+        json.dumps({"train": ["clip_direction"], "val": [], "test": []}),
+        encoding="utf-8",
+    )
+    scope_path = tmp_path / "scope.json"
+    _write_scope(scope_path, admitted=["clip_direction"], pending=[])
+    asset_path = tmp_path / "direction.json"
+    asset = build_loss_scale_calibration(
+        data_root=data_root,
+        splits_path=splits_path,
+        scope_path=scope_path,
+        spans=[1],  # TEST ONLY
+        quantiles=[0.9, 0.95, 0.99],
+        endpoint_scale_floor=1.0,  # TEST ONLY
+        activity_reference_floor=1.0,  # TEST ONLY
+        provisional_quantile=0.95,
+    )
+    write_loss_scale_calibration(asset_path, asset)
+    loaded = load_loss_scale_calibration(asset_path)
+    target = torch.zeros(1, 2, 52)
+    target[0, :, 1] = torch.tensor([0.0, 0.2])
+    prediction = torch.zeros(1, 2, 52)
+    prediction[0, :, 1] = torch.tensor([0.0, -0.2])
+
+    losses = vqvae_loss(
+        {
+            "reconstructed": prediction,
+            "commitment_loss": torch.tensor(0.0),
+        },
+        target,
+        OmegaConf.create(
+            {
+                "l1": 0.0,
+                "velocity": 0.0,
+                "multi_span_change": 1.0,
+                "commitment": 0.0,
+            }
+        ),
+        valid_frames=torch.tensor([2]),
+        change_endpoint_weights=torch.ones(1, 2),
+        scale_calibration=loaded,
+        change_objective="multi_span_directional_change",
+        change_spans=(1,),
+        change_span_weights={1: 1.0},
+    )
+
+    assert losses["multi_span_change"].item() == pytest.approx(0.4 / 51)
+
+
+def test_multispan_change_empty_and_invalid_asset_boundaries(
+    tmp_path: Path,
+) -> None:
+    """空 pair 有限归零；缺失/未知/零/非有限尺度在消费边界明确失败。"""
+    data_root = tmp_path / "data"
+    _write_clip(
+        data_root,
+        "clip_boundary",
+        channel_one=[0.0, 0.2, 0.4],
+        statuses=[EvidenceStatus.RELIABLE] * 3,
+    )
+    splits_path = tmp_path / "splits.json"
+    splits_path.write_text(
+        json.dumps({"train": ["clip_boundary"], "val": [], "test": []}),
+        encoding="utf-8",
+    )
+    scope_path = tmp_path / "scope.json"
+    _write_scope(scope_path, admitted=["clip_boundary"], pending=[])
+    asset_path = tmp_path / "boundary.json"
+    asset = build_loss_scale_calibration(
+        data_root=data_root,
+        splits_path=splits_path,
+        scope_path=scope_path,
+        spans=[1, 2],  # TEST ONLY
+        quantiles=[0.9, 0.95, 0.99],
+        endpoint_scale_floor=1.0,  # TEST ONLY
+        activity_reference_floor=1.0,  # TEST ONLY
+        provisional_quantile=0.95,
+    )
+    write_loss_scale_calibration(asset_path, asset)
+    weights = OmegaConf.create(
+        {
+            "l1": 0.0,
+            "velocity": 0.0,
+            "multi_span_change": 1.0,
+            "commitment": 0.0,
+        }
+    )
+    out = {
+        "reconstructed": torch.zeros(1, 3, 52),
+        "commitment_loss": torch.tensor(0.0),
+    }
+    target = torch.zeros(1, 3, 52)
+
+    with pytest.raises(ValueError, match="scale_calibration"):
+        vqvae_loss(
+            out,
+            target,
+            weights,
+            valid_frames=torch.tensor([3]),
+            change_endpoint_weights=torch.ones(1, 3),
+            change_objective="multi_span_directional_change",
+            change_spans=(1,),
+            change_span_weights={1: 1.0},
+        )
+
+    loaded = load_loss_scale_calibration(asset_path)
+    with pytest.raises(ValueError, match="span=4"):
+        vqvae_loss(
+            out,
+            target,
+            weights,
+            valid_frames=torch.tensor([3]),
+            change_endpoint_weights=torch.ones(1, 3),
+            scale_calibration=loaded,
+            change_objective="multi_span_directional_change",
+            change_spans=(4,),
+            change_span_weights={4: 1.0},
+        )
+
+    zero_asset = load_loss_scale_calibration(asset_path)
+    zero_asset.payload["statistics"]["endpoint_change"]["browDownLeft"]["1"][
+        "quantiles"
+    ]["0.95"] = 0.0
+    zero_asset.payload["floors"]["endpoint_change_scale"]["value"] = None
+    with pytest.raises(ValueError, match="零"):
+        vqvae_loss(
+            out,
+            target,
+            weights,
+            valid_frames=torch.tensor([3]),
+            change_endpoint_weights=torch.ones(1, 3),
+            scale_calibration=zero_asset,
+            change_objective="multi_span_directional_change",
+            change_spans=(1,),
+            change_span_weights={1: 1.0},
+        )
+
+    nonfinite_asset = load_loss_scale_calibration(asset_path)
+    nonfinite_asset.payload["statistics"]["endpoint_change"]["browDownLeft"]["1"][
+        "quantiles"
+    ]["0.95"] = float("nan")
+    with pytest.raises(ValueError, match="有限"):
+        vqvae_loss(
+            out,
+            target,
+            weights,
+            valid_frames=torch.tensor([3]),
+            change_endpoint_weights=torch.ones(1, 3),
+            scale_calibration=nonfinite_asset,
+            change_objective="multi_span_directional_change",
+            change_spans=(1,),
+            change_span_weights={1: 1.0},
+        )
+
+    empty_loss = vqvae_loss(
+        {
+            "reconstructed": torch.zeros(1, 1, 52),
+            "commitment_loss": torch.tensor(0.0),
+        },
+        torch.zeros(1, 1, 52),
+        weights,
+        valid_frames=torch.tensor([1]),
+        change_endpoint_weights=torch.ones(1, 1),
+        scale_calibration=load_loss_scale_calibration(asset_path),
+        change_objective="multi_span_directional_change",
+        change_spans=(1,),
+        change_span_weights={1: 1.0},
+    )
+    assert empty_loss["multi_span_change"].item() == 0.0
+    assert torch.isfinite(empty_loss["multi_span_change"])
+
+
 def test_build_rejects_pending_asset_rewritten_as_complete(tmp_path: Path) -> None:
     """手工篡改 coverage 不能把 admitted 子集升级为完整真实标定。"""
     data_root = tmp_path / "data"
@@ -279,6 +675,13 @@ def test_configs_keep_real_calibration_inputs_and_parameters_pending() -> None:
         "spans": [],
         "quantile": 0.95,
         "allow_partial_evidence": False,
+    }
+    assert training.loss_weights.multi_span_change is None
+    assert training.change_supervision == {
+        "objective": "adjacent_velocity",
+        "penalty": "l1",
+        "span_weights": {},
+        "huber_delta": None,
     }
     assert calibration.data_root is None
     assert calibration.scope_file is None
@@ -480,6 +883,61 @@ def test_training_configuration_rejects_changed_admitted_source(
                     "verify_sources": False,
                 }
             ),
+            data_root=data_root,
+        )
+
+
+def test_training_configuration_validates_every_configured_span_scale(
+    tmp_path: Path,
+) -> None:
+    """span=1 有尺度不代表后续跨度可用；训练启动前必须逐跨度校验。"""
+    data_root = tmp_path / "data"
+    _write_clip(
+        data_root,
+        "clip_zero_span",
+        channel_one=[0.0, 0.1, 0.0],
+        statuses=[EvidenceStatus.RELIABLE] * 3,
+    )
+    blendshape_path = data_root / "clip_zero_span" / "clip_zero_span_blendshape.npy"
+    values = np.load(blendshape_path)
+    values[:, 1:] = np.asarray([0.0, 0.1, 0.0], dtype=np.float32)[:, None]
+    np.save(blendshape_path, values)
+    splits_path = tmp_path / "splits.json"
+    splits_path.write_text(
+        json.dumps(
+            {
+                "train": ["clip_zero_span"],
+                "val": [],
+                "test": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    scope_path = tmp_path / "scope.json"
+    _write_scope(scope_path, admitted=["clip_zero_span"], pending=[])
+    asset_path = tmp_path / "zero-span.json"
+    asset = build_loss_scale_calibration(
+        data_root=data_root,
+        splits_path=splits_path,
+        scope_path=scope_path,
+        spans=[1, 2],  # TEST ONLY
+        quantiles=[0.9, 0.95, 0.99],
+        endpoint_scale_floor=None,
+        activity_reference_floor=None,
+        provisional_quantile=0.95,
+    )
+    write_loss_scale_calibration(asset_path, asset)
+
+    with pytest.raises(ValueError, match="span=2"):
+        load_configured_loss_scale_calibration(
+            {
+                "enabled": True,
+                "asset_path": str(asset_path),
+                "splits_file": str(splits_path),
+                "spans": [1, 2],
+                "quantile": 0.95,
+                "allow_partial_evidence": False,
+            },
             data_root=data_root,
         )
 

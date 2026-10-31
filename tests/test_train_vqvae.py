@@ -212,6 +212,22 @@ class TestRun:
         with pytest.raises(FileNotFoundError, match="标定"):
             run(cfg)
 
+    def test_multispan_mode_requires_calibration_before_training(
+        self, tmp_path: Path
+    ) -> None:
+        """选择多跨度目标但未启用资产时，入口在训练前明确失败。"""
+        cfg = _make_cfg(tmp_path)
+        cfg.training.loss_weights.multi_span_change = 1.0  # TEST ONLY
+        cfg.training.change_supervision = {
+            "objective": "multi_span_directional_change",
+            "penalty": "l1",
+            "span_weights": {"1": 1.0},  # TEST ONLY
+            "huber_delta": None,
+        }
+
+        with pytest.raises(ValueError, match="loss_calibration"):
+            run(cfg)
+
     def test_run_consumes_complete_loss_calibration_asset(self, tmp_path: Path) -> None:
         """启用资产后真实阶段 1 入口训练成功，并在 checkpoint 记录资产来源。"""
         data_root = tmp_path / "data"
@@ -260,7 +276,7 @@ class TestRun:
             data_root=data_root,
             splits_path=splits_path,
             scope_path=scope_path,
-            spans=[1],
+            spans=[1, 2, 4],  # TEST ONLY
             quantiles=[0.9, 0.95, 0.99],
             endpoint_scale_floor=0.01,  # TEST ONLY
             activity_reference_floor=0.02,  # TEST ONLY
@@ -273,10 +289,17 @@ class TestRun:
             "enabled": True,
             "asset_path": str(asset_path),
             "splits_file": str(splits_path),
-            "spans": [1],
+            "spans": [1, 2, 4],
             "quantile": 0.95,
             "allow_partial_evidence": False,
             "verify_sources": True,
+        }
+        cfg.training.loss_weights.multi_span_change = 0.5
+        cfg.training.change_supervision = {
+            "objective": "multi_span_directional_change",
+            "penalty": "l1",
+            "span_weights": {"1": 0.2, "2": 0.3, "4": 0.5},  # TEST ONLY
+            "huber_delta": None,
         }
 
         run(cfg)
@@ -291,6 +314,33 @@ class TestRun:
             == written_asset["asset_fingerprint"]
         )
         assert state["loss_calibration"]["coverage"]["scope_status"] == "complete"
+        assert state["stage1_change_supervision"] == {
+            "objective": "multi_span_directional_change",
+            "penalty": "l1",
+            "spans": [1, 2, 4],
+            "span_weights": {1: 0.2, 2: 0.3, 4: 0.5},
+            "huber_delta": None,
+        }
+        assert state["loss_calibration"]["change_supervision"] == state[
+            "stage1_change_supervision"
+        ]
+        for key in (
+            "loss_multi_span_change",
+            "loss_change_span_1",
+            "loss_change_span_2",
+            "loss_change_span_4",
+        ):
+            assert key in state["val_metrics"]
+            assert np.isfinite(state["val_metrics"][key])
+        assert state["val_metrics"]["loss_velocity"] == pytest.approx(0.0)
+        run_log = (tmp_path / "outputs" / "train_vqvae.log").read_text(encoding="utf-8")
+        assert "multi_span_change=" in run_log
+        assert "change_span_1=" in run_log
+        assert "change_span_2=" in run_log
+        assert "change_span_4=" in run_log
+        assert "change_span_1_pairs=" in run_log
+        assert "change_span_2_pairs=" in run_log
+        assert "change_span_4_pairs=" in run_log
 
 
 class TestBuildData:

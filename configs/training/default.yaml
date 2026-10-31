@@ -36,7 +36,16 @@ lr_scheduler:
 loss_weights:
   l1: 1.0
   velocity: 10.0
+  multi_span_change: null  # 票 05 新目标权重；正式消费前须显式标定并冻结
   commitment: 0.25
+
+# 阶段 1 动态目标互斥选择。默认保留旧相邻 velocity；启用多跨度时，
+# change_spans 从 training.loss_calibration.spans 读取，span_weights 必须逐项给出。
+change_supervision:
+  objective: adjacent_velocity  # adjacent_velocity | multi_span_directional_change
+  penalty: l1                   # l1 | huber
+  span_weights: {}              # 仅多跨度模式使用；null/空值不提供生产参数
+  huber_delta: null             # 仅 Huber 对照使用
 
 # 阶段 1 训练尺度标定资产消费（loss-design 04）。默认关闭；只有显式冻结的
 # 资产、split、跨度和分位数才能进入训练。
