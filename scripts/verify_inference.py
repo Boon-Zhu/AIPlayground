@@ -54,6 +54,13 @@ from src.inference.evaluation import (  # noqa: E402
     per_channel_mae,
     vqvae_roundtrip,
 )
+from src.data.blink_references import (  # noqa: E402
+    BlinkWindowReference,
+    blink_reference_path,
+    build_blink_window_reference,
+    load_blink_source_reference,
+    unknown_blink_window_reference,
+)
 from src.data.missing_evidence import (  # noqa: E402
     MissingEvidenceSettings,
     load_blendshape_evidence,
@@ -376,6 +383,8 @@ class ClipOutcome:
     timings_ms: dict[str, float] = field(default_factory=dict)
     channel_mae: list[tuple[str, float]] = field(default_factory=list)
     video: str | None = None
+    blink_reference: dict[str, Any] = field(default_factory=dict)
+    blink_event_score: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """转成可 JSON 序列化的字典。"""
@@ -396,6 +405,8 @@ class ClipOutcome:
                 for name, value in self.channel_mae[:10]
             ],
             "video": self.video,
+            "blink_reference": self.blink_reference,
+            "blink_event_score": self.blink_event_score,
         }
 
 
@@ -410,6 +421,9 @@ def evaluate_clip(
 ) -> ClipOutcome:
     """跑单片段两种模式的推理、指标阶梯与复核视频。"""
     ground_truth = np.load(clip.artifact("_blendshape.npy")).astype(np.float32)
+    blink_reference = _clip_blink_reference(
+        clip, frame_count=int(ground_truth.shape[0])
+    )
     isolated_request, end2end_request = build_requests(clip)
     outcome = ClipOutcome(
         clip_id=clip.clip_id,
@@ -418,6 +432,7 @@ def evaluate_clip(
         frames_gt=int(ground_truth.shape[0]),
         frames_pred=0,
         metrics={},
+        blink_reference=blink_reference.to_dict(),
     )
 
     predictions: dict[str, np.ndarray] = {}
@@ -487,6 +502,35 @@ def evaluate_clip(
     return outcome
 
 
+def _clip_blink_reference(clip: ClipRef, *, frame_count: int) -> BlinkWindowReference:
+    """读取片段验收用的源片段三态参照；硬事件指标由票 09 后续接入。"""
+    blendshape_path = clip.artifact("_blendshape.npy")
+    path = blink_reference_path(blendshape_path)
+    if not path.is_file():
+        return unknown_blink_window_reference(
+            clip_id=clip.clip_id,
+            start_frame=0,
+            end_frame=frame_count,
+        )
+    source = load_blink_source_reference(
+        path,
+        expected_clip_id=clip.clip_id,
+        frame_count=frame_count,
+    )
+    evidence = load_blendshape_evidence(
+        blendshape_path,
+        frame_count=frame_count,
+        settings=MissingEvidenceSettings(enabled=True, unknown_policy="mask"),
+        clip_id=clip.clip_id,
+    )
+    return build_blink_window_reference(
+        source,
+        evidence_statuses=evidence.statuses,
+        start_frame=0,
+        end_frame=frame_count,
+    )
+
+
 # ---------------------------------------------------------------------------
 # 报告
 # ---------------------------------------------------------------------------
@@ -551,6 +595,12 @@ def load_outcomes(metrics_path: Path) -> tuple[list[ClipOutcome], dict[str, Any]
                     for item in entry.get("worst_channels", [])
                 ],
                 video=entry.get("video"),
+                blink_reference=dict(entry.get("blink_reference") or {}),
+                blink_event_score=(
+                    None
+                    if entry.get("blink_event_score") is None
+                    else float(entry["blink_event_score"])
+                ),
             )
         )
     return outcomes, payload
@@ -600,6 +650,20 @@ def build_report(
             for source, count in sorted(Counter(o.source for o in outcomes).items())
         )
         + "）"
+    )
+    blink_states: Counter[str] = Counter()
+    for outcome in outcomes:
+        for eye in ("left", "right"):
+            state = (
+                outcome.blink_reference.get(eye, {}).get("state")
+                if outcome.blink_reference
+                else None
+            )
+            blink_states[str(state or "missing")] += 1
+    lines.append(
+        "- 眨眼参照三态："
+        + "、".join(f"{state} {count}" for state, count in sorted(blink_states.items()))
+        + "；硬事件评分：未生成（由票 09 接入）"
     )
     isolated = ladder.get("isolated", {})
     copy_last = ladder.get("copy_last", {})

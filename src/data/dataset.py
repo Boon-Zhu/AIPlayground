@@ -20,6 +20,15 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset
 
+from src.data.blink_references import (
+    BlinkReferenceConsumerSettings,
+    BlinkSourceReference,
+    BlinkWindowReference,
+    blink_reference_path,
+    build_blink_window_reference,
+    load_blink_source_reference,
+    unknown_blink_window_reference,
+)
 from src.data.missing_evidence import (
     EVIDENCE_SCHEMA_VERSION,
     EvidenceRecord,
@@ -47,6 +56,7 @@ class MultimodalSample(TypedDict):
     evidence_status: NotRequired[torch.Tensor]
     direct_frame_mask: NotRequired[torch.Tensor]
     change_endpoint_weights: NotRequired[torch.Tensor]
+    blink_reference: NotRequired[dict[str, Any]]
 
 
 class BlendshapeSample(TypedDict):
@@ -59,6 +69,7 @@ class BlendshapeSample(TypedDict):
     evidence_status: torch.Tensor
     direct_frame_mask: torch.Tensor
     change_endpoint_weights: torch.Tensor
+    blink_reference: NotRequired[dict[str, Any]]
 
 
 class BlendshapeBatch(TypedDict):
@@ -72,6 +83,7 @@ class BlendshapeBatch(TypedDict):
     evidence_status: torch.Tensor
     direct_frame_mask: torch.Tensor
     change_endpoint_weights: torch.Tensor
+    blink_reference: list[dict[str, Any]]
 
 
 class MultimodalBatch(TypedDict):
@@ -91,6 +103,7 @@ class MultimodalBatch(TypedDict):
     evidence_status: torch.Tensor
     direct_frame_mask: torch.Tensor
     change_endpoint_weights: torch.Tensor
+    blink_reference: list[dict[str, Any]]
 
 
 class BlendshapeDataset(Dataset[torch.Tensor | BlendshapeSample]):
@@ -109,6 +122,7 @@ class BlendshapeDataset(Dataset[torch.Tensor | BlendshapeSample]):
         files: list[str] | None = None,
         return_evidence: bool = False,
         missing_evidence: MissingEvidenceSettings | None = None,
+        blink_references: BlinkReferenceConsumerSettings | None = None,
     ) -> None:
         """
         Args:
@@ -120,11 +134,17 @@ class BlendshapeDataset(Dataset[torch.Tensor | BlendshapeSample]):
             return_evidence: True 时返回带逐帧证据的 dict；False 保持历史
                 ``torch.Tensor`` 返回契约为兼容旧实验入口。
             missing_evidence: 证据权重与长缺失隔离策略。
+            blink_references: 源片段眨眼参照消费策略。
         """
         self.seq_len = seq_len
         self.stride = stride
         self.return_evidence = return_evidence
         self.missing_evidence = missing_evidence or MissingEvidenceSettings()
+        self.blink_references = (
+            blink_references
+            if blink_references is not None
+            else BlinkReferenceConsumerSettings(enabled=False)
+        )
 
         # 收集所有数据文件（显式列表优先，否则目录 glob）
         if files is None:
@@ -141,12 +161,17 @@ class BlendshapeDataset(Dataset[torch.Tensor | BlendshapeSample]):
         self.windows: list[tuple[int, int]] = []
         self._file_cache: dict[int, np.ndarray] = {}
         self._file_evidence: dict[int, EvidenceRecord] = {}
+        self._file_blink_sources: dict[int, BlinkSourceReference] = {}
         self.isolated_clips: list[Any] = []
 
         for file_idx, filepath in enumerate(self.files):
             data = self._load(filepath)
             T = data.shape[0]
-            if self.return_evidence or self.missing_evidence.enabled:
+            if (
+                self.return_evidence
+                or self.missing_evidence.enabled
+                or self.blink_references.enabled
+            ):
                 try:
                     evidence = load_blendshape_evidence(
                         filepath,
@@ -157,6 +182,7 @@ class BlendshapeDataset(Dataset[torch.Tensor | BlendshapeSample]):
                 except ValueError as exc:
                     raise ValueError(f"阶段 1 证据不可用: {filepath}: {exc}") from exc
                 self._file_evidence[file_idx] = evidence
+                self._load_blink_source(file_idx, filepath, clip_id=Path(filepath).stem)
                 threshold = self.missing_evidence.long_gap_frames
                 isolation = (
                     long_gap_record(
@@ -227,7 +253,7 @@ class BlendshapeDataset(Dataset[torch.Tensor | BlendshapeSample]):
             window = np.pad(window, pad_width, mode="constant", constant_values=0.0)
 
         blend = torch.from_numpy(window.copy()).float()
-        if not self.return_evidence:
+        if not self.return_evidence and not self.blink_references.enabled:
             return blend
         file_idx, start = self.windows[idx]
         direct, endpoints, status = pad_window_evidence(
@@ -237,7 +263,7 @@ class BlendshapeDataset(Dataset[torch.Tensor | BlendshapeSample]):
             settings=self.missing_evidence,
         )
         clip_id = Path(self.files[file_idx]).stem.removesuffix("_blendshape")
-        return {
+        result: BlendshapeSample = {
             "blendshape": blend,
             "valid_frames": min(self.seq_len, data.shape[0] - start),
             "clip_id": clip_id,
@@ -246,6 +272,60 @@ class BlendshapeDataset(Dataset[torch.Tensor | BlendshapeSample]):
             "direct_frame_mask": direct,
             "change_endpoint_weights": endpoints,
         }
+        if self.blink_references.enabled:
+            valid_frames = min(self.seq_len, data.shape[0] - start)
+            result["blink_reference"] = self._window_blink_reference(
+                file_idx,
+                clip_id=clip_id,
+                start_frame=start,
+                end_frame=start + valid_frames,
+            ).to_dict()
+        return result
+
+    def _load_blink_source(
+        self,
+        file_idx: int,
+        blendshape_path: str,
+        *,
+        clip_id: str,
+    ) -> None:
+        """加载一个源片段的可选眨眼参照。"""
+        if not self.blink_references.enabled:
+            return
+        path = blink_reference_path(blendshape_path)
+        if not path.is_file():
+            if self.blink_references.required:
+                raise FileNotFoundError(f"{clip_id}: 缺少眨眼参照 sidecar {path.name}")
+            return
+        self._file_blink_sources[file_idx] = load_blink_source_reference(
+            path,
+            expected_clip_id=clip_id.removesuffix("_blendshape"),
+            frame_count=int(self._get_file(file_idx).shape[0]),
+        )
+
+    def _window_blink_reference(
+        self,
+        file_idx: int,
+        *,
+        clip_id: str,
+        start_frame: int,
+        end_frame: int,
+    ) -> BlinkWindowReference:
+        """映射源片段参照；缺 sidecar 时返回明确未知三态。"""
+        source = self._file_blink_sources.get(file_idx)
+        if source is None:
+            return unknown_blink_window_reference(
+                clip_id=clip_id,
+                start_frame=start_frame,
+                end_frame=end_frame,
+            )
+        record = self._file_evidence[file_idx]
+        return build_blink_window_reference(
+            source,
+            evidence_statuses=record.statuses,
+            start_frame=start_frame,
+            end_frame=end_frame,
+        )
 
     def window_valid_frames(self, idx: int) -> int:
         """返回第 idx 个窗口的有效帧数（T-11，评估掩码用）。
@@ -379,6 +459,7 @@ class MultimodalDataset(Dataset[MultimodalSample]):
         audio_feature_fps: float = 50.0,
         max_cached_clips: int = 32,
         missing_evidence: MissingEvidenceSettings | None = None,
+        blink_references: BlinkReferenceConsumerSettings | None = None,
     ) -> None:
         """构建多模态数据集。
 
@@ -393,6 +474,7 @@ class MultimodalDataset(Dataset[MultimodalSample]):
             audio_feature_fps: Whisper 特征帧率，默认 50.0。
             max_cached_clips: 有界 LRU 缓存容量（B3-35）。
             missing_evidence: 逐帧缺失证据权重与长缺失隔离策略。
+            blink_references: 源片段眨眼参照消费策略。
         """
         if seq_len % 3 != 0:
             raise ValueError(f"seq_len={seq_len} 必须能被 3 整除（B3-16 契约）")
@@ -413,10 +495,16 @@ class MultimodalDataset(Dataset[MultimodalSample]):
         self.audio_feature_fps = audio_feature_fps
         self.max_cached_clips = max_cached_clips
         self.missing_evidence = missing_evidence or MissingEvidenceSettings()
+        self.blink_references = (
+            blink_references
+            if blink_references is not None
+            else BlinkReferenceConsumerSettings(enabled=False)
+        )
 
         self._clip_T: dict[str, int] = {}
         self._cache: OrderedDict[str, dict[str, Any]] = OrderedDict()
         self._clip_evidence: dict[str, EvidenceRecord] = {}
+        self._clip_blink_sources: dict[str, BlinkSourceReference] = {}
         self.isolated_clips: list[Any] = []
         self.windows: list[tuple[int, int]] = []
 
@@ -431,6 +519,7 @@ class MultimodalDataset(Dataset[MultimodalSample]):
                 clip_id=clip_id,
             )
             self._clip_evidence[clip_id] = evidence
+            self._load_blink_source(clip_id, T)
             threshold = self.missing_evidence.long_gap_frames
             isolation = (
                 long_gap_record(
@@ -471,6 +560,22 @@ class MultimodalDataset(Dataset[MultimodalSample]):
                 f"Blendshape 文件 {path} 形状为 {data.shape}，期望 (T, 52)"
             )
         return int(data.shape[0])
+
+    def _load_blink_source(self, clip_id: str, frame_count: int) -> None:
+        """加载片段级眨眼参照；缺省时保留不完整或不确定三态。"""
+        if not self.blink_references.enabled:
+            return
+        blend_path = self.data_dir / clip_id / f"{clip_id}_blendshape.npy"
+        path = blink_reference_path(blend_path)
+        if not path.is_file():
+            if self.blink_references.required:
+                raise FileNotFoundError(f"{clip_id}: 缺少眨眼参照 sidecar {path.name}")
+            return
+        self._clip_blink_sources[clip_id] = load_blink_source_reference(
+            path,
+            expected_clip_id=clip_id,
+            frame_count=frame_count,
+        )
 
     def _load_clip(self, clip_id: str) -> dict[str, Any]:
         """加载片段五个文件，带 LRU 缓存（B3-35）。"""
@@ -613,7 +718,7 @@ class MultimodalDataset(Dataset[MultimodalSample]):
             settings=self.missing_evidence,
         )
 
-        return {
+        result: MultimodalSample = {
             "audio_features": self._window_audio(data["audio_features"], start),
             "text": summary_to_text(data["summary"]),
             "timestamps": self._window_timestamps(data["words"], start_sec, end_sec),
@@ -627,6 +732,36 @@ class MultimodalDataset(Dataset[MultimodalSample]):
             "direct_frame_mask": direct_mask,
             "change_endpoint_weights": endpoint_weights,
         }
+        if self.blink_references.enabled:
+            valid_frames = min(self.seq_len, T - start)
+            result["blink_reference"] = self._window_blink_reference(
+                clip_id,
+                start_frame=start,
+                end_frame=start + valid_frames,
+            ).to_dict()
+        return result
+
+    def _window_blink_reference(
+        self,
+        clip_id: str,
+        *,
+        start_frame: int,
+        end_frame: int,
+    ) -> BlinkWindowReference:
+        """把完整源片段参照映射到当前训练窗口。"""
+        source = self._clip_blink_sources.get(clip_id)
+        if source is None:
+            return unknown_blink_window_reference(
+                clip_id=clip_id,
+                start_frame=start_frame,
+                end_frame=end_frame,
+            )
+        return build_blink_window_reference(
+            source,
+            evidence_statuses=self._clip_evidence[clip_id].statuses,
+            start_frame=start_frame,
+            end_frame=end_frame,
+        )
 
 
 class SyntheticMultimodalDataset(Dataset[MultimodalSample]):
@@ -774,6 +909,19 @@ def multimodal_collate(batch: list[MultimodalSample]) -> MultimodalBatch:
             for b in batch
         ]
     )
+    blink_references = [
+        dict(
+            b.get(
+                "blink_reference",
+                unknown_blink_window_reference(
+                    clip_id=str(b["clip_id"]),
+                    start_frame=int(b["start_frame"]),
+                    end_frame=int(b["start_frame"]) + int(b["valid_frames"]),
+                ).to_dict(),
+            )
+        )
+        for b in batch
+    ]
     texts = [str(b["text"]) for b in batch]
     clip_ids = [str(b["clip_id"]) for b in batch]
 
@@ -805,6 +953,7 @@ def multimodal_collate(batch: list[MultimodalSample]) -> MultimodalBatch:
         "evidence_status": evidence_status,
         "direct_frame_mask": direct_frame_mask,
         "change_endpoint_weights": change_endpoint_weights,
+        "blink_reference": blink_references,
     }
 
 
@@ -838,6 +987,7 @@ def blendshape_collate(
     statuses: list[torch.Tensor] = []
     direct_masks: list[torch.Tensor] = []
     endpoint_weights: list[torch.Tensor] = []
+    blink_references: list[dict[str, Any]] = []
     valid_frames: list[int] = []
     clip_ids: list[str] = []
     start_frames: list[int] = []
@@ -851,6 +1001,13 @@ def blendshape_collate(
             endpoint_weights.append(_legacy_endpoint_weights(length, length))
             clip_ids.append(f"legacy_{index}")
             start_frames.append(0)
+            blink_references.append(
+                unknown_blink_window_reference(
+                    clip_id=f"legacy_{index}",
+                    start_frame=0,
+                    end_frame=length,
+                ).to_dict()
+            )
             continue
         blends.append(sample["blendshape"])
         valid_frames.append(int(sample["valid_frames"]))
@@ -859,6 +1016,19 @@ def blendshape_collate(
         endpoint_weights.append(sample["change_endpoint_weights"])
         clip_ids.append(str(sample["clip_id"]))
         start_frames.append(int(sample["start_frame"]))
+        blink_references.append(
+            dict(
+                sample.get(
+                    "blink_reference",
+                    unknown_blink_window_reference(
+                        clip_id=str(sample["clip_id"]),
+                        start_frame=int(sample["start_frame"]),
+                        end_frame=int(sample["start_frame"])
+                        + int(sample["valid_frames"]),
+                    ).to_dict(),
+                )
+            )
+        )
     return {
         "blendshape": torch.stack(blends),
         "valid_frames": torch.tensor(valid_frames, dtype=torch.long),
@@ -868,4 +1038,5 @@ def blendshape_collate(
         "evidence_status": torch.stack(statuses),
         "direct_frame_mask": torch.stack(direct_masks),
         "change_endpoint_weights": torch.stack(endpoint_weights),
+        "blink_reference": blink_references,
     }

@@ -21,6 +21,15 @@ blendshape_extract:
   async_close_workers: 8
   fps_target: null              # null = 保持原帧率；30fps 重采样由 preprocess.py 负责
 
+blink_reference:
+  # scripts/build_blink_references.py 的待冻结判据；不得为正式运行预填猜测值。
+  close_threshold: null
+  pair_tolerance_frames: null
+  plateau_atol: null
+  rule_version: null
+  source_start_known: true
+  source_end_known: true
+
 asr_align:
   model_name: "Qwen/Qwen3-ForcedAligner-0.6B"
   device: "cuda"                        # 运行时经 utils.resolve_device() 解析（G17）
