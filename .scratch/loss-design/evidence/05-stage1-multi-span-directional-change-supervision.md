@@ -2,7 +2,7 @@
 
 日期：2026-10-31
 
-状态：实现完成，等待主代理提交、独立审查与合入 integration。
+状态：实现完成，主代理复核通过，已快进合入 integration（2026-10-31）。
 
 ## 交付边界
 
@@ -101,6 +101,15 @@
 
 结果：Ruff check 通过；5 个 Python 文件已格式化；Pyright
 `0 errors, 0 warnings, 0 informations`；`git diff --check` 通过。
+
+## Merger review
+
+merger 对 `f4759ad..62002b4` 复核了原始带方向增量、多跨度独立归约、02 实际证据
+消费、04 标定资产消费、长跨度空 pair 不影响短跨度，以及新旧 velocity 互斥边界。
+在 `62002b4` 候选树上重新执行上述 targeted 测试，结果为 `83 passed in 5.53s`；
+`git diff --check` 通过。Ruff/format 与 Pyright 结果沿用 worker 的最终执行记录，
+merger 本轮未重复运行静态检查。复核无阻断问题，`integration` 已从 `1cba487`
+快进到 `62002b4`。
 
 ## 失败边界与未执行项
 

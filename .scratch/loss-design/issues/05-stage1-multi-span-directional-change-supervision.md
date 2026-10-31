@@ -4,7 +4,7 @@
 
 **Blocked by:** 01: 排除 `_neutral` 的直接动作监督与评分; 04: 可追溯训练尺度标定资产
 
-**Status:** implemented, awaiting main-agent review/merge (2026-10-31)
+**Status:** implemented, reviewed and integrated (2026-10-31)
 
 **What to build:** 为阶段 1 VQ-VAE 重建增加按原始时间轴比较预测增量与真值增量的多跨度带方向变化监督，使用版本化训练尺度归一化，支持相邻复用的跨度组合、L1 主候选和 Huber 对照；原有重建与内部训练项保留为可独立开关的基线和对照，不静默混成未定义的新位置目标。
 
