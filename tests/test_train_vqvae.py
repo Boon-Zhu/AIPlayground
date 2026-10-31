@@ -19,6 +19,10 @@ from src.data.dataset import BlendshapeDataset
 from src.data.missing_evidence import EvidenceStatus, write_blendshape_evidence
 from src.models.vq_vae import VQVAE
 from src.training.train_vqvae import build_data, run
+from src.training.loss_scale_calibration import (
+    build_loss_scale_calibration,
+    write_loss_scale_calibration,
+)
 
 
 def _make_cfg(
@@ -189,6 +193,104 @@ class TestRun:
             "clip_gap_a",
             "clip_gap_b",
         }
+
+    def test_enabled_loss_calibration_is_consumed_before_training(
+        self, tmp_path: Path
+    ) -> None:
+        """配置启用标定资产时，真实阶段 1 入口先校验资产而非静默忽略。"""
+        cfg = _make_cfg(tmp_path)
+        cfg.training.loss_calibration = {
+            "enabled": True,
+            "asset_path": str(tmp_path / "missing-calibration.json"),
+            "splits_file": str(tmp_path / "missing-splits.json"),
+            "spans": [1],
+            "quantile": 0.95,
+            "allow_partial_evidence": False,
+            "verify_sources": True,
+        }
+
+        with pytest.raises(FileNotFoundError, match="标定"):
+            run(cfg)
+
+    def test_run_consumes_complete_loss_calibration_asset(self, tmp_path: Path) -> None:
+        """启用资产后真实阶段 1 入口训练成功，并在 checkpoint 记录资产来源。"""
+        data_root = tmp_path / "data"
+        data_root.mkdir()
+        clip_ids = ["clip_cal_a", "clip_cal_b"]
+        for clip_index, clip_id in enumerate(clip_ids):
+            clip_dir = data_root / clip_id
+            clip_dir.mkdir()
+            path = clip_dir / f"{clip_id}_blendshape.npy"
+            values = np.linspace(
+                0.0,
+                0.5,
+                90 * 52,
+                dtype=np.float32,
+            ).reshape(90, 52)
+            values[:, :] += clip_index * 0.1
+            np.save(path, values)
+            write_blendshape_evidence(
+                path,
+                statuses=[EvidenceStatus.RELIABLE] * 90,
+                reasons=["ok"] * 90,
+                metadata={"fixture": "TEST ONLY complete calibration"},
+            )
+        splits_path = tmp_path / "splits.json"
+        splits_path.write_text(
+            json.dumps({"train": clip_ids, "val": [], "test": []}),
+            encoding="utf-8",
+        )
+        scope_path = tmp_path / "scope.json"
+        scope_path.write_text(
+            json.dumps(
+                {
+                    "schema_version": "loss-calibration-scope/v1",
+                    "admission_version": "TEST ONLY complete",
+                    "split": "train",
+                    "clips": {
+                        clip_id: {"status": "admitted", "reason": "fixture"}
+                        for clip_id in clip_ids
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        asset_path = tmp_path / "calibration.json"
+        asset = build_loss_scale_calibration(
+            data_root=data_root,
+            splits_path=splits_path,
+            scope_path=scope_path,
+            spans=[1],
+            quantiles=[0.9, 0.95, 0.99],
+            endpoint_scale_floor=0.01,  # TEST ONLY
+            activity_reference_floor=0.02,  # TEST ONLY
+            provisional_quantile=0.95,
+        )
+        write_loss_scale_calibration(asset_path, asset)
+        cfg = _make_cfg(tmp_path, synthetic=False)
+        cfg.training.data_dir = str(data_root)
+        cfg.training.loss_calibration = {
+            "enabled": True,
+            "asset_path": str(asset_path),
+            "splits_file": str(splits_path),
+            "spans": [1],
+            "quantile": 0.95,
+            "allow_partial_evidence": False,
+            "verify_sources": True,
+        }
+
+        run(cfg)
+
+        state = torch.load(
+            tmp_path / "checkpoints" / "vqvae" / "checkpoint_epoch_1.pt",
+            weights_only=True,
+        )
+        written_asset = json.loads(asset_path.read_text(encoding="utf-8"))
+        assert (
+            state["loss_calibration"]["asset_fingerprint"]
+            == written_asset["asset_fingerprint"]
+        )
+        assert state["loss_calibration"]["coverage"]["scope_status"] == "complete"
 
 
 class TestBuildData:

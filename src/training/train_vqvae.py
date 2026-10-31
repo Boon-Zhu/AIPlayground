@@ -38,6 +38,10 @@ from src.data.missing_evidence import (
 )
 from src.data.utils import resolve_device
 from src.models.vq_vae import VQVAE
+from src.training.loss_scale_calibration import (
+    LossScaleCalibration,
+    load_configured_loss_scale_calibration,
+)
 from src.training.losses import vqvae_loss
 from src.training.metrics import compute_blendshape_metrics
 
@@ -202,6 +206,9 @@ def train_epoch(
     cfg: DictConfig,
     writer: SummaryWriter,
     global_step: int,
+    *,
+    scale_calibration: LossScaleCalibration | None = None,
+    scale_quantile: str = "0.95",
 ) -> tuple[dict[str, float], int]:
     """跑一个训练 epoch，返回各项损失均值与更新后的全局步数。"""
     model.train()
@@ -232,6 +239,8 @@ def train_epoch(
             valid_frames=batch["valid_frames"],
             direct_frame_mask=batch["direct_frame_mask"],
             change_endpoint_weights=batch["change_endpoint_weights"],
+            scale_calibration=scale_calibration,
+            scale_quantile=scale_quantile,
         )
         optimizer.zero_grad()
         loss_dict["total"].backward()
@@ -323,6 +332,9 @@ def evaluate(
     val_dataset: BlendshapeSource,
     device: torch.device,
     cfg: DictConfig,
+    *,
+    scale_calibration: LossScaleCalibration | None = None,
+    scale_quantile: str = "0.95",
 ) -> dict[str, float]:
     """阶段 1 验证：手动切批 + valid_frames 掩码（T-11）。
 
@@ -352,6 +364,8 @@ def evaluate(
                 valid_frames=batch["valid_frames"],
                 direct_frame_mask=batch["direct_frame_mask"],
                 change_endpoint_weights=batch["change_endpoint_weights"],
+                scale_calibration=scale_calibration,
+                scale_quantile=scale_quantile,
             )
             metrics = compute_blendshape_metrics(
                 out["reconstructed"], x, batch["valid_frames"]
@@ -444,6 +458,20 @@ def run(cfg: DictConfig) -> None:
     _setup_logging(output_dir / "train_vqvae.log")
 
     device = resolve_device(str(cfg.training.device))
+    calibration_settings = cfg.training.get("loss_calibration")
+    scale_calibration = (
+        load_configured_loss_scale_calibration(
+            calibration_settings,
+            data_root=cfg.training.data_dir,
+        )
+        if calibration_settings is not None
+        else None
+    )
+    scale_quantile = str(
+        calibration_settings.get("quantile", "0.95")
+        if calibration_settings is not None
+        else "0.95"
+    )
     model = build_model(cfg).to(device)
     train_ds, val_ds = build_data(cfg)
     isolated = {
@@ -503,7 +531,16 @@ def run(cfg: DictConfig) -> None:
 
     for epoch in range(start_epoch, total_epochs + 1):
         train_metrics, global_step = train_epoch(
-            model, train_loader, optimizer, scheduler, device, cfg, writer, global_step
+            model,
+            train_loader,
+            optimizer,
+            scheduler,
+            device,
+            cfg,
+            writer,
+            global_step,
+            scale_calibration=scale_calibration,
+            scale_quantile=scale_quantile,
         )
         for key, value in train_metrics.items():
             writer.add_scalar(f"train_epoch/{key}", value, epoch)
@@ -514,7 +551,14 @@ def run(cfg: DictConfig) -> None:
 
         val_metrics: dict[str, float] = {}
         if epoch % int(cfg.training.eval_interval) == 0 and len(val_ds) > 0:
-            val_metrics = evaluate(model, val_ds, device, cfg)
+            val_metrics = evaluate(
+                model,
+                val_ds,
+                device,
+                cfg,
+                scale_calibration=scale_calibration,
+                scale_quantile=scale_quantile,
+            )
             for key, value in val_metrics.items():
                 writer.add_scalar(f"val/{key}", value, epoch)
             logger.info(
@@ -530,6 +574,15 @@ def run(cfg: DictConfig) -> None:
             "optimizer_state_dict": optimizer.state_dict(),
             "scheduler_state_dict": scheduler.state_dict(),
             "val_metrics": val_metrics,
+            "loss_calibration": (
+                None
+                if scale_calibration is None
+                else {
+                    "asset_fingerprint": scale_calibration.payload["asset_fingerprint"],
+                    "coverage": scale_calibration.payload["coverage"],
+                    "quantile": scale_quantile,
+                }
+            ),
         }
         _save_checkpoint(ckpt_dir / f"checkpoint_epoch_{epoch}.pt", state)
         _cleanup_old_checkpoints(
