@@ -1,11 +1,10 @@
 # 表情生成 Loss 设计实施票
 
-状态：恢复中（2026-10-31）。05 已由 `feature/loss-design-05@62002b4`
-快进合入 `feature/loss-design-integration`，但后续定向检查发现两项实现缺口：
-跨度组合尚未强制 `d, 2d, 4d, ...` 且浮点会被截断；多跨度目标未强制
-`data.missing_evidence.enabled=true`，显式关闭时会把边缘复制端点按全权重消费。
-05 待定向修复与复核后才能最终登记完成，06、07 继续等待；04、08 已完成。
-09–19、磁盘评估、真实全量标定与正式训练仍不启动。
+状态：完成 05 后安全暂停（2026-10-31）。文档更新前的代码 checkpoint 为
+`feature/loss-design-integration@85012f0fb844c1172d49589ff5b92c772dc69182`；
+不得把它误认为本轮文档提交后的最终 HEAD。本批已完成并集成 01–05 与 08。
+06、07 未启动，下一 frontier 为 06/07；09–19 不启动，磁盘不评估，
+真实标定与训练未运行，完整独立双代理审查尚未执行。
 
 历史交接：2026-10-30 首批仅完成并集成 01–03，随后暂停；04–11 当时未启动，下一 frontier 为 04、08。独立最终 code-review 当时尚未执行；磁盘评估尚未进行，12–19 当时未启动。旧交接记录保留在 [HANDOFF-PAUSED-2026-10-30.md](HANDOFF-PAUSED-2026-10-30.md)。
 
@@ -13,6 +12,11 @@
 `feature/loss-design-integration@2f7b833631f5c5237d8675d3cb845e36e56876b9`。
 暂停详情保留在 [HANDOFF-PAUSED-2026-10-31.md](HANDOFF-PAUSED-2026-10-31.md)；
 当前恢复不覆盖该文件或 2026-10-30 的历史记录。
+
+本轮完成 05 后再次安全暂停，代码 checkpoint 为
+`feature/loss-design-integration@85012f0fb844c1172d49589ff5b92c772dc69182`。
+暂停详情见 [HANDOFF-PAUSED-2026-10-31-05.md](HANDOFF-PAUSED-2026-10-31-05.md)；
+该文件同时保留此前两次暂停的历史记录。
 
 本批语义来源为 [表情生成 Loss 语义规格](../../docs/plans/loss-design-spec.md)。现有代码、配置、权重和实验结果只作基线，不能被解释为规格已经实现或参数已经冻结。
 
@@ -27,8 +31,8 @@
 ## 当前恢复边界
 
 - 2026-10-31 再次恢复，本轮仅推进 04–08。01–03 沿用 2026-10-30 首批已完成记录；04、08 沿用各自证据与 04/08 交集结果登记为完成。
-- 05 从 WIP `136462f` 恢复，实现与证据提交为 `b4c1127`，并以 `62002b4` 快进合入 integration；原 targeted `83 passed` 只覆盖当时测试集。后续定向检查发现 span 几何/类型 guard 与 missing evidence fail-closed guard 缺失，详见 `evidence/05-stage1-multi-span-directional-change-supervision.md`。
-- 06、07 尚未启动，并继续等待 05 定向修复、回归和重新复核。
+- 05 从 WIP `136462f` 恢复，最终修复提交为 `82e2ab6`，修复分支为 `feature/loss-design-05@e9934de`，并由 `85012f0` 合入 integration。最终 targeted `94 passed`，针对两项定向缺口的复核 `12 passed`；Ruff/format 通过，Pyright 0 errors。此前 WIP 已被最终结果取代。
+- 06、07 尚未启动；05 已完成并集成，下一 frontier 为 06/07。
 - 09–19 在本轮均不启动；磁盘评估、真实全量标定、正式训练、超参数搜索、批量重提取和人工视觉实验也不启动。`ready-for-agent` 与条件票状态不覆盖本轮的明确范围。
 - 本恢复轮不新派实现代理。worker 不执行 Git 写操作；需要提交、合并、冲突处理或台账变更时，向主代理返回精确命令，由主代理代执行，不另起审批流程。
 - 主代理作为 merger 负责 04–08 的票与 diff 复核、05 的恢复边界核查、合并冲突、跨票交集测试和台账登记；最终由主代理在整轮完成后调度双轴独立审查，当前不将该审查预标为已执行。
@@ -47,7 +51,7 @@
 | 02 | `3b5a3d0`（最终票据 `5feb181`） | `ee7929e` | 票内报告 127 项相关测试通过；默认全量 848 passed、1 skipped；Ruff/Pyright 0；02/03 合并后指定交集 35 passed；证据见票据 `Implementation evidence` | 2026-10-30 |
 | 03 | `d0517bf`（最终票据 `600bd92`） | `e4bb8ed` | 票内报告 154 项相关测试通过；Ruff/Pyright 0；02/03 合并后指定交集 35 passed；证据见 `evidence/03-context-conflict-gate-and-admission-version-loop.md` | 2026-10-30 |
 | 04 | `6ea4de6`（修复 `a453bc9`；最终票据 `753b133`） | `f4759ad` | 修复后票内 71 passed；04/08 最终交集 `tests/test_train_vqvae.py` 12 passed；Ruff/format 通过；Pyright 0 errors；证据见 `evidence/04-traceable-training-scale-calibration-assets.md` | 2026-10-31 |
-| 05 | `b4c1127`（定向修复待提交；已集成版本 `62002b4`） | `62002b4`（快进；修复后需再次登记） | 原 targeted 83 passed；后续定向检查发现 span 几何/类型 guard 与 missing evidence fail-closed guard 缺失，修复证据待补 | 待修复后复核 |
+| 05 | `b4c1127`；修复 `82e2ab6`；分支 `e9934de` | `85012f0` | 最终 targeted 94 passed；定向增量复核 12 passed；Ruff/format 通过；Pyright 0 errors；证据见 `evidence/05-stage1-multi-span-directional-change-supervision.md` | 2026-10-31 |
 | 06 | 未启动 | 不适用 | 未启动 | 不适用 |
 | 07 | 未启动 | 不适用 | 未启动 | 不适用 |
 | 08 | `2b6b556` | `fac23dc` | 票内 80 passed；Ruff/format 通过；Pyright 0 errors；证据见 `evidence/08-blink-source-segment-references-and-window-tri-state.md` | 2026-10-31 |
@@ -66,8 +70,8 @@
 ## 阶段与公共启动准备
 
 以下为完整执行顺序。2026-10-30 首批在第 1 步的 03 完成后暂停；
-2026-10-31 首次恢复并完成 04、08 后暂停；当前再次恢复，05 已集成但定向修复
-仍待复核，06、07 继续等待。09–19 仍不启动：
+2026-10-31 首次恢复并完成 04、08 后暂停；随后恢复、完成 05 并再次安全暂停。
+下一 frontier 为 06、07。09–19 仍不启动：
 
 1. 完成 01–11 的实现票。
 2. 在任何 12–16 执行前，完成一次验证阶段磁盘预算与可用量评估。

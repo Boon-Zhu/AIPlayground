@@ -2,7 +2,7 @@
 
 日期：2026-10-31
 
-状态：已快进合入 integration；后续定向检查发现两项缺口，修复待复核（2026-10-31）。
+状态：实现、定向修复、增量复核与 integration 合并均已完成（2026-10-31）。
 
 ## 交付边界
 
@@ -45,7 +45,7 @@
 | Fixture | 预期 | 实际 |
 |---|---|---|
 | 单动作通道，跨度 `1/2/4`，权重 `0.2/0.3/0.5`，各跨度先归约 | 原始带方向误差组合为 `0.18`，除以 51 个动作通道 | 通过 |
-| 窗口长度 3、配置跨度 `1/4` | span=1 贡献 `0.25×0.1/51`；span=4 无 pair 而跳过，不把 span=1 清零 | 通过 |
+| 窗口长度 3、配置跨度 `1/2/4` | span=1/2 分别贡献，span=4 无 pair 而跳过，不把已存在的短跨度清零 | 通过 |
 | 归一化误差 `4/8`，Huber delta=1，跨度权重 `0.25/0.75` | `(0.25×3.5 + 0.75×7.5)/51 = 6.5/51` | 通过 |
 | 预测增量与真值增量方向相反 | 误差为两增量差的绝对值，结果 `0.4/51`，不会把同幅反向变化判为零 | 通过 |
 | 边缘复制、窗口 padding、未知证据和 `_neutral` 非零预测 | 对应 pair 与通道无 loss、无梯度；其余动作梯度有限 | 通过 |
@@ -80,7 +80,8 @@
   tests/test_dataset.py -q
 ```
 
-结果：`83 passed in 4.84s`。
+结果：最终 `94 passed`。这是 05 完成记录采用的 targeted 结果；此前
+`83 passed` 只代表修复前实现。
 
 静态检查：
 
@@ -111,7 +112,7 @@ merger 对 `f4759ad..62002b4` 复核了原始带方向增量、多跨度独立�
 merger 本轮未重复运行静态检查。复核无阻断问题，`integration` 已从 `1cba487`
 快进到 `62002b4`。
 
-## Follow-up targeted checks
+## Follow-up diagnosis（历史）
 
 后续定向检查用真实 `training config → build_data → blendshape_collate → vqvae_loss`
 路径复现了两个缺口：
@@ -124,9 +125,24 @@ merger 本轮未重复运行静态检查。复核无阻断问题，`integration`
    把该端点权重改为零时 loss/梯度均为零。默认配置因 `missing_evidence.enabled=true`
    不受影响，但新目标缺少显式关闭时的 fail-closed guard。
 
-因此原 `83 passed` 和本次初次 merger review 不再足以登记 05 完成。最小修复为：
-统一严格 span 校验，并在多跨度模式入口强制 missing evidence 启用；同时增加
-上述两项真实消费链回归后重新执行 targeted 检查。
+因此原 `83 passed` 和初次 merger review 不再足以登记 05 完成。
+
+## Final follow-up resolution
+
+修复提交为 `82e2ab6`，分支为
+`feature/loss-design-05@e9934de01181ff182bcc64b8e73eec28f3cc5b82`，
+integration 合并提交为 `85012f0fb844c1172d49589ff5b92c772dc69182`。
+
+- span 校验已统一为原生正整数和 `d, 2d, 4d, ...`；`[1, 3]`、float 与浮点
+  weight key 均失败，`d=2` 的 `[2, 4, 8]` 已在资产与训练链通过。
+- shared span weights 与跨度一一对应，使用同一规范整数键校验。
+- 多跨度入口要求 missing evidence 启用及插值端点参数显式配置；证据关闭时在
+  Dataset/loss 生产链之前 fail closed。
+- 长跨度无 pair 时仍保留短跨度贡献，新旧 velocity 保持互斥。
+
+最终 targeted 为 `94 passed`；针对两项退回缺口的增量复核为 `12 passed`。
+Ruff/format 通过，Pyright `0 errors`。先前 WIP `136462f` 与初次 `62002b4`
+状态已被最终结果取代。
 
 ## 失败边界与未执行项
 
