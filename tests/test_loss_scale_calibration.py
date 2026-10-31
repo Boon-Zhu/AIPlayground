@@ -1,0 +1,963 @@
+"""训练尺度标定资产的高层构建、校验与训练消费契约测试。"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+import torch
+from omegaconf import OmegaConf
+
+from src.blendshape import BLENDSHAPE_NAMES
+from src.data.missing_evidence import EvidenceStatus, write_blendshape_evidence
+from src.training.loss_scale_calibration import (
+    CALIBRATION_SCHEMA_VERSION,
+    build_loss_scale_calibration,
+    load_configured_loss_scale_calibration,
+    load_loss_scale_calibration,
+    write_loss_scale_calibration,
+)
+from src.training.losses import vqvae_loss
+
+
+def _write_clip(
+    data_root: Path,
+    clip_id: str,
+    *,
+    channel_one: list[float],
+    statuses: list[EvidenceStatus],
+) -> None:
+    """写入测试专用 Blendshape 与证据 sidecar。"""
+    clip_dir = data_root / clip_id
+    clip_dir.mkdir(parents=True)
+    data = np.zeros((len(channel_one), len(BLENDSHAPE_NAMES)), dtype=np.float32)
+    data[:, 1] = np.asarray(channel_one, dtype=np.float32)
+    blendshape_path = clip_dir / f"{clip_id}_blendshape.npy"
+    np.save(blendshape_path, data)
+    write_blendshape_evidence(
+        blendshape_path,
+        statuses=statuses,
+        reasons=[
+            "ok" if status == EvidenceStatus.RELIABLE else status.value
+            for status in statuses
+        ],
+        metadata={"fixture": "TEST ONLY synthetic calibration"},
+    )
+
+
+def _write_scope(
+    path: Path,
+    *,
+    admitted: list[str],
+    pending: list[str],
+    excluded: list[str] | None = None,
+) -> None:
+    """写测试专用准入来源；split 与版本均为显式字段。"""
+    path.write_text(
+        json.dumps(
+            {
+                "schema_version": "loss-calibration-scope/v1",
+                "admission_version": "TEST ONLY admission-v1",
+                "split": "train",
+                "clips": {
+                    clip_id: {"status": "admitted", "reason": "fixture"}
+                    for clip_id in admitted
+                }
+                | {
+                    clip_id: {"status": "pending", "reason": "fixture pending"}
+                    for clip_id in pending
+                }
+                | {
+                    clip_id: {"status": "excluded", "reason": "fixture excluded"}
+                    for clip_id in (excluded or [])
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+
+def _rewrite_asset_with_fresh_fingerprint(
+    path: Path,
+    payload: dict[str, object],
+) -> None:
+    """按资产 canonical 规则重签 JSON，模拟绕过内容指纹的未知 schema/rule。"""
+    unsigned = dict(payload)
+    unsigned.pop("asset_fingerprint", None)
+    encoded = json.dumps(
+        unsigned,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    unsigned["asset_fingerprint"] = hashlib.sha256(encoded).hexdigest()
+    path.write_text(json.dumps(unsigned, ensure_ascii=False), encoding="utf-8")
+
+
+def test_builds_partial_train_only_asset_with_equal_weighted_intra_clip_pairs(
+    tmp_path: Path,
+) -> None:
+    """手算 fixture：pending 不读取，插值端点有效，静止 pair 与动作 pair 等权。"""
+    data_root = tmp_path / "data"
+    _write_clip(
+        data_root,
+        "clip_admitted",
+        channel_one=[0.0, 0.1, 0.2, 0.3],
+        statuses=[
+            EvidenceStatus.RELIABLE,
+            EvidenceStatus.INTERPOLATED,
+            EvidenceStatus.RELIABLE,
+            EvidenceStatus.UNKNOWN,
+        ],
+    )
+    splits_path = tmp_path / "splits.json"
+    splits_path.write_text(
+        json.dumps(
+            {
+                "train": ["clip_admitted", "clip_pending"],
+                "val": ["missing_val"],
+                "test": ["missing_test"],
+            }
+        ),
+        encoding="utf-8",
+    )
+    scope_path = tmp_path / "scope.json"
+    _write_scope(
+        scope_path,
+        admitted=["clip_admitted"],
+        pending=["clip_pending"],
+    )
+    output_path = tmp_path / "calibration.json"
+
+    asset = build_loss_scale_calibration(
+        data_root=data_root,
+        splits_path=splits_path,
+        scope_path=scope_path,
+        spans=[1, 2],  # TEST ONLY，不是生产跨度配置
+        quantiles=[0.9, 0.95, 0.99],  # TEST ONLY，不是生产冻结值
+        endpoint_scale_floor=0.01,  # TEST ONLY，不是生产下限
+        activity_reference_floor=0.02,  # TEST ONLY，不是生产下限
+        provisional_quantile=0.95,  # TEST ONLY，仅验证暂定标记
+    )
+    write_loss_scale_calibration(output_path, asset)
+    loaded = load_loss_scale_calibration(output_path)
+
+    assert loaded.payload["schema_version"] == CALIBRATION_SCHEMA_VERSION
+    assert loaded.payload["scope"]["split"] == "train"
+    assert loaded.payload["scope"]["admission_version"] == "TEST ONLY admission-v1"
+    assert loaded.payload["scope"]["non_admitted_clips"] == [
+        {
+            "clip_id": "clip_pending",
+            "status": "pending",
+            "reason": "fixture pending",
+        }
+    ]
+    assert loaded.payload["coverage"] == {
+        "scope_status": "partial_evidence",
+        "raw_train_clip_count": 2,
+        "admitted_clip_count": 1,
+        "calibrated_clip_count": 1,
+        "pending_clip_count": 1,
+        "excluded_clip_count": 0,
+        "admitted_coverage_ratio": 1.0,
+        "is_complete": False,
+        "pending_clip_ids": ["clip_pending"],
+        "excluded_clip_ids": [],
+    }
+    assert loaded.payload["quantiles"] == {
+        "candidates": [0.9, 0.95, 0.99],
+        "provisional_selected": 0.95,
+        "provisional_status": "P95_tentative_not_experimentally_optimal",
+        "comparison_candidates": [0.9, 0.99],
+    }
+    channel = "browDownLeft"
+    assert loaded.payload["channels"] == [
+        name for name in BLENDSHAPE_NAMES if name != "_neutral"
+    ]
+    span_one = loaded.payload["statistics"]["endpoint_change"][channel]["1"]
+    assert span_one["valid_pair_count"] == 2
+    assert span_one["invalid_pair_count"] == 1
+    assert span_one["excluded_reason_counts"] == {"unknown_endpoint": 1}
+    assert span_one["quantiles"] == {
+        "0.9": pytest.approx(0.1),
+        "0.95": pytest.approx(0.1),
+        "0.99": pytest.approx(0.1),
+    }
+    span_two = loaded.payload["statistics"]["endpoint_change"][channel]["2"]
+    assert span_two["valid_pair_count"] == 1
+    assert span_two["invalid_pair_count"] == 1
+    assert span_two["quantiles"] == {
+        "0.9": pytest.approx(0.2),
+        "0.95": pytest.approx(0.2),
+        "0.99": pytest.approx(0.2),
+    }
+
+    activity_span_one = loaded.payload["statistics"]["activity_reference"][channel]["1"]
+    assert activity_span_one["valid_pair_count"] == 2
+    assert activity_span_one["quantiles"] == {
+        "0.9": pytest.approx(0.1),
+        "0.95": pytest.approx(0.1),
+        "0.99": pytest.approx(0.1),
+    }
+    assert loaded.payload["floors"] == {
+        "endpoint_change_scale": {
+            "value": 0.01,
+            "status": "explicit_value_not_frozen",
+        },
+        "activity_reference": {
+            "value": 0.02,
+            "status": "explicit_value_not_frozen",
+        },
+    }
+
+
+def test_build_rejects_pending_asset_rewritten_as_complete(tmp_path: Path) -> None:
+    """手工篡改 coverage 不能把 admitted 子集升级为完整真实标定。"""
+    data_root = tmp_path / "data"
+    _write_clip(
+        data_root,
+        "clip_admitted",
+        channel_one=[0.0, 0.1],
+        statuses=[EvidenceStatus.RELIABLE, EvidenceStatus.RELIABLE],
+    )
+    splits_path = tmp_path / "splits.json"
+    splits_path.write_text(
+        json.dumps(
+            {
+                "train": ["clip_admitted", "clip_pending"],
+                "val": [],
+                "test": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    scope_path = tmp_path / "scope.json"
+    _write_scope(
+        scope_path,
+        admitted=["clip_admitted"],
+        pending=["clip_pending"],
+    )
+    asset = build_loss_scale_calibration(
+        data_root=data_root,
+        splits_path=splits_path,
+        scope_path=scope_path,
+        spans=[1],
+        quantiles=[0.9, 0.95, 0.99],
+        endpoint_scale_floor=0.01,  # TEST ONLY
+        activity_reference_floor=0.02,  # TEST ONLY
+        provisional_quantile=0.95,
+    )
+    asset.payload["coverage"]["scope_status"] = "complete"
+    asset.payload["coverage"]["is_complete"] = True
+    with pytest.raises(ValueError, match="partial evidence|覆盖|complete"):
+        write_loss_scale_calibration(tmp_path / "tampered-signed.json", asset)
+    output_path = tmp_path / "tampered.json"
+    output_path.write_text(json.dumps(asset.payload), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="指纹|partial|complete"):
+        load_loss_scale_calibration(output_path)
+
+
+def test_configs_keep_real_calibration_inputs_and_parameters_pending() -> None:
+    """Hydra 默认配置不得把合成值、P95 或下限声明为已冻结生产参数。"""
+    training = OmegaConf.load(Path("configs/training/default.yaml"))
+    calibration = OmegaConf.load(
+        Path("configs/training/loss_calibration.yaml")
+    ).calibration
+
+    assert training.loss_calibration == {
+        "enabled": False,
+        "asset_path": None,
+        "splits_file": None,
+        "spans": [],
+        "quantile": 0.95,
+        "allow_partial_evidence": False,
+    }
+    assert calibration.data_root is None
+    assert calibration.scope_file is None
+    assert calibration.output_file is None
+    assert calibration.spans == []
+    assert calibration.quantiles == [0.9, 0.95, 0.99]
+    assert calibration.provisional_quantile == 0.95
+    assert calibration.provisional_status == ("tentative_not_experimentally_optimal")
+    assert calibration.endpoint_scale_floor is None
+    assert calibration.activity_reference_floor is None
+
+
+def test_hydra_cli_builds_and_validates_asset(tmp_path: Path) -> None:
+    """真实 CLI 入口消费 Hydra 配置，产出可通过结构校验的资产。"""
+    data_root = tmp_path / "data"
+    _write_clip(
+        data_root,
+        "clip_cli",
+        channel_one=[0.0, 0.1, 0.2],
+        statuses=[
+            EvidenceStatus.RELIABLE,
+            EvidenceStatus.RELIABLE,
+            EvidenceStatus.RELIABLE,
+        ],
+    )
+    splits_path = tmp_path / "splits.json"
+    splits_path.write_text(
+        json.dumps({"train": ["clip_cli"], "val": [], "test": []}),
+        encoding="utf-8",
+    )
+    scope_path = tmp_path / "scope.json"
+    _write_scope(scope_path, admitted=["clip_cli"], pending=[])
+    output_path = tmp_path / "calibration.json"
+
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "scripts/make_loss_calibration.py",
+            f"calibration.data_root={data_root}",
+            f"calibration.splits_file={splits_path}",
+            f"calibration.scope_file={scope_path}",
+            f"calibration.output_file={output_path}",
+            "calibration.spans=[1,2]",
+            "calibration.endpoint_scale_floor=0.01",
+            "calibration.activity_reference_floor=0.02",
+        ],
+        cwd=Path.cwd(),
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    loaded = load_loss_scale_calibration(output_path)
+    assert loaded.payload["coverage"]["scope_status"] == "complete"
+    assert loaded.payload["spans"] == [1, 2]
+
+
+def test_writer_refuses_to_overwrite_historical_asset(tmp_path: Path) -> None:
+    """标定工具默认不得覆盖已有历史资产。"""
+    data_root = tmp_path / "data"
+    _write_clip(
+        data_root,
+        "clip_history",
+        channel_one=[0.0, 0.1],
+        statuses=[EvidenceStatus.RELIABLE, EvidenceStatus.RELIABLE],
+    )
+    splits_path = tmp_path / "splits.json"
+    splits_path.write_text(
+        json.dumps({"train": ["clip_history"], "val": [], "test": []}),
+        encoding="utf-8",
+    )
+    scope_path = tmp_path / "scope.json"
+    _write_scope(scope_path, admitted=["clip_history"], pending=[])
+    asset = build_loss_scale_calibration(
+        data_root=data_root,
+        splits_path=splits_path,
+        scope_path=scope_path,
+        spans=[1],
+        quantiles=[0.9, 0.95, 0.99],
+        endpoint_scale_floor=0.01,  # TEST ONLY
+        activity_reference_floor=0.02,  # TEST ONLY
+        provisional_quantile=0.95,
+    )
+    output_path = tmp_path / "calibration.json"
+    write_loss_scale_calibration(output_path, asset)
+    original = output_path.read_bytes()
+
+    with pytest.raises(FileExistsError, match="拒绝覆盖"):
+        write_loss_scale_calibration(output_path, asset)
+    assert output_path.read_bytes() == original
+
+
+def test_training_loss_consumes_loaded_fixed_endpoint_scales(tmp_path: Path) -> None:
+    """已加载资产按 channel×span 固定尺度归一化；旧调用不传资产时行为不变。"""
+    data_root = tmp_path / "data"
+    _write_clip(
+        data_root,
+        "clip_loss",
+        channel_one=[0.0, 0.1, 0.2],
+        statuses=[
+            EvidenceStatus.RELIABLE,
+            EvidenceStatus.RELIABLE,
+            EvidenceStatus.RELIABLE,
+        ],
+    )
+    splits_path = tmp_path / "splits.json"
+    splits_path.write_text(
+        json.dumps({"train": ["clip_loss"], "val": [], "test": []}),
+        encoding="utf-8",
+    )
+    scope_path = tmp_path / "scope.json"
+    _write_scope(scope_path, admitted=["clip_loss"], pending=[])
+    asset_path = tmp_path / "calibration.json"
+    asset = build_loss_scale_calibration(
+        data_root=data_root,
+        splits_path=splits_path,
+        scope_path=scope_path,
+        spans=[1],
+        quantiles=[0.9, 0.95, 0.99],
+        endpoint_scale_floor=0.01,  # TEST ONLY
+        activity_reference_floor=0.02,  # TEST ONLY
+        provisional_quantile=0.95,
+    )
+    write_loss_scale_calibration(asset_path, asset)
+    loaded = load_loss_scale_calibration(asset_path)
+
+    target = np.load(data_root / "clip_loss" / "clip_loss_blendshape.npy")
+    predicted = target.copy()
+    predicted[1, 1] = 0.2
+    losses = vqvae_loss(
+        {
+            "reconstructed": torch.from_numpy(predicted[None]),
+            "commitment_loss": torch.tensor(0.0),
+        },
+        torch.from_numpy(target[None]),
+        OmegaConf.create({"l1": 0.0, "velocity": 1.0, "commitment": 0.0}),
+        valid_frames=torch.tensor([3]),
+        direct_frame_mask=torch.ones(1, 3, dtype=torch.bool),
+        change_endpoint_weights=torch.ones(1, 3),
+        scale_calibration=loaded,
+        scale_quantile="0.95",
+    )
+
+    # browDownLeft 两个 pair 均产生归一化误差 1；先对两个 pair 求均值，
+    # 再在 51 个动作通道上平均，因此为 1/51。下限 0.01 仅保护零尺度通道。
+    assert losses["velocity"].item() == pytest.approx(1.0 / 51.0)
+
+
+def test_training_configuration_rejects_changed_admitted_source(
+    tmp_path: Path,
+) -> None:
+    """训练配置即使显式关闭诊断校验，也必须校验 admitted 源文件 SHA。"""
+    data_root = tmp_path / "data"
+    _write_clip(
+        data_root,
+        "clip_changed",
+        channel_one=[0.0, 0.1, 0.2],
+        statuses=[
+            EvidenceStatus.RELIABLE,
+            EvidenceStatus.RELIABLE,
+            EvidenceStatus.RELIABLE,
+        ],
+    )
+    splits_path = tmp_path / "splits.json"
+    splits_path.write_text(
+        json.dumps({"train": ["clip_changed"], "val": [], "test": []}),
+        encoding="utf-8",
+    )
+    scope_path = tmp_path / "scope.json"
+    _write_scope(scope_path, admitted=["clip_changed"], pending=[])
+    asset_path = tmp_path / "calibration.json"
+    asset = build_loss_scale_calibration(
+        data_root=data_root,
+        splits_path=splits_path,
+        scope_path=scope_path,
+        spans=[1],
+        quantiles=[0.9, 0.95, 0.99],
+        endpoint_scale_floor=0.01,  # TEST ONLY
+        activity_reference_floor=0.02,  # TEST ONLY
+        provisional_quantile=0.95,
+    )
+    write_loss_scale_calibration(asset_path, asset)
+
+    changed = np.load(data_root / "clip_changed" / "clip_changed_blendshape.npy")
+    changed[0, 1] = 0.5
+    np.save(data_root / "clip_changed" / "clip_changed_blendshape.npy", changed)
+
+    with pytest.raises(ValueError, match="源数据指纹"):
+        load_configured_loss_scale_calibration(
+            OmegaConf.create(
+                {
+                    "enabled": True,
+                    "asset_path": str(asset_path),
+                    "splits_file": str(splits_path),
+                    "spans": [1],
+                    "quantile": 0.95,
+                    "allow_partial_evidence": False,
+                    "verify_sources": False,
+                }
+            ),
+            data_root=data_root,
+        )
+
+
+def test_training_configuration_rejects_tampered_source_summary_fingerprint(
+    tmp_path: Path,
+) -> None:
+    """训练配置即使显式关闭诊断校验，也必须校验源数据汇总指纹。"""
+    data_root = tmp_path / "data"
+    _write_clip(
+        data_root,
+        "clip_summary",
+        channel_one=[0.0, 0.1],
+        statuses=[EvidenceStatus.RELIABLE, EvidenceStatus.RELIABLE],
+    )
+    splits_path = tmp_path / "splits.json"
+    splits_path.write_text(
+        json.dumps({"train": ["clip_summary"], "val": [], "test": []}),
+        encoding="utf-8",
+    )
+    scope_path = tmp_path / "scope.json"
+    _write_scope(scope_path, admitted=["clip_summary"], pending=[])
+    asset_path = tmp_path / "summary-calibration.json"
+    asset = build_loss_scale_calibration(
+        data_root=data_root,
+        splits_path=splits_path,
+        scope_path=scope_path,
+        spans=[1],
+        quantiles=[0.9, 0.95, 0.99],
+        endpoint_scale_floor=0.01,  # TEST ONLY
+        activity_reference_floor=0.02,  # TEST ONLY
+        provisional_quantile=0.95,
+    )
+    write_loss_scale_calibration(asset_path, asset)
+    payload = json.loads(asset_path.read_text(encoding="utf-8"))
+    payload["source_fingerprint"] = "0" * 64
+    _rewrite_asset_with_fresh_fingerprint(asset_path, payload)
+
+    with pytest.raises(ValueError, match="汇总指纹"):
+        load_configured_loss_scale_calibration(
+            {
+                "enabled": True,
+                "asset_path": str(asset_path),
+                "splits_file": str(splits_path),
+                "spans": [1],
+                "quantile": 0.95,
+                "allow_partial_evidence": False,
+                "verify_sources": False,
+            },
+            data_root=data_root,
+        )
+
+
+def test_unknown_rule_version_is_rejected_after_fingerprint_recompute(
+    tmp_path: Path,
+) -> None:
+    """schema 正确但未知 rule_version 的已重签资产仍必须拒绝。"""
+    data_root = tmp_path / "data"
+    _write_clip(
+        data_root,
+        "clip_rule",
+        channel_one=[0.0, 0.1],
+        statuses=[EvidenceStatus.RELIABLE, EvidenceStatus.RELIABLE],
+    )
+    splits_path = tmp_path / "splits.json"
+    splits_path.write_text(
+        json.dumps({"train": ["clip_rule"], "val": [], "test": []}),
+        encoding="utf-8",
+    )
+    scope_path = tmp_path / "scope.json"
+    _write_scope(scope_path, admitted=["clip_rule"], pending=[])
+    asset_path = tmp_path / "rule-calibration.json"
+    asset = build_loss_scale_calibration(
+        data_root=data_root,
+        splits_path=splits_path,
+        scope_path=scope_path,
+        spans=[1],
+        quantiles=[0.9, 0.95, 0.99],
+        endpoint_scale_floor=0.01,  # TEST ONLY
+        activity_reference_floor=0.02,  # TEST ONLY
+        provisional_quantile=0.95,
+    )
+    write_loss_scale_calibration(asset_path, asset)
+    payload = json.loads(asset_path.read_text(encoding="utf-8"))
+    payload["rule_version"] = "unknown-rule/v999"
+    _rewrite_asset_with_fresh_fingerprint(asset_path, payload)
+
+    with pytest.raises(ValueError, match="rule_version"):
+        load_loss_scale_calibration(asset_path)
+
+
+def test_empty_pair_asset_and_loss_are_stable_and_explicit(tmp_path: Path) -> None:
+    """资产记录空 pair，loss 在无跨度的窗口返回有限零而不是广播或 NaN。"""
+    data_root = tmp_path / "data"
+    _write_clip(
+        data_root,
+        "clip_empty",
+        channel_one=[0.0],
+        statuses=[EvidenceStatus.RELIABLE],
+    )
+    splits_path = tmp_path / "splits.json"
+    splits_path.write_text(
+        json.dumps({"train": ["clip_empty"], "val": [], "test": []}),
+        encoding="utf-8",
+    )
+    scope_path = tmp_path / "scope.json"
+    _write_scope(scope_path, admitted=["clip_empty"], pending=[])
+    asset_path = tmp_path / "empty-calibration.json"
+    asset = build_loss_scale_calibration(
+        data_root=data_root,
+        splits_path=splits_path,
+        scope_path=scope_path,
+        spans=[1],
+        quantiles=[0.9, 0.95, 0.99],
+        endpoint_scale_floor=0.01,  # TEST ONLY
+        activity_reference_floor=0.02,  # TEST ONLY
+        provisional_quantile=0.95,
+    )
+    write_loss_scale_calibration(asset_path, asset)
+    loaded = load_loss_scale_calibration(asset_path)
+    record = loaded.payload["statistics"]["endpoint_change"]["browDownLeft"]["1"]
+    assert record["valid_pair_count"] == 0
+    assert record["invalid_pair_count"] == 0
+    assert record["quantiles"] == {"0.9": None, "0.95": None, "0.99": None}
+
+    target = np.load(data_root / "clip_empty" / "clip_empty_blendshape.npy")
+    losses = vqvae_loss(
+        {
+            "reconstructed": torch.from_numpy(target[None]),
+            "commitment_loss": torch.tensor(0.0),
+        },
+        torch.from_numpy(target[None]),
+        OmegaConf.create({"l1": 0.0, "velocity": 1.0, "commitment": 0.0}),
+        valid_frames=torch.tensor([1]),
+        direct_frame_mask=torch.ones(1, 1, dtype=torch.bool),
+        change_endpoint_weights=torch.ones(1, 1),
+        scale_calibration=loaded,
+        scale_quantile="0.95",
+    )
+    assert losses["velocity"].item() == 0.0
+    assert torch.isfinite(losses["velocity"]).all()
+
+
+def test_incompatible_scope_version_fails_before_reading_blendshape(
+    tmp_path: Path,
+) -> None:
+    """scope schema 版本不符时明确失败，不能从错误准入来源生成资产。"""
+    splits_path = tmp_path / "splits.json"
+    splits_path.write_text(
+        json.dumps({"train": ["not_read"], "val": [], "test": []}),
+        encoding="utf-8",
+    )
+    scope_path = tmp_path / "scope.json"
+    scope_path.write_text(
+        json.dumps(
+            {
+                "schema_version": "loss-calibration-scope/unsupported",
+                "admission_version": "TEST ONLY",
+                "split": "train",
+                "clips": {
+                    "not_read": {
+                        "status": "admitted",
+                        "reason": "fixture",
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="scope schema_version"):
+        build_loss_scale_calibration(
+            data_root=tmp_path / "does-not-exist",
+            splits_path=splits_path,
+            scope_path=scope_path,
+            spans=[1],
+            quantiles=[0.9, 0.95, 0.99],
+            endpoint_scale_floor=None,
+            activity_reference_floor=None,
+            provisional_quantile=0.95,
+        )
+
+
+def test_partial_asset_requires_explicit_training_opt_in(tmp_path: Path) -> None:
+    """pending 资产默认拒绝进入训练，显式 TEST ONLY opt-in 后才可消费。"""
+    data_root = tmp_path / "data"
+    _write_clip(
+        data_root,
+        "clip_ready",
+        channel_one=[0.0, 0.1],
+        statuses=[EvidenceStatus.RELIABLE, EvidenceStatus.RELIABLE],
+    )
+    splits_path = tmp_path / "splits.json"
+    splits_path.write_text(
+        json.dumps(
+            {
+                "train": ["clip_ready", "clip_pending"],
+                "val": [],
+                "test": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    scope_path = tmp_path / "scope.json"
+    _write_scope(
+        scope_path,
+        admitted=["clip_ready"],
+        pending=["clip_pending"],
+    )
+    asset_path = tmp_path / "partial-calibration.json"
+    asset = build_loss_scale_calibration(
+        data_root=data_root,
+        splits_path=splits_path,
+        scope_path=scope_path,
+        spans=[1],
+        quantiles=[0.9, 0.95, 0.99],
+        endpoint_scale_floor=0.01,  # TEST ONLY
+        activity_reference_floor=0.02,  # TEST ONLY
+        provisional_quantile=0.95,
+    )
+    write_loss_scale_calibration(asset_path, asset)
+    settings = {
+        "enabled": True,
+        "asset_path": str(asset_path),
+        "splits_file": str(splits_path),
+        "spans": [1],
+        "quantile": 0.95,
+        "allow_partial_evidence": False,
+        "verify_sources": True,
+    }
+
+    with pytest.raises(ValueError, match="partial evidence"):
+        load_configured_loss_scale_calibration(settings, data_root=data_root)
+
+    settings["allow_partial_evidence"] = True
+    loaded = load_configured_loss_scale_calibration(settings, data_root=data_root)
+    assert loaded is not None
+    assert loaded.payload["coverage"]["scope_status"] == "partial_evidence"
+    assert loaded.payload["coverage"]["pending_clip_ids"] == ["clip_pending"]
+    assert loaded.payload["coverage"]["raw_train_clip_count"] == 2
+    assert loaded.payload["coverage"]["admitted_clip_count"] == 1
+    assert loaded.payload["coverage"]["calibrated_clip_count"] == 1
+    assert loaded.payload["coverage"]["admitted_coverage_ratio"] == 1.0
+    assert loaded.payload["coverage"]["is_complete"] is False
+
+
+def test_excluded_train_clips_do_not_block_full_admitted_coverage(
+    tmp_path: Path,
+) -> None:
+    """冻结准入理由排除的片段不属于合格集，不阻止 admitted 全覆盖声明。"""
+    data_root = tmp_path / "data"
+    for clip_id in ("clip_admitted_a", "clip_admitted_b"):
+        _write_clip(
+            data_root,
+            clip_id,
+            channel_one=[0.0, 0.1],
+            statuses=[EvidenceStatus.RELIABLE, EvidenceStatus.RELIABLE],
+        )
+    splits_path = tmp_path / "splits.json"
+    splits_path.write_text(
+        json.dumps(
+            {
+                "train": [
+                    "clip_admitted_a",
+                    "clip_admitted_b",
+                    "clip_excluded",
+                ],
+                "val": [],
+                "test": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    scope_path = tmp_path / "scope.json"
+    _write_scope(
+        scope_path,
+        admitted=["clip_admitted_a", "clip_admitted_b"],
+        pending=[],
+        excluded=["clip_excluded"],
+    )
+    asset_path = tmp_path / "complete-admitted.json"
+    asset = build_loss_scale_calibration(
+        data_root=data_root,
+        splits_path=splits_path,
+        scope_path=scope_path,
+        spans=[1],
+        quantiles=[0.9, 0.95, 0.99],
+        endpoint_scale_floor=0.01,  # TEST ONLY
+        activity_reference_floor=0.02,  # TEST ONLY
+        provisional_quantile=0.95,
+    )
+    write_loss_scale_calibration(asset_path, asset)
+    loaded = load_loss_scale_calibration(asset_path)
+
+    assert loaded.payload["coverage"] == {
+        "scope_status": "complete",
+        "raw_train_clip_count": 3,
+        "admitted_clip_count": 2,
+        "calibrated_clip_count": 2,
+        "pending_clip_count": 0,
+        "excluded_clip_count": 1,
+        "admitted_coverage_ratio": 1.0,
+        "is_complete": True,
+        "pending_clip_ids": [],
+        "excluded_clip_ids": ["clip_excluded"],
+    }
+
+
+def test_unmeasured_admitted_clip_blocks_complete_declaration(tmp_path: Path) -> None:
+    """即使没有 pending，admitted 的实际标定覆盖不足也不能标记 complete。"""
+    data_root = tmp_path / "data"
+    clip_ids = ["clip_measured_a", "clip_measured_b"]
+    for clip_id in clip_ids:
+        _write_clip(
+            data_root,
+            clip_id,
+            channel_one=[0.0, 0.1],
+            statuses=[EvidenceStatus.RELIABLE, EvidenceStatus.RELIABLE],
+        )
+    splits_path = tmp_path / "splits.json"
+    splits_path.write_text(
+        json.dumps({"train": clip_ids, "val": [], "test": []}),
+        encoding="utf-8",
+    )
+    scope_path = tmp_path / "scope.json"
+    _write_scope(scope_path, admitted=clip_ids, pending=[])
+    asset = build_loss_scale_calibration(
+        data_root=data_root,
+        splits_path=splits_path,
+        scope_path=scope_path,
+        spans=[1],
+        quantiles=[0.9, 0.95, 0.99],
+        endpoint_scale_floor=0.01,  # TEST ONLY
+        activity_reference_floor=0.02,  # TEST ONLY
+        provisional_quantile=0.95,
+    )
+    asset.payload["coverage"]["calibrated_clip_count"] = 1
+    asset.payload["coverage"]["admitted_coverage_ratio"] = 0.5
+
+    with pytest.raises(ValueError, match="partial evidence|覆盖|complete"):
+        write_loss_scale_calibration(tmp_path / "incomplete.json", asset)
+
+
+def test_pair_statistics_are_equal_weighted_across_clips_and_include_static(
+    tmp_path: Path,
+) -> None:
+    """片段长度不同仍逐 pair 等权，静止通道的零增量也计入有效 pair。"""
+    data_root = tmp_path / "data"
+    _write_clip(
+        data_root,
+        "clip_short",
+        channel_one=[0.0, 0.05],
+        statuses=[EvidenceStatus.RELIABLE, EvidenceStatus.RELIABLE],
+    )
+    _write_clip(
+        data_root,
+        "clip_long",
+        channel_one=[0.0, 0.1, 0.2, 0.3, 0.4],
+        statuses=[EvidenceStatus.RELIABLE] * 5,
+    )
+    splits_path = tmp_path / "splits.json"
+    splits_path.write_text(
+        json.dumps(
+            {
+                "train": ["clip_short", "clip_long"],
+                "val": [],
+                "test": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    scope_path = tmp_path / "scope.json"
+    _write_scope(
+        scope_path,
+        admitted=["clip_short", "clip_long"],
+        pending=[],
+    )
+    asset = build_loss_scale_calibration(
+        data_root=data_root,
+        splits_path=splits_path,
+        scope_path=scope_path,
+        spans=[1],
+        quantiles=[0.9, 0.95, 0.99],
+        endpoint_scale_floor=0.01,  # TEST ONLY
+        activity_reference_floor=0.02,  # TEST ONLY
+        provisional_quantile=0.95,
+    )
+
+    endpoint = asset.payload["statistics"]["endpoint_change"]["browDownLeft"]["1"]
+    assert endpoint["valid_pair_count"] == 5
+    assert endpoint["quantiles"]["0.95"] == pytest.approx(0.1)
+    static = asset.payload["statistics"]["endpoint_change"]["browDownRight"]["1"]
+    assert static["valid_pair_count"] == 5
+    assert static["quantiles"] == {"0.9": 0.0, "0.95": 0.0, "0.99": 0.0}
+    assert asset.endpoint_scale("browDownRight", 1, "0.95") == pytest.approx(0.01)
+    assert asset.activity_reference("browDownRight", 1, "0.95") == pytest.approx(0.02)
+
+
+def test_training_consumption_rejects_unprotected_zero_endpoint_scale(
+    tmp_path: Path,
+) -> None:
+    """多数近零通道不能在没有显式端点下限时进入训练。"""
+    data_root = tmp_path / "data"
+    _write_clip(
+        data_root,
+        "clip_zero_scale",
+        channel_one=[0.0, 0.1],
+        statuses=[EvidenceStatus.RELIABLE, EvidenceStatus.RELIABLE],
+    )
+    splits_path = tmp_path / "splits.json"
+    splits_path.write_text(
+        json.dumps({"train": ["clip_zero_scale"], "val": [], "test": []}),
+        encoding="utf-8",
+    )
+    scope_path = tmp_path / "scope.json"
+    _write_scope(scope_path, admitted=["clip_zero_scale"], pending=[])
+    asset_path = tmp_path / "unprotected-calibration.json"
+    asset = build_loss_scale_calibration(
+        data_root=data_root,
+        splits_path=splits_path,
+        scope_path=scope_path,
+        spans=[1],
+        quantiles=[0.9, 0.95, 0.99],
+        endpoint_scale_floor=None,
+        activity_reference_floor=None,
+        provisional_quantile=0.95,
+    )
+    write_loss_scale_calibration(asset_path, asset)
+
+    with pytest.raises(ValueError, match="endpoint_scale_floor"):
+        load_configured_loss_scale_calibration(
+            {
+                "enabled": True,
+                "asset_path": str(asset_path),
+                "splits_file": str(splits_path),
+                "spans": [1],
+                "quantile": 0.95,
+                "allow_partial_evidence": False,
+                "verify_sources": True,
+            },
+            data_root=data_root,
+        )
+
+
+def test_edge_copy_endpoints_are_recorded_as_ineligible_pairs(
+    tmp_path: Path,
+) -> None:
+    """边缘复制补帧不冒充原片段真值，也不产生有效标定 pair。"""
+    data_root = tmp_path / "data"
+    _write_clip(
+        data_root,
+        "clip_edge",
+        channel_one=[0.0, 0.1, 0.2],
+        statuses=[
+            EvidenceStatus.RELIABLE,
+            EvidenceStatus.EDGE_COPY,
+            EvidenceStatus.RELIABLE,
+        ],
+    )
+    splits_path = tmp_path / "splits.json"
+    splits_path.write_text(
+        json.dumps({"train": ["clip_edge"], "val": [], "test": []}),
+        encoding="utf-8",
+    )
+    scope_path = tmp_path / "scope.json"
+    _write_scope(scope_path, admitted=["clip_edge"], pending=[])
+    asset = build_loss_scale_calibration(
+        data_root=data_root,
+        splits_path=splits_path,
+        scope_path=scope_path,
+        spans=[1],
+        quantiles=[0.9, 0.95, 0.99],
+        endpoint_scale_floor=0.01,  # TEST ONLY
+        activity_reference_floor=0.02,  # TEST ONLY
+        provisional_quantile=0.95,
+    )
+
+    record = asset.payload["statistics"]["endpoint_change"]["browDownLeft"]["1"]
+    assert record["valid_pair_count"] == 0
+    assert record["invalid_pair_count"] == 2
+    assert record["excluded_reason_counts"] == {"edge_copy_endpoint": 2}

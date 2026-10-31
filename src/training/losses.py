@@ -13,8 +13,9 @@ import torch
 import torch.nn.functional as F
 from omegaconf import DictConfig
 
-from src.blendshape import action_channel_indices
+from src.blendshape import ACTION_CHANNEL_NAMES, action_channel_indices
 from src.models.vq_vae import VQVAE
+from src.training.loss_scale_calibration import LossScaleCalibration
 
 
 def _frame_diff(x: torch.Tensor) -> torch.Tensor:
@@ -31,6 +32,8 @@ def vqvae_loss(
     channel_names: Sequence[str] | None = None,
     direct_frame_mask: torch.Tensor | None = None,
     change_endpoint_weights: torch.Tensor | None = None,
+    scale_calibration: LossScaleCalibration | None = None,
+    scale_quantile: str = "0.95",
 ) -> dict[str, torch.Tensor]:
     """VQ-VAE 阶段 1 损失（T-4：velocity 用 L1）。
 
@@ -45,6 +48,9 @@ def vqvae_loss(
         change_endpoint_weights: 可选变化端点权重 (B, T)。相邻 pair 使用
             ``min(w[t], w[t+1])``；零权端点不参与，插值端点的有限非零权重由
             Dataset 证据配置显式提供。
+        scale_calibration: 可选的版本化训练尺度资产。提供时只对既有相邻
+            ``span=1`` 变化项使用固定 channel×span 尺度；缺省保持历史行为。
+        scale_quantile: 资产分位数键；只接受资产显式列出的候选。
     Returns:
         {"total", "l1", "velocity", "commitment"}，各分量已乘权重；
         ``_neutral`` 不参与 l1 与 velocity。
@@ -94,10 +100,27 @@ def vqvae_loss(
         endpoint_weights = endpoint_weights * valid_mask.to(dtype=recon.dtype)
         pair_weights = torch.minimum(endpoint_weights[:, 1:], endpoint_weights[:, :-1])
 
-    velocity = (
-        (_frame_diff(recon_action) - _frame_diff(target_action)).abs()
-        * pair_weights.unsqueeze(-1)
-    ).sum() / (pair_weights.sum().clamp(min=1e-8) * len(indices))
+    change_error = (_frame_diff(recon_action) - _frame_diff(target_action)).abs()
+    if scale_calibration is not None and bool((pair_weights > 0).any()):
+        action_names = (
+            ACTION_CHANNEL_NAMES
+            if channel_names is None
+            else tuple(name for name in channel_names if name != "_neutral")
+        )
+        scales = torch.tensor(
+            [
+                scale_calibration.endpoint_scale(name, 1, scale_quantile)
+                for name in action_names
+            ],
+            device=change_error.device,
+            dtype=change_error.dtype,
+        )
+        if scales.shape != (len(action_names),):
+            raise ValueError("标定尺度数量与动作通道不一致")
+        change_error = change_error / scales
+    velocity = (change_error * pair_weights.unsqueeze(-1)).sum() / (
+        pair_weights.sum().clamp(min=1e-8) * len(indices)
+    )
     commitment = out["commitment_loss"]
 
     l1_w = weights.l1 * l1

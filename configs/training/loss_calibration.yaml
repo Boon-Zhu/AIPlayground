@@ -1,0 +1,18 @@
+# 训练尺度标定工具（loss-design 04）。
+# 真实数据路径、跨度和下限必须在对应实验启动前显式冻结；本文件只声明
+# P95 为暂定采用、P90/P99 为对照，不提供任何生产数值或数据路径。
+calibration:
+  data_root: null
+  splits_file: null
+  scope_file: null
+  output_file: null
+  spans: []
+  quantiles: [0.9, 0.95, 0.99]
+  provisional_quantile: 0.95
+  provisional_status: tentative_not_experimentally_optimal
+  endpoint_scale_floor: null
+  activity_reference_floor: null
+
+hydra:
+  job:
+    chdir: false

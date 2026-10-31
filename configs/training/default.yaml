@@ -38,6 +38,16 @@ loss_weights:
   velocity: 10.0
   commitment: 0.25
 
+# 阶段 1 训练尺度标定资产消费（loss-design 04）。默认关闭；只有显式冻结的
+# 资产、split、跨度和分位数才能进入训练。
+loss_calibration:
+  enabled: false
+  asset_path: null
+  splits_file: null
+  spans: []
+  quantile: 0.95
+  allow_partial_evidence: false
+
 # 阶段 2：Transformer 训练（第四批新增，T-6 默认沿用阶段 1 值）
 transformer:
   epochs: 100
