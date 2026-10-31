@@ -229,10 +229,16 @@ class TestRun:
             run(cfg)
 
     def test_run_consumes_complete_loss_calibration_asset(self, tmp_path: Path) -> None:
-        """启用资产后真实阶段 1 入口训练成功，并在 checkpoint 记录资产来源。"""
+        """真实入口共同消费资产、多跨度选择和 02 逐帧证据。"""
         data_root = tmp_path / "data"
         data_root.mkdir()
         clip_ids = ["clip_cal_a", "clip_cal_b"]
+        evidence_statuses = [
+            EvidenceStatus.EDGE_COPY,
+            *([EvidenceStatus.INTERPOLATED] * 3),
+            *([EvidenceStatus.RELIABLE] * 85),
+            EvidenceStatus.UNKNOWN,
+        ]
         for clip_index, clip_id in enumerate(clip_ids):
             clip_dir = data_root / clip_id
             clip_dir.mkdir()
@@ -247,9 +253,12 @@ class TestRun:
             np.save(path, values)
             write_blendshape_evidence(
                 path,
-                statuses=[EvidenceStatus.RELIABLE] * 90,
-                reasons=["ok"] * 90,
-                metadata={"fixture": "TEST ONLY complete calibration"},
+                statuses=evidence_statuses,
+                reasons=[
+                    "ok" if status == EvidenceStatus.RELIABLE else status.value
+                    for status in evidence_statuses
+                ],
+                metadata={"fixture": "TEST ONLY calibration and evidence chain"},
             )
         splits_path = tmp_path / "splits.json"
         splits_path.write_text(
@@ -285,6 +294,13 @@ class TestRun:
         write_loss_scale_calibration(asset_path, asset)
         cfg = _make_cfg(tmp_path, synthetic=False)
         cfg.training.data_dir = str(data_root)
+        cfg.data.missing_evidence = {
+            "enabled": True,
+            "interpolated_endpoint_weight": 0.4,  # TEST ONLY
+            "pair_weight_floor": 0.1,  # TEST ONLY
+            "long_gap_frames": None,
+            "unknown_policy": "mask",
+        }
         cfg.training.loss_calibration = {
             "enabled": True,
             "asset_path": str(asset_path),
@@ -321,9 +337,10 @@ class TestRun:
             "span_weights": {1: 0.2, 2: 0.3, 4: 0.5},
             "huber_delta": None,
         }
-        assert state["loss_calibration"]["change_supervision"] == state[
-            "stage1_change_supervision"
-        ]
+        assert (
+            state["loss_calibration"]["change_supervision"]
+            == state["stage1_change_supervision"]
+        )
         for key in (
             "loss_multi_span_change",
             "loss_change_span_1",

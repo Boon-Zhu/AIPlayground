@@ -14,7 +14,12 @@ import torch
 from omegaconf import OmegaConf
 
 from src.blendshape import BLENDSHAPE_NAMES
-from src.data.missing_evidence import EvidenceStatus, write_blendshape_evidence
+from src.data.dataset import BlendshapeDataset, blendshape_collate
+from src.data.missing_evidence import (
+    EvidenceStatus,
+    MissingEvidenceSettings,
+    write_blendshape_evidence,
+)
 from src.training.loss_scale_calibration import (
     CALIBRATION_SCHEMA_VERSION,
     build_loss_scale_calibration,
@@ -293,6 +298,71 @@ def test_multispan_change_uses_raw_increments_with_explicit_span_weights(
     assert reconstruction.grad.abs().sum() > 0
 
 
+def test_multispan_change_keeps_short_span_when_a_long_span_exceeds_window(
+    tmp_path: Path,
+) -> None:
+    """不可用长跨度留空，不把仍有效的短跨度一起丢弃。"""
+    data_root = tmp_path / "data"
+    _write_clip(
+        data_root,
+        "clip_reference",
+        channel_one=[0.0, 0.1, 0.2, 0.3, 0.4, 0.5],
+        statuses=[EvidenceStatus.RELIABLE] * 6,
+    )
+    splits_path = tmp_path / "splits.json"
+    splits_path.write_text(
+        json.dumps({"train": ["clip_reference"], "val": [], "test": []}),
+        encoding="utf-8",
+    )
+    scope_path = tmp_path / "scope.json"
+    _write_scope(scope_path, admitted=["clip_reference"], pending=[])
+    asset_path = tmp_path / "short-span.json"
+    asset = build_loss_scale_calibration(
+        data_root=data_root,
+        splits_path=splits_path,
+        scope_path=scope_path,
+        spans=[1, 4],  # TEST ONLY
+        quantiles=[0.9, 0.95, 0.99],
+        endpoint_scale_floor=1.0,  # TEST ONLY
+        activity_reference_floor=1.0,  # TEST ONLY
+        provisional_quantile=0.95,
+    )
+    write_loss_scale_calibration(asset_path, asset)
+
+    target = torch.zeros(1, 3, 52)
+    reconstruction = torch.zeros(1, 3, 52)
+    target[0, :, 1] = torch.tensor([0.0, 0.1, 0.2])
+    reconstruction[0, :, 1] = torch.tensor([0.0, 0.2, 0.4])
+
+    losses = vqvae_loss(
+        {
+            "reconstructed": reconstruction,
+            "commitment_loss": torch.tensor(0.0),
+        },
+        target,
+        OmegaConf.create(
+            {
+                "l1": 0.0,
+                "velocity": 10.0,
+                "multi_span_change": 1.0,
+                "commitment": 0.0,
+            }
+        ),
+        valid_frames=torch.tensor([3]),
+        change_endpoint_weights=torch.ones(1, 3),
+        scale_calibration=load_loss_scale_calibration(asset_path),
+        change_objective="multi_span_directional_change",
+        change_spans=(1, 4),
+        change_span_weights={1: 0.25, 4: 0.75},
+    )
+
+    # span=1 的原始增量误差均值为 0.1；span=4 无 pair，按空集合跳过。
+    assert losses["velocity"].item() == pytest.approx(0.0)
+    assert losses["multi_span_change"].item() == pytest.approx((0.25 * 0.1) / 51)
+    assert losses["change_span_1"].item() == pytest.approx((0.25 * 0.1) / 51)
+    assert "change_span_4" not in losses
+
+
 def test_multispan_change_supports_explicit_huber_comparison(
     tmp_path: Path,
 ) -> None:
@@ -430,6 +500,107 @@ def test_multispan_change_excludes_padding_edge_neutral_and_keeps_finite_gradien
     assert torch.isfinite(prediction.grad).all()
     assert torch.count_nonzero(prediction.grad[:, 3:]) == 0
     assert torch.count_nonzero(prediction.grad[..., 0]) == 0
+
+
+def test_multispan_change_consumes_dataset_evidence_and_calibration_together(
+    tmp_path: Path,
+) -> None:
+    """Dataset 证据权重与固定 channel×span 尺度共同进入多跨度总损失。"""
+    data_root = tmp_path / "data"
+    clip_id = "clip_evidence_chain"
+    _write_clip(
+        data_root,
+        clip_id,
+        channel_one=[0.0, 0.1, 0.3, 0.6, 0.6],
+        statuses=[
+            EvidenceStatus.RELIABLE,
+            EvidenceStatus.INTERPOLATED,
+            EvidenceStatus.RELIABLE,
+            EvidenceStatus.EDGE_COPY,
+            EvidenceStatus.UNKNOWN,
+        ],
+    )
+    splits_path = tmp_path / "splits.json"
+    splits_path.write_text(
+        json.dumps({"train": [clip_id], "val": [], "test": []}),
+        encoding="utf-8",
+    )
+    scope_path = tmp_path / "scope.json"
+    _write_scope(scope_path, admitted=[clip_id], pending=[])
+    asset_path = tmp_path / "evidence-chain.json"
+    asset = build_loss_scale_calibration(
+        data_root=data_root,
+        splits_path=splits_path,
+        scope_path=scope_path,
+        spans=[1, 2],  # TEST ONLY
+        quantiles=[0.9, 0.95, 0.99],
+        endpoint_scale_floor=1.0,  # TEST ONLY
+        activity_reference_floor=1.0,  # TEST ONLY
+        provisional_quantile=0.95,
+    )
+    write_loss_scale_calibration(asset_path, asset)
+
+    blendshape_path = data_root / clip_id / f"{clip_id}_blendshape.npy"
+    dataset = BlendshapeDataset(
+        str(data_root),
+        seq_len=5,
+        stride=5,
+        files=[str(blendshape_path)],
+        return_evidence=True,
+        missing_evidence=MissingEvidenceSettings(
+            enabled=True,
+            interpolated_endpoint_weight=0.4,  # TEST ONLY
+            pair_weight_floor=0.1,  # TEST ONLY
+        ),
+    )
+    batch = blendshape_collate([dataset[0]])  # type: ignore[list-item]
+    torch.testing.assert_close(
+        batch["change_endpoint_weights"],
+        torch.tensor([[1.0, 0.4, 1.0, 0.0, 0.0]]),
+    )
+
+    target = batch["blendshape"]
+    prediction = target.clone().requires_grad_()
+    with torch.no_grad():
+        prediction[0, :, 1] += torch.tensor([0.5, 0.0, 0.0, 10.0, 10.0])
+        prediction[0, :, 0] = 20.0
+
+    losses = vqvae_loss(
+        {
+            "reconstructed": prediction,
+            "commitment_loss": torch.tensor(0.0),
+        },
+        target,
+        OmegaConf.create(
+            {
+                "l1": 0.0,
+                "velocity": 99.0,
+                "multi_span_change": 1.0,
+                "commitment": 0.0,
+            }
+        ),
+        valid_frames=batch["valid_frames"],
+        direct_frame_mask=batch["direct_frame_mask"],
+        change_endpoint_weights=batch["change_endpoint_weights"],
+        scale_calibration=load_loss_scale_calibration(asset_path),
+        change_objective="multi_span_directional_change",
+        change_spans=(1, 2),
+        change_span_weights={1: 0.25, 2: 0.75},
+    )
+
+    # 插值端点组成相邻 pair；span=1 为 (0.5×0.4)/0.8=0.25，
+    # span=2 为 0.5；显式跨度加权和为 0.4375，再对 51 个动作通道平均。
+    assert losses["l1"].item() == pytest.approx(0.0)
+    assert losses["velocity"].item() == pytest.approx(0.0)
+    assert losses["change_span_1"].item() == pytest.approx((0.25 * 0.25) / 51)
+    assert losses["change_span_2"].item() == pytest.approx((0.75 * 0.5) / 51)
+    assert losses["multi_span_change"].item() == pytest.approx(0.4375 / 51)
+
+    losses["multi_span_change"].backward()
+    assert prediction.grad is not None
+    assert torch.isfinite(prediction.grad).all()
+    assert torch.count_nonzero(prediction.grad[..., 0]) == 0
+    assert torch.count_nonzero(prediction.grad[:, 3:]) == 0
 
 
 def test_multispan_change_preserves_change_direction(tmp_path: Path) -> None:

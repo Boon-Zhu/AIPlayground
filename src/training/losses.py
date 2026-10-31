@@ -215,9 +215,6 @@ def _multi_span_change_loss(
         )
         for span in span_values
     }
-    if len(target) == 0 or target.shape[1] <= max(span_values):
-        return target.new_zeros(()), {}
-
     combined = target.new_zeros(())
     components: dict[int, torch.Tensor] = {}
     for span, span_weight in zip(span_values, weight_values, strict=True):
