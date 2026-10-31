@@ -2,7 +2,7 @@
 
 日期：2026-10-31
 
-状态：实现完成，等待主代理提交、独立审查与合入 integration。
+状态：已快进合入 integration；后续定向检查发现两项缺口，修复待复核（2026-10-31）。
 
 ## 交付边界
 
@@ -101,6 +101,32 @@
 
 结果：Ruff check 通过；5 个 Python 文件已格式化；Pyright
 `0 errors, 0 warnings, 0 informations`；`git diff --check` 通过。
+
+## Merger review
+
+merger 对 `f4759ad..62002b4` 复核了原始带方向增量、多跨度独立归约、02 实际证据
+消费、04 标定资产消费、长跨度空 pair 不影响短跨度，以及新旧 velocity 互斥边界。
+在 `62002b4` 候选树上重新执行上述 targeted 测试，结果为 `83 passed in 5.53s`；
+`git diff --check` 通过。Ruff/format 与 Pyright 结果沿用 worker 的最终执行记录，
+merger 本轮未重复运行静态检查。复核无阻断问题，`integration` 已从 `1cba487`
+快进到 `62002b4`。
+
+## Follow-up targeted checks
+
+后续定向检查用真实 `training config → build_data → blendshape_collate → vqvae_loss`
+路径复现了两个缺口：
+
+1. `[1, 3]` 在资产校验、loss 校验和训练配置解析中均被接受；`[1.0, 2.0]`
+   会被 `int(...)` 截断成 `[1, 2]`。这与规格要求的 `d, 2d, 4d, ...` 不符。
+2. 当 `data.missing_evidence.enabled=false` 且 sidecar 首帧为 `edge_copy` 时，
+   Dataset/collate 仍输出 `evidence_status=2`、`direct_frame_mask=true`、
+   `change_endpoint_weights=1.0`。多跨度 loss 对该端点产生非零 loss 和梯度；
+   把该端点权重改为零时 loss/梯度均为零。默认配置因 `missing_evidence.enabled=true`
+   不受影响，但新目标缺少显式关闭时的 fail-closed guard。
+
+因此原 `83 passed` 和本次初次 merger review 不再足以登记 05 完成。最小修复为：
+统一严格 span 校验，并在多跨度模式入口强制 missing evidence 启用；同时增加
+上述两项真实消费链回归后重新执行 targeted 检查。
 
 ## 失败边界与未执行项
 
