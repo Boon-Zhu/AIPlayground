@@ -60,6 +60,7 @@ from src.inference.blink_evaluation import (
     BlinkEvaluationProtocol,
     evaluate_blink_source,
 )  # noqa: E402
+from src.data.fingerprints import file_sha256 as _sha256
 from src.data.blink_references import (  # noqa: E402
     BlinkSourceReference,
     BlinkWindowReference,
@@ -367,14 +368,6 @@ def _sha1(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def input_fingerprints(clip: ClipRef) -> dict[str, str | None]:
     """冻结每个推理和评价消费输入，缺失文件显式记录。"""
     paths = {suffix: clip.artifact(suffix) for suffix in ARTIFACT_SUFFIXES}
@@ -563,6 +556,7 @@ def evaluate_clip(
                 source_path,
                 expected_clip_id=clip.clip_id,
                 frame_count=len(ground_truth),
+                blendshape_path=blend_path,
             )
             evidence = load_blendshape_evidence(
                 blend_path,
@@ -708,6 +702,7 @@ def _clip_blink_reference(clip: ClipRef, *, frame_count: int) -> BlinkWindowRefe
         path,
         expected_clip_id=clip.clip_id,
         frame_count=frame_count,
+        blendshape_path=blendshape_path,
     )
     evidence = load_blendshape_evidence(
         blendshape_path,

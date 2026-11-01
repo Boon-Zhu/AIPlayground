@@ -8,6 +8,7 @@ checkpoint：完整状态每 epoch + 滚动保留 + 里程碑（T-3）+ 裸 vqva
 
 from __future__ import annotations
 
+import json
 import logging
 import math
 import os
@@ -72,6 +73,14 @@ BlendshapeSource = (
     | SyntheticBlendshapeDataset
     | Subset[torch.Tensor | BlendshapeSample]
 )
+
+
+class CalibrationIsolationError(ValueError):
+    """标定范围与实际隔离不一致，携带本次数据构建的隔离证据。"""
+
+    def __init__(self, records: list[LongGapRecord]) -> None:
+        super().__init__("标定 admitted train 与长缺失隔离后的训练范围不一致")
+        self.records = records
 
 
 @dataclass(frozen=True)
@@ -362,34 +371,62 @@ def build_data(
         train_idx, val_idx = _split_train_val(len(ds), int(cfg.seed))
         return Subset(ds, train_idx), Subset(ds, val_idx)
 
-    files = _discover_blendshape_files(str(cfg.training.data_dir))
-    train_idx, val_idx = _split_train_val(len(files), int(cfg.seed))
-    train_files = [files[i] for i in train_idx]
-    val_files = [files[i] for i in val_idx]
-    return (
-        BlendshapeDataset(
-            str(cfg.training.data_dir),
-            seq_len=seq_len,
-            stride=int(cfg.data.stride),
-            files=train_files,
-            return_evidence=True,
-            missing_evidence=evidence_settings,
-            blink_references=blink_reference_settings,
-            activity_reference=activity_reference,
-            anchor_settings=anchor_settings,
-        ),
-        BlendshapeDataset(
-            str(cfg.training.data_dir),
-            seq_len=seq_len,
-            stride=int(cfg.data.stride),
-            files=val_files,
-            return_evidence=True,
-            missing_evidence=evidence_settings,
-            blink_references=blink_reference_settings,
-            activity_reference=activity_reference,
-            anchor_settings=anchor_settings,
-        ),
+    calibration_settings = cfg.training.get("loss_calibration")
+    if calibration_settings is not None and bool(
+        calibration_settings.get("enabled", False)
+    ):
+        calibration = load_configured_loss_scale_calibration(
+            calibration_settings, data_root=cfg.training.data_dir
+        )
+        assert calibration is not None
+        splits = json.loads(
+            Path(str(calibration_settings.splits_file)).read_text(encoding="utf-8")
+        )
+        root = Path(str(cfg.training.data_dir))
+        train_ids = calibration.payload["scope"]["admitted_clip_ids"]
+        train_files = [
+            str(root / clip_id / f"{clip_id}_blendshape.npy") for clip_id in train_ids
+        ]
+        val_files = [
+            str(root / clip_id / f"{clip_id}_blendshape.npy")
+            for clip_id in splits["val"]
+        ]
+    else:
+        files = _discover_blendshape_files(str(cfg.training.data_dir))
+        train_idx, val_idx = _split_train_val(len(files), int(cfg.seed))
+        train_files = [files[i] for i in train_idx]
+        val_files = [files[i] for i in val_idx]
+    train_dataset = BlendshapeDataset(
+        str(cfg.training.data_dir),
+        seq_len=seq_len,
+        stride=int(cfg.data.stride),
+        files=train_files,
+        return_evidence=True,
+        missing_evidence=evidence_settings,
+        blink_references=blink_reference_settings,
+        activity_reference=activity_reference,
+        anchor_settings=anchor_settings,
     )
+    val_dataset = BlendshapeDataset(
+        str(cfg.training.data_dir),
+        seq_len=seq_len,
+        stride=int(cfg.data.stride),
+        files=val_files,
+        return_evidence=True,
+        missing_evidence=evidence_settings,
+        blink_references=blink_reference_settings,
+        activity_reference=activity_reference,
+        anchor_settings=anchor_settings,
+    )
+    if (
+        calibration_settings is not None
+        and bool(calibration_settings.get("enabled", False))
+        and train_dataset.isolated_clips
+    ):
+        raise CalibrationIsolationError(
+            [*train_dataset.isolated_clips, *val_dataset.isolated_clips]
+        )
+    return train_dataset, val_dataset
 
 
 def _isolated_records(source: BlendshapeSource) -> list[LongGapRecord]:
@@ -452,6 +489,47 @@ def build_scheduler(
     )
 
 
+def _stage1_batch_loss(
+    out: dict[str, torch.Tensor],
+    batch: BlendshapeBatch,
+    cfg: DictConfig,
+    scale_calibration: LossScaleCalibration | None,
+    scale_quantile: str,
+    change_supervision: Stage1ChangeSupervision,
+    anchor_settings: AnchorSettings | None,
+    anchor_weights: dict[str, float] | None,
+    activity_statistics: dict[int, torch.Tensor] | None = None,
+) -> dict[str, torch.Tensor]:
+    """训练与验证共享完全相同的监督参数。"""
+    return vqvae_loss(
+        out,
+        batch["blendshape"],
+        cfg.training.loss_weights,
+        valid_frames=batch["valid_frames"],
+        direct_frame_mask=batch["direct_frame_mask"],
+        change_endpoint_weights=batch["change_endpoint_weights"],
+        scale_calibration=scale_calibration,
+        scale_quantile=scale_quantile,
+        change_objective=change_supervision.objective,
+        change_spans=change_supervision.spans,
+        change_span_weights=change_supervision.span_weights,
+        change_penalty=change_supervision.penalty,
+        change_huber_delta=change_supervision.huber_delta,
+        activity_states=batch.get("activity_states"),
+        activity_state_weights=change_supervision.activity_state_weights,
+        activity_group_weights=change_supervision.activity_group_weights,
+        position_objective="finite_anchors"
+        if anchor_settings is not None
+        else "dense_l1",
+        anchor_mask=batch.get("anchor_mask"),
+        anchor_channel_weights=anchor_weights,
+        anchor_references=batch.get("anchor_reference"),
+        anchor_clip_ids=batch["clip_id"],
+        anchor_start_frames=batch["start_frame"],
+        activity_statistics_out=activity_statistics,
+    )
+
+
 def train_epoch(
     model: nn.Module,
     loader: DataLoader,
@@ -497,31 +575,15 @@ def train_epoch(
         if anchor_settings is not None and "anchor_reference" not in batch:
             raise ValueError("训练批次缺少源锚点参照")
         out = model(x, valid_frames=batch["valid_frames"])
-        loss_dict = vqvae_loss(
+        loss_dict = _stage1_batch_loss(
             out,
-            x,
-            cfg.training.loss_weights,
-            valid_frames=batch["valid_frames"],
-            direct_frame_mask=batch["direct_frame_mask"],
-            change_endpoint_weights=batch["change_endpoint_weights"],
-            scale_calibration=scale_calibration,
-            scale_quantile=scale_quantile,
-            change_objective=change_supervision.objective,
-            change_spans=change_supervision.spans,
-            change_span_weights=change_supervision.span_weights,
-            change_penalty=change_supervision.penalty,
-            change_huber_delta=change_supervision.huber_delta,
-            activity_states=batch.get("activity_states"),
-            activity_state_weights=change_supervision.activity_state_weights,
-            activity_group_weights=change_supervision.activity_group_weights,
-            position_objective="finite_anchors"
-            if anchor_settings is not None
-            else "dense_l1",
-            anchor_mask=batch.get("anchor_mask"),
-            anchor_channel_weights=anchor_weights,
-            anchor_references=batch.get("anchor_reference"),
-            anchor_clip_ids=batch["clip_id"],
-            anchor_start_frames=batch["start_frame"],
+            batch,
+            cfg,
+            scale_calibration,
+            scale_quantile,
+            change_supervision,
+            anchor_settings,
+            anchor_weights,
         )
         optimizer.zero_grad()
         loss_dict["total"].backward()
@@ -683,32 +745,16 @@ def evaluate(
                 raise ValueError("验证批次缺少源锚点参照")
             out = model(x, valid_frames=batch["valid_frames"])
             activity_batch: dict[int, torch.Tensor] = {}
-            loss_dict = vqvae_loss(
+            loss_dict = _stage1_batch_loss(
                 out,
-                x,
-                cfg.training.loss_weights,
-                valid_frames=batch["valid_frames"],
-                direct_frame_mask=batch["direct_frame_mask"],
-                change_endpoint_weights=batch["change_endpoint_weights"],
-                scale_calibration=scale_calibration,
-                scale_quantile=scale_quantile,
-                change_objective=change_supervision.objective,
-                change_spans=change_supervision.spans,
-                change_span_weights=change_supervision.span_weights,
-                change_penalty=change_supervision.penalty,
-                change_huber_delta=change_supervision.huber_delta,
-                activity_states=batch.get("activity_states"),
-                activity_state_weights=change_supervision.activity_state_weights,
-                activity_group_weights=change_supervision.activity_group_weights,
-                activity_statistics_out=activity_batch,
-                position_objective="finite_anchors"
-                if anchor_settings is not None
-                else "dense_l1",
-                anchor_mask=batch.get("anchor_mask"),
-                anchor_channel_weights=anchor_weights,
-                anchor_references=batch.get("anchor_reference"),
-                anchor_clip_ids=batch["clip_id"],
-                anchor_start_frames=batch["start_frame"],
+                batch,
+                cfg,
+                scale_calibration,
+                scale_quantile,
+                change_supervision,
+                anchor_settings,
+                anchor_weights,
+                activity_batch,
             )
             for span, stats in activity_batch.items():
                 activity_totals[span] = (
@@ -885,9 +931,21 @@ def run(cfg: DictConfig) -> None:
     change_supervision = _configured_change_supervision(cfg, scale_calibration)
     _configured_anchors(cfg)
     model = build_model(cfg).to(device)
-    train_ds, val_ds = build_data(
-        cfg, activity_reference=change_supervision.activity_reference
-    )
+    try:
+        train_ds, val_ds = build_data(
+            cfg, activity_reference=change_supervision.activity_reference
+        )
+    except CalibrationIsolationError as exc:
+        records = sorted(exc.records, key=lambda record: record.clip_id)
+        report_path = output_dir / "missing_evidence_vqvae.json"
+        write_isolation_report(
+            report_path,
+            stage="stage1",
+            records=records,
+            evidence_summary={"isolated_clips": len(records)},
+        )
+        logger.error("标定范围与长缺失隔离不一致，记录见 %s", report_path)
+        raise
     isolated = {
         record.clip_id: record
         for source in (train_ds, val_ds)

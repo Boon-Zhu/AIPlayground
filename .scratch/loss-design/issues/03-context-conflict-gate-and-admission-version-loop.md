@@ -23,3 +23,5 @@
 - [x] 交付记录包含 fixture、判据版本、预期与实际输出、失败边界，并明确真实覆盖率和失败率尚未由本票验证。
 
 验收证据：[03-context-conflict-gate-and-admission-version-loop.md](../evidence/03-context-conflict-gate-and-admission-version-loop.md)
+
+独立 review 后续修复与限制见 [review-fixes evidence](../evidence/review-fixes.md)；原评审发现保留。

@@ -33,3 +33,5 @@
 **Merger 修订：** CLI 消费显式 Hydra 冻结协议；阶段 1 为 VQ-VAE 往返、阶段 2 为生成器；共同可评口径与新增回归见 evidence。生产协议仍未标定。
 
 **代表时刻复核：** 取消过程重叠跨窗匹配；未知事件逐属性记录，部分未知事件仍保守排除完整事件计数。
+
+独立 review 后续修复与限制见 [review-fixes evidence](../evidence/review-fixes.md)；原评审发现保留。

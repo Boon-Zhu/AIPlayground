@@ -221,7 +221,7 @@ def test_stage1_run_consumes_activity_calibration(tmp_path) -> None:
     from src.blendshape import ACTION_CHANNEL_NAMES
 
     root = tmp_path / "data"
-    ids = ["synthetic_a", "synthetic_b"]
+    ids = ["synthetic_a", "synthetic_b", "synthetic_val"]
     for index, clip_id in enumerate(ids):
         folder = root / clip_id
         folder.mkdir(parents=True)
@@ -235,7 +235,7 @@ def test_stage1_run_consumes_activity_calibration(tmp_path) -> None:
             metadata={"fixture": "TEST ONLY"},
         )
     splits = tmp_path / "splits.json"
-    splits.write_text(json.dumps({"train": ids, "val": [], "test": []}))
+    splits.write_text(json.dumps({"train": ids[:2], "val": ids[2:], "test": []}))
     scope = tmp_path / "scope.json"
     scope.write_text(
         json.dumps(
@@ -244,7 +244,8 @@ def test_stage1_run_consumes_activity_calibration(tmp_path) -> None:
                 "admission_version": "TEST ONLY",
                 "split": "train",
                 "clips": {
-                    name: {"status": "admitted", "reason": "fixture"} for name in ids
+                    name: {"status": "admitted", "reason": "fixture"}
+                    for name in ids[:2]
                 },
             }
         )

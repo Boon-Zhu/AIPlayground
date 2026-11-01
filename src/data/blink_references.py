@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import os
 from dataclasses import dataclass, replace
 from enum import StrEnum
@@ -17,9 +18,15 @@ import numpy as np
 from omegaconf import DictConfig
 
 from src.blendshape import BLENDSHAPE_NAMES, N_BLENDSHAPE
-from src.data.missing_evidence import EvidenceStatus
+from src.data.fingerprints import canonical_sha256, file_sha256
+from src.data.missing_evidence import (
+    EvidenceStatus,
+    evidence_path,
+    load_blendshape_evidence,
+    MissingEvidenceSettings,
+)
 
-BLINK_REFERENCE_SCHEMA_VERSION = "blink-source-reference-v1"
+BLINK_REFERENCE_SCHEMA_VERSION = "blink-source-reference-v2"
 BLINK_REFERENCE_SUFFIX = "_blink_reference.json"
 
 
@@ -133,6 +140,8 @@ class BlinkSourceReference:
     plateau_atol: float
     source_start_known: bool
     source_end_known: bool
+    sequence_sha256: str
+    evidence_status_sha256: str
 
     def to_dict(self) -> dict[str, Any]:
         """返回可 JSON 序列化的参照。"""
@@ -146,6 +155,8 @@ class BlinkSourceReference:
             "plateau_atol": self.plateau_atol,
             "source_start_known": self.source_start_known,
             "source_end_known": self.source_end_known,
+            "sequence_sha256": self.sequence_sha256,
+            "evidence_status_sha256": self.evidence_status_sha256,
             "events": [_event_to_dict(event) for event in self.events],
         }
 
@@ -197,6 +208,19 @@ class BlinkWindowReference:
         }
 
 
+def sequence_fingerprint(sequence: np.ndarray) -> str:
+    """对标准 float32 序列计算内容指纹。"""
+    values = np.ascontiguousarray(sequence, dtype="<f4")
+    return hashlib.sha256(values.tobytes()).hexdigest()
+
+
+def evidence_status_fingerprint(statuses: Sequence[str | EvidenceStatus]) -> str:
+    values = [EvidenceStatus(value).value for value in statuses]
+    return hashlib.sha256(
+        json.dumps(values, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
 def build_blink_source_reference(
     *,
     clip_id: str,
@@ -211,6 +235,8 @@ def build_blink_source_reference(
     真值与预测调用同一事件定义。预测检测必须复用源片段真值的逐帧证据与
     源边界，不能由预测结果自行扩大未知范围或把可靠轨迹改为不完整。
     """
+    if not rule_version.strip():
+        raise ValueError("眨眼 rule_version 不能为空")
     values = np.asarray(sequence, dtype=np.float32)
     if values.ndim != 2 or values.shape[1] != N_BLENDSHAPE:
         raise ValueError(f"sequence 形状 {values.shape}，期望 (T, {N_BLENDSHAPE})")
@@ -271,6 +297,8 @@ def build_blink_source_reference(
         plateau_atol=settings.plateau_atol,
         source_start_known=settings.source_start_known,
         source_end_known=settings.source_end_known,
+        sequence_sha256=sequence_fingerprint(values),
+        evidence_status_sha256=evidence_status_fingerprint(statuses),
     )
 
 
@@ -287,6 +315,8 @@ def build_blink_window_reference(
     裁断或缺失证据影响的部分，仍可靠可见的峰值和轨迹继续保留。
     未知掩码只来自源片段真值证据；预测只在本参照允许的范围内被匹配和评价。
     """
+    if evidence_status_fingerprint(evidence_statuses) != source.evidence_status_sha256:
+        raise ValueError("眨眼参照与证据不一致")
     if len(evidence_statuses) != source.frame_count:
         raise ValueError(
             f"evidence_statuses 长度 {len(evidence_statuses)} 与源片段帧数 "
@@ -379,10 +409,36 @@ def write_blink_source_reference(
     """原子写入源片段眨眼参照 sidecar。"""
     path = blink_reference_path(blendshape_path)
     path.parent.mkdir(parents=True, exist_ok=True)
+    blend_path = Path(blendshape_path)
+    if (
+        blend_path.is_file()
+        and sequence_fingerprint(np.load(blend_path)) != reference.sequence_sha256
+    ):
+        raise ValueError("眨眼参照与 GT 不一致")
+    evidence_file = evidence_path(blend_path)
+    if evidence_file.is_file():
+        evidence = load_blendshape_evidence(
+            blend_path,
+            frame_count=reference.frame_count,
+            settings=MissingEvidenceSettings(enabled=True, unknown_policy="fail"),
+            clip_id=reference.clip_id,
+        )
+        if (
+            evidence_status_fingerprint(evidence.statuses)
+            != reference.evidence_status_sha256
+        ):
+            raise ValueError("眨眼参照与证据不一致")
     payload = {
         "schema_version": BLINK_REFERENCE_SCHEMA_VERSION,
         "reference": reference.to_dict(),
+        "blendshape_file_sha256": file_sha256(blend_path)
+        if blend_path.is_file()
+        else None,
+        "evidence_file_sha256": file_sha256(evidence_file)
+        if evidence_file.is_file()
+        else None,
     }
+    payload["reference_fingerprint"] = canonical_sha256(payload)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2),
@@ -397,6 +453,7 @@ def load_blink_source_reference(
     *,
     expected_clip_id: str,
     frame_count: int,
+    blendshape_path: str | Path | None = None,
 ) -> BlinkSourceReference:
     """读取并严格校验源片段眨眼参照 sidecar。"""
     sidecar = Path(path)
@@ -408,6 +465,22 @@ def load_blink_source_reference(
             f"眨眼参照 schema_version={raw.get('schema_version')!r}，"
             f"期望 {BLINK_REFERENCE_SCHEMA_VERSION}: {sidecar}"
         )
+    blend_path = (
+        Path(blendshape_path)
+        if blendshape_path is not None
+        else sidecar.with_name(
+            sidecar.name.removesuffix(BLINK_REFERENCE_SUFFIX) + "_blendshape.npy"
+        )
+    )
+    if blendshape_path is not None and not blend_path.is_file():
+        raise ValueError("眨眼参照 GT 文件缺失")
+    evidence_file = evidence_path(blend_path)
+    if blend_path.is_file():
+        if raw.get("blendshape_file_sha256") != file_sha256(blend_path):
+            raise ValueError("眨眼参照 GT 文件失效或不一致")
+        stored_evidence = raw.get("evidence_file_sha256")
+        if not evidence_file.is_file() or stored_evidence != file_sha256(evidence_file):
+            raise ValueError("眨眼参照证据失效或不一致")
     reference_raw = raw.get("reference")
     if not isinstance(reference_raw, dict):
         raise ValueError(f"眨眼参照缺少 reference 对象: {sidecar}")
@@ -421,6 +494,18 @@ def load_blink_source_reference(
         raise ValueError(
             f"眨眼参照帧数 {stored_count} 与 Blendshape 帧数 {frame_count} 不一致"
         )
+    if blend_path.is_file() and sequence_fingerprint(
+        np.load(blend_path)
+    ) != reference_raw.get("sequence_sha256"):
+        raise ValueError("眨眼参照 GT 失效或不一致")
+    for key in ("sequence_sha256", "evidence_status_sha256"):
+        if not isinstance(reference_raw.get(key), str) or len(reference_raw[key]) != 64:
+            raise ValueError(f"眨眼参照缺少 {key}")
+    if (
+        not isinstance(reference_raw.get("rule_version"), str)
+        or not reference_raw["rule_version"].strip()
+    ):
+        raise ValueError("眨眼参照缺少 rule_version")
     fps = int(reference_raw.get("fps", 0))
     if fps < 1:
         raise ValueError(f"眨眼参照 fps={fps} 必须 >= 1")
@@ -448,6 +533,10 @@ def load_blink_source_reference(
     ):
         raise ValueError("眨眼参照事件必须按代表时刻稳定排序")
     _validate_match_windows(events, frame_count=frame_count)
+    unsigned = dict(raw)
+    recorded_fingerprint = unsigned.pop("reference_fingerprint", None)
+    if recorded_fingerprint != canonical_sha256(unsigned):
+        raise ValueError("眨眼参照内容、规则或 schema 指纹不一致")
     return BlinkSourceReference(
         clip_id=clip_id,
         fps=fps,
@@ -459,6 +548,8 @@ def load_blink_source_reference(
         plateau_atol=plateau_atol,
         source_start_known=bool(reference_raw.get("source_start_known", False)),
         source_end_known=bool(reference_raw.get("source_end_known", False)),
+        sequence_sha256=reference_raw["sequence_sha256"],
+        evidence_status_sha256=reference_raw["evidence_status_sha256"],
     )
 
 
@@ -589,6 +680,27 @@ def _reliable_ranges(
     return tuple(ranges)
 
 
+def closure_platform(
+    values: np.ndarray, positions: np.ndarray, atol: float
+) -> tuple[float, float]:
+    """选择首个绝对最大值所在的连续容差平台；分离的并列峰按最早者处理。"""
+    maximum = float(np.max(values))
+    anchor = int(np.flatnonzero(values == maximum)[0])
+    near = np.isclose(values, maximum, rtol=0.0, atol=atol)
+    start = end = anchor
+    while (
+        start > 0 and near[start - 1] and positions[start] == positions[start - 1] + 1
+    ):
+        start -= 1
+    while (
+        end + 1 < len(values)
+        and near[end + 1]
+        and positions[end + 1] == positions[end] + 1
+    ):
+        end += 1
+    return float(positions[start]), float(positions[end])
+
+
 def _eye_closures(
     values: np.ndarray,
     statuses: tuple[EvidenceStatus, ...],
@@ -622,11 +734,9 @@ def _eye_closures(
             continue
         segment = values[reliable_positions]
         maximum = float(np.max(segment))
-        plateau_positions = np.flatnonzero(
-            np.isclose(segment, maximum, rtol=0.0, atol=settings.plateau_atol)
+        platform_start, platform_end = closure_platform(
+            segment, np.asarray(reliable_positions), settings.plateau_atol
         )
-        platform_start = float(reliable_positions[int(plateau_positions[0])])
-        platform_end = float(reliable_positions[int(plateau_positions[-1])])
         representative = (platform_start + platform_end) / 2.0
         unknown: list[str] = []
 
