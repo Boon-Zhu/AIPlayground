@@ -33,3 +33,6 @@
 `scripts/build_blink_references.py`。阶段 1、阶段 2 Dataset 和片段推理验收均实际读取
 源片段参照，`metrics.json` 保留逐片段三态与完整事件属性，硬事件分数显式保持 `null`。
 生产阈值未在本票填写，测试中的所有数值均标记为 `TEST ONLY`。
+
+2026-11-01 集成零有效帧回归修复及验证见
+[08-empty-window-regression.md](../evidence/08-empty-window-regression.md)。

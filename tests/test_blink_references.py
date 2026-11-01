@@ -192,6 +192,25 @@ def test_window_keeps_event_identity_and_masks_only_cropped_attributes() -> None
     assert first.left.state == BlinkReferenceState.EXPLICIT_NONE
 
 
+def test_source_window_still_rejects_out_of_bounds_coordinates() -> None:
+    """空的未知参照不改变已知源片段的窗口越界校验。"""
+    sequence = _reliable_eyes([0.0] * 6, [0.0] * 6)
+    statuses = [EvidenceStatus.RELIABLE] * 6
+    source = build_blink_source_reference(
+        clip_id="fixture_bounds",
+        sequence=sequence,
+        evidence_statuses=statuses,
+        fps=30,
+        settings=_test_only_settings(),
+        rule_version="TEST ONLY fixture-bounds-v1",
+    )
+    for start, end in ((-1, 2), (5, 7), (6, 6)):
+        with pytest.raises(ValueError, match="越出"):
+            build_blink_window_reference(
+                source, evidence_statuses=statuses, start_frame=start, end_frame=end
+            )
+
+
 def test_explicit_none_requires_reliable_local_evidence() -> None:
     """可靠的无闭合窗口才是明确无；含缺失帧时保持不完整或不确定。"""
     sequence = _reliable_eyes([0.0] * 6, [0.0] * 6)
