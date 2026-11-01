@@ -21,6 +21,7 @@ from src.data.activity_references import ActivityReference, build_activity_state
 from src.data.blink_references import (
     BlinkDetectionSettings,
     build_blink_source_reference,
+    closure_platform,
     load_blink_source_reference,
 )
 from src.data.key_state_anchors import AnchorSettings, select_key_state_anchors
@@ -102,16 +103,10 @@ def _stage1_blink(
                 continue
             channel = BLENDSHAPE_NAMES.index(eye.eye)
             values = pred[start : end + 1, channel]
-            near_peak = np.isclose(
-                values, values.max(), rtol=0.0, atol=source.plateau_atol
+            platform_start, platform_end = closure_platform(
+                values, np.arange(start, end + 1), source.plateau_atol
             )
-            # 从真实最大值延展连续平台；不跨低谷合并并列峰。
-            platform_start = platform_end = int(np.argmax(values))
-            while platform_start > 0 and near_peak[platform_start - 1]:
-                platform_start -= 1
-            while platform_end + 1 < len(values) and near_peak[platform_end + 1]:
-                platform_end += 1
-            peak = start + (platform_start + platform_end) / 2.0
+            peak = (platform_start + platform_end) / 2.0
             truth_peak = eye.representative_frame
             peak_error = abs(peak - truth_peak)
             amplitude_error = abs(float(values.max()) - eye.closure_max)

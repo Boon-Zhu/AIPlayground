@@ -40,7 +40,6 @@ def _fixture(tmp_path, blink_frame=12):
         write_blink_source_reference,
     )
     from src.data.missing_evidence import write_blendshape_evidence
-    from src.inference.quality_evaluation import QualityProtocol
     from src.models.vq_vae import VQVAE
 
     def asset(path):
@@ -129,6 +128,7 @@ def _fixture(tmp_path, blink_frame=12):
         mouth_channels=["jawOpen"],
         mouth_min_gt_change=0.01,
         mouth_max_change_error=1.0,
+        mouth_max_position_error=1.0,
         static_channels=["jawOpen"],
         static_long_span=2,
         static_max_short_change=1.0,
@@ -141,8 +141,6 @@ def _fixture(tmp_path, blink_frame=12):
         static_min_clips=1,
         static_min_units=1,
     )
-    if "mouth_max_position_error" in QualityProtocol.__dataclass_fields__:
-        quality["mouth_max_position_error"] = 1.0
     protocol = {
         "version": "fixture-only",
         "quality": quality,
@@ -370,8 +368,6 @@ def test_admission_rejects_stale_blink_reference(tmp_path):
 
 def test_mouth_position_floor_is_consumed_by_stage1_admission(tmp_path):
     manifest, _ = _fixture(tmp_path)
-    if "mouth_max_position_error" not in manifest["protocol"]["quality"]:
-        pytest.skip("awaiting 01–10 quality review fix")
     manifest["protocol"]["quality"]["mouth_max_position_error"] = 0.0
     path = tmp_path / "manifest.json"
     path.write_text(json.dumps(manifest))
