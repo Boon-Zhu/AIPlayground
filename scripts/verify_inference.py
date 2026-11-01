@@ -1237,12 +1237,27 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="入库报告路径（默认 docs/reports/inference-acceptance-{date}.md）",
     )
     parser.add_argument("--no-report", action="store_true", help="不写入 docs/reports")
+    parser.add_argument("--vqvae-admission", default=None, help="冻结的阶段 1 准入清单")
+    parser.add_argument(
+        "--vqvae-admission-sha256", default=None, help="阶段 1 准入清单的冻结 SHA256"
+    )
     return parser.parse_args(argv)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """命令行入口；门禁不通过时返回 1。"""
     args = parse_args(argv)
+    if args.vqvae_admission:
+        from src.inference.vqvae_admission import run_admission
+
+        if not args.out:
+            raise ValueError("阶段 1 准入必须显式指定 --out")
+        if (
+            not args.vqvae_admission_sha256
+            or _sha256(Path(args.vqvae_admission)) != args.vqvae_admission_sha256
+        ):
+            raise ValueError("阶段 1 准入清单 SHA256 未冻结或不匹配")
+        return run_admission(Path(args.vqvae_admission), Path(args.out))
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
     )

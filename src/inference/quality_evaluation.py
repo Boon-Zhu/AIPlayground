@@ -124,7 +124,7 @@ def evaluate_quality_source(
     *,
     reference: Mapping[str, Any],
     evidence: Sequence[EvidenceStatus],
-    blink: Mapping[str, Any],
+    blink: Mapping[str, Any] | None,
     protocol: QualityProtocol,
 ) -> dict[str, dict[str, Any]]:
     """同一源片段上的适用语音变化、眨眼和静止残差；不使用窗口分母。"""
@@ -246,6 +246,8 @@ def evaluate_quality_source(
                 "long_span": span,
                 "applicable_frames": int(mask.sum()),
             }
+    if blink is None:
+        return result
     if blink.get("status") != "evaluated":
         result["blink"] = insufficient(
             str(blink.get("reason", "blink_source_incomplete"))
