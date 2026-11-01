@@ -21,10 +21,12 @@ from src.data.blink_references import (
 )
 from src.data.dataset import (
     BlendshapeDataset,
+    BlendshapeSample,
     MultimodalSample,
     MultimodalDataset,
     SyntheticBlendshapeDataset,
     SyntheticMultimodalDataset,
+    blendshape_collate,
     multimodal_collate,
 )
 from src.data.missing_evidence import EvidenceStatus, write_blendshape_evidence
@@ -335,6 +337,35 @@ class TestLRU:
 
 
 class TestCollate:
+    def test_zero_valid_frames_produce_unknown_empty_blink_references(self) -> None:
+        """两阶段保留源坐标和零有效帧，不把空窗口当作明确无事件。"""
+        multimodal = SyntheticMultimodalDataset(num_samples=1)[0]
+        multimodal["valid_frames"] = 0
+        multimodal["valid_codes"] = 0
+        multimodal["start_frame"] = 12
+        blendshape: BlendshapeSample = {
+            "blendshape": torch.zeros(90, 52),
+            "valid_frames": 0,
+            "clip_id": "empty_stage1",
+            "start_frame": 12,
+            "evidence_status": torch.zeros(90, dtype=torch.int8),
+            "direct_frame_mask": torch.zeros(90, dtype=torch.bool),
+            "change_endpoint_weights": torch.zeros(90),
+        }
+        for batch in (
+            multimodal_collate([multimodal]),
+            blendshape_collate([blendshape]),
+        ):
+            assert batch["valid_frames"].tolist() == [0]
+            reference = batch["blink_reference"][0]
+            assert reference["clip_id"] == batch["clip_id"][0]
+            assert (reference["start_frame"], reference["end_frame"]) == (12, 12)
+            assert reference["events"] == []
+            for eye in ("left", "right"):
+                assert reference[eye]["state"] == "incomplete_or_uncertain"
+                assert reference[eye]["reliable_ranges"] == []
+                assert reference[eye]["unknown_attributes"] == ["event_presence"]
+
     def test_shapes_and_memory_mask(self) -> None:
         """collate：张量 stack、文本列表、时间戳补零 + memory_mask（B3-32）。"""
         batch: list[MultimodalSample] = [
