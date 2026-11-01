@@ -773,7 +773,8 @@ def test_blink_hard_event_counts_and_stage_isolation(
         reasons=["unknown"] * 30,
         metadata={"fixture": "TEST ONLY"},
     )
-    assert evaluate(no_blink)["reason"] == "no_reliable_frames"
+    with pytest.raises(ValueError, match="眨眼.*(失效|不一致)"):
+        evaluate(no_blink)
     mod.blink_reference_path(blend_path).unlink()
     assert evaluate(no_blink)["reason"] == "missing_reference"
 
@@ -787,7 +788,7 @@ def test_blink_clip_separates_roundtrip_from_generator(
     blend_path = clip_dir / f"{clip_id}_blendshape.npy"
     gt = np.zeros((30, 52), dtype=np.float32)
     eye = BLENDSHAPE_NAMES.index("eyeBlinkRight")
-    gt[10:12, eye] = 0.9
+    gt[10:13, eye] = [0.9, 0.8, 0.9]
     np.save(blend_path, gt)
     statuses = [EvidenceStatus.RELIABLE] * 30
     write_blendshape_evidence(
@@ -810,6 +811,8 @@ def test_blink_clip_separates_roundtrip_from_generator(
         ),
         rule_version="TEST ONLY",
     )
+    assert source.events[0].right is not None
+    assert source.events[0].right.representative_frame == 10
     write_blink_source_reference(blend_path, source)
     raw_clip = raw / "B1" / clip_id
     raw_clip.mkdir(parents=True)
@@ -855,6 +858,24 @@ def test_blink_clip_separates_roundtrip_from_generator(
     assert outcome.blink_evaluation["stage1"]["mean_excess_error"] == 0
     assert outcome.blink_evaluation["stage2"]["trajectory"] == "isolated"
     assert outcome.blink_evaluation["stage2"]["miss_count"] == 1
+
+    gt[10:13, eye] = 0
+    gt[20:22, eye] = 0.9
+    np.save(blend_path, gt)
+    with pytest.raises(ValueError, match="眨眼.*不一致"):
+        mod.evaluate_blink_source(
+            gt, gt, source=source, evidence_statuses=statuses, protocol=protocol
+        )
+    with pytest.raises(ValueError, match="眨眼.*(失效|不一致)"):
+        mod.evaluate_clip(
+            clip,
+            SimpleNamespace(infer=lambda _: result),
+            object(),
+            video_source="none",
+            out_dir=tmp_path / "out",
+            make_video=False,
+            blink_protocol=protocol,
+        )
 
 
 def test_blink_unknown_truth_and_prediction_boundary_are_separate(
@@ -1210,6 +1231,7 @@ def test_collection_gate_accepts_complementary_capability_coverage(mod: Any) -> 
     [
         ("pass", None, "pass"),
         ("mouth_fail", "mouth", "fail"),
+        ("mouth_offset", "mouth", "fail"),
         ("mouth_insufficient", "mouth", "insufficient_evidence"),
         ("blink_fail", "blink", "fail"),
         ("blink_insufficient", "blink", "insufficient_evidence"),
@@ -1295,6 +1317,8 @@ def test_main_frozen_quality_on_complementary_sources(
         pred = gt.copy()
         if scenario == "mouth_fail" and index == 0:
             pred[:8, jaw] = 0
+        if scenario == "mouth_offset" and index == 0:
+            pred[:8, jaw] += 0.25
         if scenario == "blink_fail" and index == 1:
             pred[:, eye] = 0
         if scenario == "static_fail" and index == 2:
@@ -1377,6 +1401,7 @@ def test_main_frozen_quality_on_complementary_sources(
         else ["jawOpen"],
         "mouth_min_gt_change": 0.9 if scenario == "mouth_insufficient" else 0.05,
         "mouth_max_change_error": 0.03,
+        "mouth_max_position_error": 0.1,
         "static_channels": ["jawOpen"],
         "static_long_span": 40 if scenario == "static_span_exceeds_source" else 4,
         "static_max_short_change": 0.03,

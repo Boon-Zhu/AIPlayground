@@ -52,6 +52,7 @@ quality_evaluation:
   mouth_channels: null
   mouth_min_gt_change: null
   mouth_max_change_error: null
+  mouth_max_position_error: null
   static_channels: null
   static_long_span: null
   static_max_short_change: null

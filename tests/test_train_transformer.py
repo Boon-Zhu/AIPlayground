@@ -329,15 +329,8 @@ class TestSplits:
         cfg.training.data_dir = str(data_dir)
         cfg.data.blink_reference = {"enabled": True, "required": False}
 
-        train_ds, val_ds, test_ds = build_data(cfg)
-
-        for dataset in (train_ds, val_ds, test_ds):
-            assert isinstance(dataset, MultimodalDataset)
-            assert dataset.blink_references.enabled
-            sample = dataset[0]
-            blink_reference = sample.get("blink_reference")
-            assert blink_reference is not None
-            assert blink_reference["left"]["state"] == "incomplete_or_uncertain"
+        with pytest.raises(ContextAdmissionError, match="Context"):
+            build_data(cfg)
 
     def test_real_build_data_consumes_frozen_context_admission(
         self, tmp_path: Path
@@ -425,7 +418,11 @@ class TestSplits:
             "manifest": str(decision.manifest_path),
         }
 
+        cfg.data.blink_reference = {"enabled": True, "required": False}
         train_ds, val_ds, test_ds = build_data(cfg)
+        blink_reference = train_ds[0].get("blink_reference")
+        assert blink_reference is not None
+        assert blink_reference["left"]["state"] == "incomplete_or_uncertain"
 
         assert isinstance(train_ds, MultimodalDataset)
         assert isinstance(val_ds, MultimodalDataset)
@@ -433,6 +430,21 @@ class TestSplits:
         assert train_ds.clip_ids == ["train_clean_a", "train_clean_b"]
         assert val_ds.clip_ids == ["val_clean_a", "val_clean_b"]
         assert test_ds.clip_ids == ["test_clean_a", "test_clean_b", "test_clean_c"]
+
+        import shutil
+
+        other_data = tmp_path / "other-data"
+        shutil.copytree(data_dir, other_data)
+        cfg.training.data_dir = str(other_data)
+        with pytest.raises(ContextAdmissionError, match="摘要"):
+            build_data(cfg)
+        cfg.training.data_dir = str(data_dir)
+        cfg.training.transformer.context_gate = {
+            "enabled": False,
+            "manifest": str(decision.manifest_path),
+        }
+        with pytest.raises(ContextAdmissionError, match="Context"):
+            build_data(cfg)
 
     def test_real_build_data_rejects_blocked_context_admission(
         self, tmp_path: Path

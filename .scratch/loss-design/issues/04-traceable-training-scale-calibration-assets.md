@@ -41,3 +41,5 @@
 `CALIBRATION_RULE_VERSION`，即使手工重算 `asset_fingerprint` 也不能接受未知
 `rule_version`。训练配置消费无条件校验 source summary fingerprint 和每个 admitted
 源文件的 SHA；训练配置不提供跳过来源校验的开关。
+
+独立 review 后续修复与限制见 [review-fixes evidence](../evidence/review-fixes.md)；原评审发现保留。
