@@ -335,8 +335,8 @@ def unknown_blink_window_reference(
     start_frame: int,
     end_frame: int,
 ) -> BlinkWindowReference:
-    """为缺少参照的窗口返回不完整或不确定三态。"""
-    if start_frame < 0 or end_frame <= start_frame:
+    """为缺少参照的窗口返回不完整或不确定三态，空窗口无可评价范围。"""
+    if start_frame < 0 or end_frame < start_frame:
         raise ValueError("未知眨眼参照窗口坐标无效")
     left = BlinkWindowEyeReference(
         eye="eyeBlinkLeft",
