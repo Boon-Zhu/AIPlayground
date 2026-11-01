@@ -231,8 +231,16 @@ def test_explicit_none_requires_reliable_local_evidence() -> None:
     )
     missing = [EvidenceStatus.RELIABLE] * 6
     missing[2] = EvidenceStatus.UNKNOWN
+    source_missing = build_blink_source_reference(
+        clip_id="fixture_none",
+        sequence=sequence,
+        evidence_statuses=missing,
+        fps=30,
+        settings=_test_only_settings(),
+        rule_version="TEST ONLY",
+    )
     uncertain = build_blink_window_reference(
-        source,
+        source_missing,
         evidence_statuses=missing,
         start_frame=1,
         end_frame=5,
@@ -262,7 +270,15 @@ def test_window_marks_unknown_event_attributes_but_keeps_reliable_peak() -> None
         rule_version="TEST ONLY fixture-window-partial-v1",
     )
     partial = [EvidenceStatus.RELIABLE] * 8
-    partial[3] = EvidenceStatus.UNKNOWN
+    partial[2] = EvidenceStatus.UNKNOWN
+    source = build_blink_source_reference(
+        clip_id="fixture_partial",
+        sequence=sequence,
+        evidence_statuses=partial,
+        fps=30,
+        settings=_test_only_settings(),
+        rule_version="TEST ONLY",
+    )
 
     window = build_blink_window_reference(
         source,
@@ -274,8 +290,8 @@ def test_window_marks_unknown_event_attributes_but_keeps_reliable_peak() -> None
     assert window.left.event_ids == (source.events[0].event_id,)
     assert window.right.event_ids == (source.events[0].event_id,)
     assert window.left.state == BlinkReferenceState.INCOMPLETE_OR_UNCERTAIN
-    assert {"closure_peak", "process"}.issubset(window.left.unknown_attributes)
-    assert window.left.reliable_ranges == ((0, 3), (4, 8))
+    assert "eyeBlinkLeft.start" in source.events[0].unknown_attributes
+    assert window.left.reliable_ranges == ((0, 2), (3, 8))
 
 
 def test_unknown_inside_one_long_closure_does_not_split_event_identity() -> None:
@@ -302,7 +318,7 @@ def test_unknown_inside_one_long_closure_does_not_split_event_identity() -> None
     assert not event.complete
     assert event.left is not None
     assert "eyeBlinkLeft.process" in event.unknown_attributes
-    assert event.left.platform_end_frame >= 6.0
+    assert event.left.platform_end_frame == 4.0
 
 
 def test_source_crop_keeps_visible_peak_but_masks_unknown_start_and_duration() -> None:
@@ -388,6 +404,13 @@ def test_source_reference_roundtrip_preserves_identity_and_coordinates(
     )
 
     assert loaded == source
+    tampered = json.loads(path.read_text(encoding="utf-8"))
+    tampered["reference"]["rule_version"] = "TEST ONLY altered rule"
+    path.write_text(json.dumps(tampered), encoding="utf-8")
+    with pytest.raises(ValueError, match="指纹不一致"):
+        load_blink_source_reference(
+            path, expected_clip_id="fixture_roundtrip", frame_count=12
+        )
     source_frame = source.events[0].representative_frame
     window_frame = source_frame_to_window_frame(
         source_frame,
@@ -499,3 +522,19 @@ def test_ambiguous_eye_pairing_is_a_diagnostic_failure() -> None:
             settings=_test_only_settings(),
             rule_version="TEST ONLY fixture-ambiguous-v1",
         )
+
+
+def test_separated_equal_peaks_choose_earliest_actual_peak() -> None:
+    sequence = _reliable_eyes([0, 0.9, 1, 0.9, 1, 0.9, 0], [0] * 7)
+    source = build_blink_source_reference(
+        clip_id="fixture_tied",
+        sequence=sequence,
+        evidence_statuses=[EvidenceStatus.RELIABLE] * 7,
+        fps=30,
+        settings=_test_only_settings(),
+        rule_version="TEST ONLY",
+    )
+    eye = source.events[0].left
+    assert eye is not None
+    assert eye.representative_frame == 2
+    assert eye.platform_start_frame == eye.platform_end_frame == 2

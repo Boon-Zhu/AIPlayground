@@ -6,13 +6,17 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import os
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+
+from src.data.fingerprints import (
+    canonical_sha256 as _canonical_sha256,
+    file_sha256 as _file_sha256,
+)
 from typing import Any, Literal
 
 from src.data.text_provenance import summary_provenance_is_self_consistent
@@ -66,24 +70,6 @@ def _write_json(path: Path, payload: Any) -> None:
         encoding="utf-8",
     )
     os.replace(tmp_path, path)
-
-
-def _file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def _canonical_sha256(payload: Any) -> str:
-    encoded = json.dumps(
-        payload,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()
 
 
 def _load_splits(path: Path) -> dict[str, list[str]]:
@@ -598,6 +584,14 @@ def freeze_context_admission(
             "eligible_by_split": splits,
             "admitted_by_split": admitted_by_split,
             "isolated_by_class": isolated,
+            "summary_sources_by_clip": {
+                clip_id: [
+                    str((observations_path.parent / path).resolve())
+                    for path in row["source_files"]
+                    if Path(path).name == f"{clip_id}_summary.json"
+                ]
+                for clip_id, row in observations.items()
+            },
         },
     )
 
@@ -672,7 +666,7 @@ def load_frozen_context_admission(manifest_path: Path) -> AdmissionDecision:
 
 
 def apply_context_admission(
-    splits: dict[str, list[str]], manifest_path: Path
+    splits: dict[str, list[str]], manifest_path: Path, *, data_dir: Path | None = None
 ) -> dict[str, list[str]]:
     """只在阶段 2 消费冻结清单；阻断或证据不足时拒绝训练启动。"""
     decision = load_frozen_context_admission(manifest_path)
@@ -700,4 +694,25 @@ def apply_context_admission(
                 f"Context 准入清单 stage2.admitted_by_split.{split} 非法"
             )
         result[split] = list(values)
+    if data_dir is not None:
+        fingerprints = decision.manifest["input_fingerprints"]
+        for clip_id in (item for ids in result.values() for item in ids):
+            summary = (data_dir / clip_id / f"{clip_id}_summary.json").resolve()
+            provenance = summary.with_name(f"{clip_id}_summary_provenance.json")
+            summary_sources = stage2.get("summary_sources_by_clip", {})
+            if (
+                not isinstance(summary_sources, dict)
+                or str(summary) not in summary_sources.get(clip_id, [])
+                or str(summary) not in fingerprints
+                or str(provenance) not in fingerprints
+            ):
+                raise ContextAdmissionError(
+                    f"{clip_id}: Dataset 实际摘要及 provenance 未纳入冻结清单"
+                )
+            if not summary_provenance_is_self_consistent(
+                summary_path=summary, provenance_path=provenance
+            ):
+                raise ContextAdmissionError(
+                    f"{clip_id}: Dataset 实际摘要 provenance 无效"
+                )
     return result

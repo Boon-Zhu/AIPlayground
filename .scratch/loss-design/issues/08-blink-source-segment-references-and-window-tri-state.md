@@ -36,3 +36,5 @@
 
 2026-11-01 集成零有效帧回归修复及验证见
 [08-empty-window-regression.md](../evidence/08-empty-window-regression.md)。
+
+独立 review 后续修复与限制见 [review-fixes evidence](../evidence/review-fixes.md)；原评审发现保留。

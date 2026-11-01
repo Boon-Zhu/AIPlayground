@@ -6,19 +6,14 @@ import hashlib
 import json
 import os
 from pathlib import Path
+
+from src.data.fingerprints import (
+    canonical_sha256 as _canonical_sha256,
+    file_sha256 as _file_sha256,
+)
 from typing import Any
 
 SUMMARY_PROVENANCE_SCHEMA_VERSION = "text-summary-provenance/v1"
-
-
-def _canonical_sha256(payload: Any) -> str:
-    encoded = json.dumps(
-        payload,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()
 
 
 def _normalize_character_overview(value: object) -> object:
@@ -29,14 +24,6 @@ def _normalize_character_overview(value: object) -> object:
     except json.JSONDecodeError:
         return value
     return parsed
-
-
-def _file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def summary_source_fingerprint(

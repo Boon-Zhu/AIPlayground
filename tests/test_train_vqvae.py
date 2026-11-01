@@ -488,7 +488,7 @@ class TestRun:
         """真实入口共同消费资产、多跨度选择和 02 逐帧证据。"""
         data_root = tmp_path / "data"
         data_root.mkdir()
-        clip_ids = ["clip_cal_a", "clip_cal_b"]
+        clip_ids = ["clip_cal_a", "clip_cal_b", "clip_cal_val"]
         evidence_statuses = [
             EvidenceStatus.EDGE_COPY,
             *([EvidenceStatus.INTERPOLATED] * 3),
@@ -518,7 +518,7 @@ class TestRun:
             )
         splits_path = tmp_path / "splits.json"
         splits_path.write_text(
-            json.dumps({"train": clip_ids, "val": [], "test": []}),
+            json.dumps({"train": clip_ids[:2], "val": clip_ids[2:], "test": []}),
             encoding="utf-8",
         )
         scope_path = tmp_path / "scope.json"
@@ -530,7 +530,7 @@ class TestRun:
                     "split": "train",
                     "clips": {
                         clip_id: {"status": "admitted", "reason": "fixture"}
-                        for clip_id in clip_ids
+                        for clip_id in clip_ids[:2]
                     },
                 }
             ),
@@ -823,3 +823,153 @@ def test_empty_anchor_crop_trains_and_evaluates_with_source_reference(
                 evaluate(model, Subset(ds, [1]), torch.device("cpu"), cfg)
         finally:
             writer.close()
+
+
+def test_calibrated_build_data_respects_frozen_split_and_exclusions(
+    tmp_path: Path,
+) -> None:
+    data_root, splits_path, asset_path = _make_multispan_calibration_fixture(tmp_path)
+    _make_blendshape_file(data_root / "extra" / "extra_blendshape.npy", 9)
+    cfg = _make_cfg(tmp_path, synthetic=False)
+    cfg.training.data_dir = str(data_root)
+    cfg.training.loss_calibration = {
+        "enabled": True,
+        "asset_path": str(asset_path),
+        "splits_file": str(splits_path),
+        "spans": [1, 2, 4],
+        "quantile": "0.95",
+        "allow_partial_evidence": False,
+    }
+    train, val = build_data(cfg)
+    assert isinstance(train, BlendshapeDataset)
+    assert {Path(path).name for path in train.files} == {
+        "clip_calibration_guard_blendshape.npy"
+    }
+    assert isinstance(val, BlendshapeDataset)
+    assert val.files == []
+
+
+def test_calibrated_build_data_excludes_pending_and_test(tmp_path: Path) -> None:
+    root = tmp_path / "data"
+    ids = ["admitted", "pending", "excluded", "validation", "heldout"]
+    for clip_id in ids:
+        path = root / clip_id / f"{clip_id}_blendshape.npy"
+        _make_blendshape_file(path, 9)
+        write_blendshape_evidence(
+            path,
+            statuses=[EvidenceStatus.RELIABLE] * 9,
+            reasons=["ok"] * 9,
+            metadata={"fixture": "TEST ONLY"},
+        )
+    splits = tmp_path / "splits.json"
+    splits.write_text(json.dumps({"train": ids[:3], "val": ids[3:4], "test": ids[4:]}))
+    scope = tmp_path / "scope.json"
+    scope.write_text(
+        json.dumps(
+            {
+                "schema_version": "loss-calibration-scope/v1",
+                "admission_version": "TEST ONLY",
+                "split": "train",
+                "clips": {
+                    "admitted": {"status": "admitted", "reason": "fixture"},
+                    "pending": {"status": "pending", "reason": "fixture"},
+                    "excluded": {"status": "excluded", "reason": "fixture"},
+                },
+            }
+        )
+    )
+    asset = build_loss_scale_calibration(
+        data_root=root,
+        splits_path=splits,
+        scope_path=scope,
+        spans=[1],
+        quantiles=[0.9, 0.95, 0.99],
+        endpoint_scale_floor=0.01,
+        activity_reference_floor=0.02,
+        provisional_quantile=0.95,
+    )
+    asset_path = tmp_path / "asset.json"
+    write_loss_scale_calibration(asset_path, asset)
+    cfg = _make_cfg(tmp_path, synthetic=False)
+    cfg.training.data_dir = str(root)
+    cfg.training.loss_calibration = {
+        "enabled": True,
+        "asset_path": str(asset_path),
+        "splits_file": str(splits),
+        "spans": [1],
+        "quantile": "0.95",
+        "allow_partial_evidence": True,
+    }
+    train, val = build_data(cfg)
+    assert isinstance(train, BlendshapeDataset) and isinstance(val, BlendshapeDataset)
+    assert [Path(path).name for path in train.files] == ["admitted_blendshape.npy"]
+    assert [Path(path).name for path in val.files] == ["validation_blendshape.npy"]
+
+
+def test_calibrated_long_gap_failure_writes_current_isolation_report(
+    tmp_path: Path,
+) -> None:
+    """标定资产自洽但训练范围改变时，先覆盖旧报告并拒绝启动。"""
+    root, splits_path, _ = _make_multispan_calibration_fixture(tmp_path)
+    clip_id = "clip_calibration_guard"
+    path = root / clip_id / f"{clip_id}_blendshape.npy"
+    statuses = [
+        EvidenceStatus.RELIABLE,
+        EvidenceStatus.RELIABLE,
+        EvidenceStatus.INTERPOLATED,
+        EvidenceStatus.INTERPOLATED,
+        EvidenceStatus.INTERPOLATED,
+        *([EvidenceStatus.RELIABLE] * 4),
+    ]
+    write_blendshape_evidence(path, statuses=statuses, reasons=["fixture"] * 9)
+    asset = build_loss_scale_calibration(
+        data_root=root,
+        splits_path=splits_path,
+        scope_path=tmp_path / "scope.json",
+        spans=[1, 2, 4],
+        quantiles=[0.9, 0.95, 0.99],
+        endpoint_scale_floor=0.01,
+        activity_reference_floor=0.02,
+        provisional_quantile=0.95,
+    )
+    asset_path = tmp_path / "updated-calibration.json"
+    write_loss_scale_calibration(asset_path, asset)
+    cfg = _make_cfg(tmp_path, synthetic=False)
+    cfg.training.data_dir = str(root)
+    cfg.data.missing_evidence = {
+        "enabled": True,
+        "unknown_policy": "mask",
+        "interpolated_endpoint_weight": 0.4,
+        "pair_weight_floor": 0.1,
+        "long_gap_frames": 2,
+    }
+    cfg.training.loss_calibration = {
+        "enabled": True,
+        "asset_path": str(asset_path),
+        "splits_file": str(splits_path),
+        "spans": [1, 2, 4],
+        "quantile": "0.95",
+        "allow_partial_evidence": False,
+    }
+    report_path = tmp_path / "outputs" / "missing_evidence_vqvae.json"
+    report_path.parent.mkdir(parents=True)
+    report_path.write_text('{"stale": true}', encoding="utf-8")
+
+    with pytest.raises(ValueError, match="标定 admitted train"):
+        run(cfg)
+
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert "stale" not in report
+    assert report["stage"] == "stage1"
+    assert report["evidence_summary"]["isolated_clips"] == 1
+    assert report["isolated_clips"] == [
+        {
+            "clip_id": clip_id,
+            "reason": "continuous_missing_evidence_exceeds_threshold",
+            "rule_version": report["rule_version"],
+            "affected_ranges": [{"start_frame": 2, "end_frame": 5, "length": 3}],
+            "threshold_frames": 2,
+        }
+    ]
+    assert report["rule_version"]
+    assert not (tmp_path / "checkpoints" / "vqvae" / "vqvae_final.pt").exists()

@@ -12,6 +12,9 @@ from src.data.blink_references import (
     BlinkDetectionSettings,
     BlinkSourceReference,
     build_blink_source_reference,
+    closure_platform,
+    sequence_fingerprint,
+    evidence_status_fingerprint,
 )
 from src.data.missing_evidence import EvidenceStatus
 
@@ -101,6 +104,12 @@ def evaluate_blink_source(
             "status": "insufficient_evidence",
             "reason": "invalid_sequence_or_evidence",
         }
+    if (
+        sequence_fingerprint(gt) != source.sequence_sha256
+        or evidence_status_fingerprint(evidence_statuses)
+        != source.evidence_status_sha256
+    ):
+        raise ValueError("眨眼参照与 GT 或证据不一致")
     statuses = tuple(EvidenceStatus(value) for value in evidence_statuses)
     reliable = np.array([status == EvidenceStatus.RELIABLE for status in statuses])
     indices = [
@@ -144,15 +153,10 @@ def evaluate_blink_source(
             if not len(available):
                 continue
             predicted_max = float(np.max(pred[available, eye_index]))
-            peaks = available[
-                np.isclose(
-                    pred[available, eye_index],
-                    predicted_max,
-                    rtol=0.0,
-                    atol=source.plateau_atol,
-                )
-            ]
-            peak_frame = float((peaks[0] + peaks[-1]) / 2.0)
+            peak_start, peak_end = closure_platform(
+                pred[available, eye_index], available, source.plateau_atol
+            )
+            peak_frame = (peak_start + peak_end) / 2.0
             truth_peak = eye.representative_frame
             peak_error = (
                 abs(peak_frame - truth_peak)

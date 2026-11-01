@@ -26,3 +26,5 @@
 - [x] 工具应稳定输出模型失败或证据不足结果，但实现、fixture 和适用测试必须全部通过；测试失败时不得关闭本票。
 
 **Evidence:** [10-continuous-free-generation-and-independent-quality-acceptance](../evidence/10-continuous-free-generation-and-independent-quality-acceptance.md)。实现和合成 CPU 回归完成，待主代理复核；生产参数未标定，未执行真实模型质量评价。
+
+独立 review 后续修复与限制见 [review-fixes evidence](../evidence/review-fixes.md)；原评审发现保留。

@@ -23,6 +23,7 @@ class QualityProtocol:
     mouth_channels: tuple[str, ...]
     mouth_min_gt_change: float
     mouth_max_change_error: float
+    mouth_max_position_error: float
     static_channels: tuple[str, ...]
     static_long_span: int
     static_max_short_change: float
@@ -60,6 +61,7 @@ class QualityProtocol:
         for value in (
             self.mouth_min_gt_change,
             self.mouth_max_change_error,
+            self.mouth_max_position_error,
             self.static_max_short_change,
             self.static_max_long_change,
             self.blink_max_penalty,
@@ -195,16 +197,25 @@ def evaluate_quality_source(
                 continue
             motion = float(np.abs(truth_short).mean())
             error = float(np.abs(predicted_short - truth_short).mean())
+            position_error = float(
+                np.abs(pred[mask][:, indices] - gt[mask][:, indices]).mean(axis=0).max()
+            )
             status = (
                 "insufficient_evidence"
                 if motion < protocol.mouth_min_gt_change
-                else ("pass" if error <= protocol.mouth_max_change_error else "fail")
+                else (
+                    "pass"
+                    if error <= protocol.mouth_max_change_error
+                    and position_error <= protocol.mouth_max_position_error
+                    else "fail"
+                )
             )
             result[name] = {
                 "status": status,
                 "units": len(truth_short),
                 "ground_truth_change": motion,
                 "change_error": error,
+                "position_error": position_error,
                 "applicable_frames": int(mask.sum()),
             }
         else:

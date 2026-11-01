@@ -53,6 +53,48 @@ from src.data.key_state_anchors import (
 from src.models.text_encoder import summary_to_text
 
 
+def _load_optional_blink_reference(
+    blend_path: str | Path,
+    *,
+    clip_id: str,
+    frame_count: int,
+    settings: BlinkReferenceConsumerSettings,
+) -> BlinkSourceReference | None:
+    if not settings.enabled:
+        return None
+    path = blink_reference_path(blend_path)
+    if not path.is_file():
+        if settings.required:
+            raise FileNotFoundError(f"{clip_id}: 缺少眨眼参照 sidecar {path.name}")
+        return None
+    return load_blink_source_reference(
+        path,
+        expected_clip_id=clip_id,
+        frame_count=frame_count,
+        blendshape_path=blend_path,
+    )
+
+
+def _map_blink_reference(
+    source: BlinkSourceReference | None,
+    *,
+    clip_id: str,
+    evidence: EvidenceRecord,
+    start_frame: int,
+    end_frame: int,
+) -> BlinkWindowReference:
+    if source is None:
+        return unknown_blink_window_reference(
+            clip_id=clip_id, start_frame=start_frame, end_frame=end_frame
+        )
+    return build_blink_window_reference(
+        source,
+        evidence_statuses=evidence.statuses,
+        start_frame=start_frame,
+        end_frame=end_frame,
+    )
+
+
 class MultimodalSample(TypedDict):
     """多模态样本（B3-33）：窗口切片后的全部字段。"""
 
@@ -181,7 +223,7 @@ class BlendshapeDataset(Dataset[torch.Tensor | BlendshapeSample]):
             )
         else:
             self.files = sorted(files)
-        if not self.files:
+        if not self.files and files is None:
             raise FileNotFoundError(f"在 {data_dir} 中未找到 .npy 或 .pt 文件")
 
         # 预计算所有窗口索引: (file_idx, start_frame)
@@ -356,18 +398,14 @@ class BlendshapeDataset(Dataset[torch.Tensor | BlendshapeSample]):
         clip_id: str,
     ) -> None:
         """加载一个源片段的可选眨眼参照。"""
-        if not self.blink_references.enabled:
-            return
-        path = blink_reference_path(blendshape_path)
-        if not path.is_file():
-            if self.blink_references.required:
-                raise FileNotFoundError(f"{clip_id}: 缺少眨眼参照 sidecar {path.name}")
-            return
-        self._file_blink_sources[file_idx] = load_blink_source_reference(
-            path,
-            expected_clip_id=clip_id.removesuffix("_blendshape"),
+        source = _load_optional_blink_reference(
+            blendshape_path,
+            clip_id=clip_id.removesuffix("_blendshape"),
             frame_count=int(self._get_file(file_idx).shape[0]),
+            settings=self.blink_references,
         )
+        if source is not None:
+            self._file_blink_sources[file_idx] = source
 
     def _window_blink_reference(
         self,
@@ -378,17 +416,10 @@ class BlendshapeDataset(Dataset[torch.Tensor | BlendshapeSample]):
         end_frame: int,
     ) -> BlinkWindowReference:
         """映射源片段参照；缺 sidecar 时返回明确未知三态。"""
-        source = self._file_blink_sources.get(file_idx)
-        if source is None:
-            return unknown_blink_window_reference(
-                clip_id=clip_id,
-                start_frame=start_frame,
-                end_frame=end_frame,
-            )
-        record = self._file_evidence[file_idx]
-        return build_blink_window_reference(
-            source,
-            evidence_statuses=record.statuses,
+        return _map_blink_reference(
+            self._file_blink_sources.get(file_idx),
+            clip_id=clip_id,
+            evidence=self._file_evidence[file_idx],
             start_frame=start_frame,
             end_frame=end_frame,
         )
@@ -668,19 +699,15 @@ class MultimodalDataset(Dataset[MultimodalSample]):
 
     def _load_blink_source(self, clip_id: str, frame_count: int) -> None:
         """加载片段级眨眼参照；缺省时保留不完整或不确定三态。"""
-        if not self.blink_references.enabled:
-            return
         blend_path = self.data_dir / clip_id / f"{clip_id}_blendshape.npy"
-        path = blink_reference_path(blend_path)
-        if not path.is_file():
-            if self.blink_references.required:
-                raise FileNotFoundError(f"{clip_id}: 缺少眨眼参照 sidecar {path.name}")
-            return
-        self._clip_blink_sources[clip_id] = load_blink_source_reference(
-            path,
-            expected_clip_id=clip_id,
+        source = _load_optional_blink_reference(
+            blend_path,
+            clip_id=clip_id,
             frame_count=frame_count,
+            settings=self.blink_references,
         )
+        if source is not None:
+            self._clip_blink_sources[clip_id] = source
 
     def _load_clip(self, clip_id: str) -> dict[str, Any]:
         """加载片段五个文件，带 LRU 缓存（B3-35）。"""
@@ -854,16 +881,10 @@ class MultimodalDataset(Dataset[MultimodalSample]):
         end_frame: int,
     ) -> BlinkWindowReference:
         """把完整源片段参照映射到当前训练窗口。"""
-        source = self._clip_blink_sources.get(clip_id)
-        if source is None:
-            return unknown_blink_window_reference(
-                clip_id=clip_id,
-                start_frame=start_frame,
-                end_frame=end_frame,
-            )
-        return build_blink_window_reference(
-            source,
-            evidence_statuses=self._clip_evidence[clip_id].statuses,
+        return _map_blink_reference(
+            self._clip_blink_sources.get(clip_id),
+            clip_id=clip_id,
+            evidence=self._clip_evidence[clip_id],
             start_frame=start_frame,
             end_frame=end_frame,
         )
