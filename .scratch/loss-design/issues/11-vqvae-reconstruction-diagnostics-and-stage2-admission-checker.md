@@ -25,3 +25,5 @@
 ## Implementation evidence
 
 实现、同步后的合成 CPU 回归和边界见 [11 evidence](../evidence/11-vqvae-reconstruction-diagnostics-and-stage2-admission-checker.md)。能力交付不代表当前模型已准入，生产参数仍待标定。
+
+最终增量 review 的 11-S1 / 11-S2 修复及协议变更见 [review-fixes evidence](../evidence/review-fixes.md#11-最终增量-review-修复11-s1--11-s2)，等待原 reviewer 定向复核。

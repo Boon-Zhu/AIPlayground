@@ -76,7 +76,10 @@ class _LazyImageLandmarker:
         """IMAGE 模式检测；首次调用时创建底层 landmarker。"""
         if self._landmarker is None:
             self._landmarker = self._extractor._create_landmarker("IMAGE")
-        return self._landmarker.detect(image)
+        landmarker = self._landmarker
+        if landmarker is None:
+            raise RuntimeError("IMAGE landmarker 创建失败")
+        return landmarker.detect(image)
 
     def close(self) -> None:
         """关闭已创建的 landmarker；未创建时不做任何事。"""

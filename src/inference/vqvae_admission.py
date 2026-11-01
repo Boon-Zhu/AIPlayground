@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 from pathlib import Path
@@ -24,6 +23,7 @@ from src.data.blink_references import (
     closure_platform,
     load_blink_source_reference,
 )
+from src.data.fingerprints import file_sha256
 from src.data.key_state_anchors import AnchorSettings, select_key_state_anchors
 from src.data.missing_evidence import (
     EvidenceStatus,
@@ -35,19 +35,33 @@ from src.models.vq_vae import VQVAE
 from src.training.activity_supervision import functional_groups
 
 
-def _sha(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
 def _asset(asset: Any, name: str) -> Path:
     if not isinstance(asset, dict) or set(asset) != {"path", "sha256"}:
         raise ValueError(f"{name} 资产路径和 SHA256 必须完整冻结")
     path = Path(asset["path"])
     if not path.is_file():
         raise FileNotFoundError(f"{name} 资产缺失: {path}")
-    if not isinstance(asset["sha256"], str) or _sha(path) != asset["sha256"]:
+    if not isinstance(asset["sha256"], str) or file_sha256(path) != asset["sha256"]:
         raise ValueError(f"{name} SHA256 不匹配")
     return path
+
+
+def _anchor_weights(protocol: dict[str, Any]) -> dict[str, float]:
+    weights = protocol.get("anchor_channel_weights")
+    if not isinstance(weights, dict) or set(weights) != set(ACTION_CHANNEL_NAMES):
+        raise ValueError("锚点通道权重必须完整冻结")
+    if any(
+        isinstance(v, bool)
+        or not isinstance(v, (int, float))
+        or not math.isfinite(v)
+        or v < 0
+        for v in weights.values()
+    ):
+        raise ValueError("锚点通道权重必须有限非负")
+    result = {name: float(weights[name]) for name in ACTION_CHANNEL_NAMES}
+    if sum(result.values()) <= 0:
+        raise ValueError("锚点通道权重总和必须为正")
+    return result
 
 
 def _motion_references(
@@ -229,6 +243,30 @@ def diagnose_reconstruction(
                 stage=1,
             )
             error = torch.abs(out["reconstructed"][0] - x)
+            anchor_weights = _anchor_weights(protocol)
+            channel_counts = {
+                name: int(anchors[:, index].sum())
+                for name, index in zip(
+                    ACTION_CHANNEL_NAMES, ACTION_CHANNEL_INDICES, strict=True
+                )
+            }
+            channel_errors = {
+                name: float(error[:, index][anchors[:, index]].mean())
+                for name, index in zip(
+                    ACTION_CHANNEL_NAMES, ACTION_CHANNEL_INDICES, strict=True
+                )
+                if channel_counts[name]
+            }
+            weight_total = sum(anchor_weights[name] for name in channel_errors)
+            if weight_total <= 0:
+                raise ValueError("有锚点的通道权重总和必须为正")
+            anchor_mae = (
+                sum(
+                    channel_errors[name] * anchor_weights[name]
+                    for name in channel_errors
+                )
+                / weight_total
+            )
             groups = functional_groups(BLENDSHAPE_NAMES, stage=1)
             action_pred = out["reconstructed"][0][:, list(ACTION_CHANNEL_INDICES)]
             changes = {}
@@ -295,14 +333,10 @@ def diagnose_reconstruction(
                         )
                         for name, members in groups.items()
                     },
-                    "anchor_mae": float(error[anchors].mean()),
+                    "anchor_mae": anchor_mae,
                     "anchor_count": int(anchors.sum()),
-                    "anchor_channel_mae": {
-                        name: float(error[:, index][anchors[:, index]].mean())
-                        for name, index in zip(
-                            ACTION_CHANNEL_NAMES, ACTION_CHANNEL_INDICES, strict=True
-                        )
-                    },
+                    "anchor_channel_count": channel_counts,
+                    "anchor_channel_mae": channel_errors,
                     "change_by_activity": changes,
                     "activity_state_counts": {
                         str(span): {str(v): int((state == v).sum()) for v in (-1, 0, 1)}
@@ -335,8 +369,16 @@ def run_admission(manifest_path: Path, out_dir: Path) -> int:
         or not protocol["version"].strip()
     ):
         raise ValueError("清单和协议版本必须冻结")
-    if set(protocol) != {"version", "quality", "blink", "activity", "anchors"}:
-        raise ValueError("阶段 1 准入协议未完整冻结")
+    if set(protocol) != {
+        "version",
+        "quality",
+        "blink",
+        "activity",
+        "anchors",
+        "anchor_channel_weights",
+    }:
+        raise ValueError("阶段 1 准入协议未完整冻结，须提供锚点通道权重")
+    _anchor_weights(protocol)
     limits = protocol["blink"]
     if (
         not isinstance(limits, dict)
@@ -385,7 +427,7 @@ def run_admission(manifest_path: Path, out_dir: Path) -> int:
         or not cache["version"].strip()
         or not isinstance(cache.get("extraction_version"), str)
         or not cache["extraction_version"].strip()
-        or cache.get("checkpoint_sha256") != _sha(checkpoint)
+        or cache.get("checkpoint_sha256") != file_sha256(checkpoint)
         or not isinstance(cache.get("clips"), dict)
     ):
         raise ValueError("缓存版本缺失或与 checkpoint 不匹配")
@@ -417,10 +459,7 @@ def run_admission(manifest_path: Path, out_dir: Path) -> int:
     ):
         raise ValueError("适用区间清单不完整或重复")
     sample_by_id = {c["clip_id"]: c for c in sample_clips}
-    if set(sample_by_id) != {c["clip_id"] for c in clips} or any(
-        sample_by_id[c["clip_id"]].get("applicability") != c.get("applicability")
-        for c in clips
-    ):
+    if set(sample_by_id) != {c["clip_id"] for c in clips}:
         raise ValueError("适用区间与冻结清单不匹配")
     rows = []
     for clip in clips:
@@ -429,11 +468,19 @@ def run_admission(manifest_path: Path, out_dir: Path) -> int:
         blink_path = _asset(clip.get("blink_reference"), f"{clip_id} 眨眼参照")
         evidence_path = _asset(clip.get("evidence"), f"{clip_id} 缺失证据")
         codes_path = _asset(clip.get("codes"), f"{clip_id} 离散码缓存")
+        sample_entry = sample_by_id[clip_id]
+        sample_fingerprints = sample_entry.get("input_fingerprints")
+        if (
+            not isinstance(sample_fingerprints, dict)
+            or sample_fingerprints.get("_blendshape.npy") != file_sha256(gt_path)
+            or sample_fingerprints.get("evidence") != file_sha256(evidence_path)
+        ):
+            raise ValueError(f"{clip_id} 质量样本 GT 或证据指纹缺失或不一致")
         binding = cache["clips"].get(clip_id)
         if (
             not isinstance(binding, dict)
-            or binding.get("ground_truth_sha256") != _sha(gt_path)
-            or binding.get("codes_sha256") != _sha(codes_path)
+            or binding.get("ground_truth_sha256") != file_sha256(gt_path)
+            or binding.get("codes_sha256") != file_sha256(codes_path)
         ):
             raise ValueError(f"{clip_id} 缓存版本缺失或来源不匹配")
         gt = np.load(gt_path, allow_pickle=False).astype(np.float32)
@@ -512,7 +559,7 @@ def run_admission(manifest_path: Path, out_dir: Path) -> int:
         quality_result = evaluate_quality_source(
             gt,
             pred,
-            reference=clip.get("applicability", {}),
+            reference=sample_entry,
             evidence=evidence.statuses,
             blink=None,
             protocol=quality,
@@ -561,23 +608,25 @@ def run_admission(manifest_path: Path, out_dir: Path) -> int:
         "status": status,
         "stage2_admitted": status == "pass",
         "manifest": manifest,
-        "manifest_sha256": _sha(manifest_path),
-        "checkpoint_sha256": _sha(checkpoint),
-        "cache_manifest_sha256": _sha(cache_path),
+        "manifest_sha256": file_sha256(manifest_path),
+        "checkpoint_sha256": file_sha256(checkpoint),
+        "cache_manifest_sha256": file_sha256(cache_path),
         "cache_version": cache["version"],
         "cache_extraction_version": cache["extraction_version"],
         "sample_version": sample["sample_version"],
         "implementation": {
-            "admission_sha256": _sha(Path(__file__)),
-            "model_sha256": _sha(Path(__file__).parents[1] / "models/vq_vae.py"),
-            "quality_sha256": _sha(Path(__file__).parent / "quality_evaluation.py"),
-            "activity_sha256": _sha(
+            "admission_sha256": file_sha256(Path(__file__)),
+            "model_sha256": file_sha256(Path(__file__).parents[1] / "models/vq_vae.py"),
+            "quality_sha256": file_sha256(
+                Path(__file__).parent / "quality_evaluation.py"
+            ),
+            "activity_sha256": file_sha256(
                 Path(__file__).parents[1] / "data/activity_references.py"
             ),
-            "anchor_sha256": _sha(
+            "anchor_sha256": file_sha256(
                 Path(__file__).parents[1] / "data/key_state_anchors.py"
             ),
-            "blink_reference_sha256": _sha(
+            "blink_reference_sha256": file_sha256(
                 Path(__file__).parents[1] / "data/blink_references.py"
             ),
             "torch_version": str(torch.__version__),

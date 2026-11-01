@@ -754,9 +754,11 @@ class TestAsyncClose:
 
     @staticmethod
     def _extractor_with_workers(workers: int, base_cfg) -> BlendshapeExtractor:
+        config_values = OmegaConf.to_container(base_cfg, resolve=True)
+        assert isinstance(config_values, dict)
         cfg = OmegaConf.create(
             {
-                **OmegaConf.to_container(base_cfg, resolve=True),
+                **config_values,
                 "async_close_workers": workers,
             }
         )
@@ -794,9 +796,11 @@ class TestAsyncClose:
         assert closed.is_set()
 
     def test_negative_workers_rejected(self, default_cfg) -> None:
+        config_values = OmegaConf.to_container(default_cfg, resolve=True)
+        assert isinstance(config_values, dict)
         cfg = OmegaConf.create(
             {
-                **OmegaConf.to_container(default_cfg, resolve=True),
+                **config_values,
                 "async_close_workers": -1,
             }
         )
