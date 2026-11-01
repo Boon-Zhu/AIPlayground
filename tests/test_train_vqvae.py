@@ -664,3 +664,162 @@ class TestBuildData:
         cfg = _make_cfg(tmp_path, synthetic=False)
         with pytest.raises(FileNotFoundError, match="未找到"):
             build_data(cfg)
+
+
+def test_finite_anchor_run_consumes_synthetic_fixture(tmp_path: Path) -> None:
+    from src.blendshape import ACTION_CHANNEL_NAMES
+
+    cfg = _make_cfg(tmp_path, num_samples=3, batch_size=2)
+    cfg.data.seq_len = 9
+    cfg.training.loss_weights.anchors = 0.1
+    cfg.training.position_supervision = {
+        "objective": "finite_anchors",
+        "frozen": True,
+        "grid_spacing": 2,
+        "max_per_channel": 4,
+        "prominence": 0.1,
+        "min_separation": 1,
+        "channel_weights": {name: 1.0 for name in ACTION_CHANNEL_NAMES},
+    }
+    previous_threads = torch.get_num_threads()
+    torch.set_num_threads(1)
+    try:
+        train, val = build_data(cfg)
+        from src.data.dataset import blendshape_collate
+
+        batch = blendshape_collate([train[0]])
+        assert "anchor_mask" in batch
+        assert batch["anchor_mask"].shape == (1, 9, 52)
+        assert not batch["anchor_mask"][..., 0].any()
+        assert len(val) == 1
+        run(cfg)
+        assert (tmp_path / "checkpoints/vqvae/vqvae_final.pt").is_file()
+    finally:
+        torch.set_num_threads(previous_threads)
+
+
+def test_evaluate_anchor_loss_independent_of_batch_partition(tmp_path: Path) -> None:
+    from src.blendshape import ACTION_CHANNEL_NAMES, BLENDSHAPE_NAMES
+    from src.data.dataset import SyntheticBlendshapeDataset
+    from src.training.train_vqvae import evaluate
+
+    cfg = _make_cfg(tmp_path, num_samples=3, batch_size=1)
+    cfg.data.seq_len = 9
+    cfg.training.loss_weights.anchors = 0.1
+    cfg.training.position_supervision = {
+        "objective": "finite_anchors",
+        "frozen": True,
+        "grid_spacing": 2,
+        "max_per_channel": 4,
+        "prominence": 0.1,
+        "min_separation": 1,
+        "channel_weights": {name: 1.0 for name in ACTION_CHANNEL_NAMES},
+    }
+    ds = SyntheticBlendshapeDataset(num_samples=3, seq_len=9, return_evidence=True)
+    eye = BLENDSHAPE_NAMES.index("eyeBlinkLeft")
+    jaw = BLENDSHAPE_NAMES.index("jawOpen")
+    ds.data = [torch.zeros(9, 52) for _ in range(3)]
+    ds.anchors = [torch.zeros(9, 52, dtype=torch.bool) for _ in range(3)]
+    ds.data[0][:, eye] = 1
+    ds.data[1][:, eye] = 5
+    ds.data[2][:, jaw] = 3
+    ds.anchors[0][:3, eye] = True
+    ds.anchors[1][0, eye] = True
+    ds.anchors[2][0, jaw] = True
+
+    class ZeroModel(torch.nn.Module):
+        def forward(
+            self, x: torch.Tensor, valid_frames: torch.Tensor
+        ) -> dict[str, torch.Tensor]:
+            return {
+                "reconstructed": torch.zeros_like(x),
+                "commitment_loss": x.new_zeros(()),
+            }
+
+    values = []
+    for size in (1, 2, 3, 4):
+        cfg.training.batch_size = size
+        values.append(evaluate(ZeroModel(), ds, torch.device("cpu"), cfg))
+    assert [v["loss_anchors"] for v in values] == pytest.approx(
+        [0.25, 0.25, 0.25, 0.25]
+    )
+    assert [v["loss"] for v in values] == pytest.approx([0.25, 0.25, 0.25, 0.25])
+
+
+def test_empty_anchor_crop_trains_and_evaluates_with_source_reference(
+    tmp_path: Path,
+) -> None:
+    from src.blendshape import ACTION_CHANNEL_NAMES
+    from src.data.dataset import blendshape_collate
+    from src.data.key_state_anchors import AnchorSettings
+    from src.data.missing_evidence import MissingEvidenceSettings
+    from src.training.train_vqvae import evaluate, train_epoch
+    from torch.utils.data import DataLoader, Subset
+    from torch.utils.tensorboard import SummaryWriter
+
+    path = tmp_path / "empty_crop_blendshape.npy"
+    data = np.zeros((15, 52), dtype=np.float32)
+    data[:, 1] = np.linspace(0, 0.1, 15)
+    np.save(path, data)
+    write_blendshape_evidence(
+        path, statuses=[EvidenceStatus.RELIABLE] * 15, reasons=["ok"] * 15
+    )
+    ds = BlendshapeDataset(
+        str(tmp_path),
+        seq_len=6,
+        stride=3,
+        return_evidence=True,
+        missing_evidence=MissingEvidenceSettings(enabled=True),
+        anchor_settings=AnchorSettings(2, 2, 0.5, 1),
+    )
+    sample = ds[1]
+    assert (
+        isinstance(sample, dict)
+        and "anchor_mask" in sample
+        and not sample["anchor_mask"].any()
+    )
+    assert "anchor_reference" in sample
+    cfg = _make_cfg(tmp_path, num_samples=3, batch_size=1)
+    cfg.training.loss_weights.anchors = 0.1
+    cfg.training.position_supervision = {
+        "objective": "finite_anchors",
+        "frozen": True,
+        "grid_spacing": 2,
+        "max_per_channel": 2,
+        "prominence": 0.5,
+        "min_separation": 1,
+        "channel_weights": {name: 1.0 for name in ACTION_CHANNEL_NAMES},
+    }
+
+    class LinearModel(torch.nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.factor = torch.nn.Parameter(torch.tensor(0.5))
+
+        def forward(
+            self, x: torch.Tensor, valid_frames: torch.Tensor
+        ) -> dict[str, torch.Tensor]:
+            return {
+                "reconstructed": x * self.factor,
+                "commitment_loss": self.factor * 0,
+            }
+
+    for size in (1, 2):
+        model = LinearModel()
+        optimizer = torch.optim.SGD(model.parameters(), lr=0.01)
+        scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lambda _: 1.0)
+        loader = DataLoader(
+            Subset(ds, [1, 0]), batch_size=size, collate_fn=blendshape_collate
+        )
+        writer = SummaryWriter(str(tmp_path / f"tb{size}"))
+        try:
+            result, _ = train_epoch(
+                model, loader, optimizer, scheduler, torch.device("cpu"), cfg, writer, 0
+            )
+            assert result["velocity"] > 0
+            cfg.training.batch_size = size
+            assert evaluate(model, ds, torch.device("cpu"), cfg)["loss_anchors"] >= 0
+            with pytest.raises(ValueError, match="验证集锚点集为空"):
+                evaluate(model, Subset(ds, [1]), torch.device("cpu"), cfg)
+        finally:
+            writer.close()
