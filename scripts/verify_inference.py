@@ -54,7 +54,12 @@ from src.inference.evaluation import (  # noqa: E402
     per_channel_mae,
     vqvae_roundtrip,
 )
+from src.inference.blink_evaluation import (
+    BlinkEvaluationProtocol,
+    evaluate_blink_source,
+)  # noqa: E402
 from src.data.blink_references import (  # noqa: E402
+    BlinkSourceReference,
     BlinkWindowReference,
     blink_reference_path,
     build_blink_window_reference,
@@ -385,6 +390,7 @@ class ClipOutcome:
     video: str | None = None
     blink_reference: dict[str, Any] = field(default_factory=dict)
     blink_event_score: float | None = None
+    blink_evaluation: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         """转成可 JSON 序列化的字典。"""
@@ -407,6 +413,7 @@ class ClipOutcome:
             "video": self.video,
             "blink_reference": self.blink_reference,
             "blink_event_score": self.blink_event_score,
+            "blink_evaluation": self.blink_evaluation,
         }
 
 
@@ -418,6 +425,7 @@ def evaluate_clip(
     video_source: str,
     out_dir: Path,
     make_video: bool,
+    blink_protocol: BlinkEvaluationProtocol | None = None,
 ) -> ClipOutcome:
     """跑单片段两种模式的推理、指标阶梯与复核视频。"""
     ground_truth = np.load(clip.artifact("_blendshape.npy")).astype(np.float32)
@@ -454,6 +462,42 @@ def evaluate_clip(
     primary_result = results[primary_mode]
     outcome.frames_pred = int(primary.shape[0])
     outcome.violations = check_contract(ground_truth, primary)
+    blink_source: BlinkSourceReference | None = None
+    blink_statuses: tuple[Any, ...] | None = None
+    if blink_protocol is not None:
+        blend_path = clip.artifact("_blendshape.npy")
+        source_path = blink_reference_path(blend_path)
+        if source_path.is_file():
+            source = load_blink_source_reference(
+                source_path,
+                expected_clip_id=clip.clip_id,
+                frame_count=len(ground_truth),
+            )
+            evidence = load_blendshape_evidence(
+                blend_path,
+                frame_count=len(ground_truth),
+                settings=MissingEvidenceSettings(enabled=True, unknown_policy="mask"),
+                clip_id=clip.clip_id,
+            )
+            blink_source = source
+            blink_statuses = evidence.statuses
+            outcome.blink_evaluation = evaluate_blink_source(
+                ground_truth,
+                primary,
+                source=source,
+                evidence_statuses=evidence.statuses,
+                protocol=blink_protocol,
+            )
+        else:
+            outcome.blink_evaluation = {
+                "status": "insufficient_evidence",
+                "reason": "missing_reference",
+            }
+    else:
+        outcome.blink_evaluation = {
+            "status": "insufficient_evidence",
+            "reason": "protocol_not_frozen",
+        }
     outcome.warnings.extend(list(primary_result.warnings))
     outcome.codes_sha1 = codes_sha1(primary_result.codes)
     outcome.timings_ms = dict(primary_result.timings_ms)
@@ -468,6 +512,39 @@ def evaluate_clip(
     except Exception as exc:
         outcome.warnings.append(f"VQ-VAE 往返基线失败: {exc}")
     ladder.update(predictions)
+
+    if (
+        blink_protocol is not None
+        and blink_source is not None
+        and blink_statuses is not None
+    ):
+        stage2_result = outcome.blink_evaluation.get("stage2")
+        if isinstance(stage2_result, dict):
+            stage2_result["trajectory"] = primary_mode
+        if "vqvae_roundtrip" in ladder:
+            reconstruction = evaluate_blink_source(
+                ground_truth,
+                ladder["vqvae_roundtrip"],
+                source=blink_source,
+                evidence_statuses=blink_statuses,
+                protocol=blink_protocol,
+            )
+            stage1_result = reconstruction.get("stage1")
+            if isinstance(stage1_result, dict):
+                stage1_result["trajectory"] = "vqvae_roundtrip"
+                outcome.blink_evaluation["stage1"] = stage1_result
+            else:
+                outcome.blink_evaluation["stage1"] = {
+                    "trajectory": "vqvae_roundtrip",
+                    "status": "insufficient_evidence",
+                    "reason": reconstruction.get("reason"),
+                }
+        else:
+            outcome.blink_evaluation["stage1"] = {
+                "trajectory": "vqvae_roundtrip",
+                "status": "insufficient_evidence",
+                "reason": "roundtrip_unavailable",
+            }
 
     for name, prediction in ladder.items():
         metrics = compute_metrics(ground_truth, prediction)
@@ -596,6 +673,7 @@ def load_outcomes(metrics_path: Path) -> tuple[list[ClipOutcome], dict[str, Any]
                 ],
                 video=entry.get("video"),
                 blink_reference=dict(entry.get("blink_reference") or {}),
+                blink_evaluation=dict(entry.get("blink_evaluation") or {}),
                 blink_event_score=(
                     None
                     if entry.get("blink_event_score") is None
@@ -663,7 +741,24 @@ def build_report(
     lines.append(
         "- 眨眼参照三态："
         + "、".join(f"{state} {count}" for state, count in sorted(blink_states.items()))
-        + "；硬事件评分：未生成（由票 09 接入）"
+        + (
+            "；硬事件评分：已按显式协议生成"
+            if any(o.blink_evaluation.get("status") == "evaluated" for o in outcomes)
+            else "；硬事件评分：未生成（无正式冻结协议或证据不足）"
+        )
+    )
+    lines.append("- 现有门禁不包含眨眼硬事件判定；证据不足不能作为眨眼质量通过。")
+    lines.append(
+        "- 眨眼阶段 1 使用 VQ-VAE 往返重建的原时间轨迹；阶段 2 使用生成器所选模式的事件轨迹，具体模式见片段记录。"
+    )
+    evaluation_states = Counter(
+        o.blink_evaluation.get("status", "not_available") for o in outcomes
+    )
+    lines.append(
+        "- 眨眼硬事件证据状态："
+        + "、".join(
+            f"{state} {count}" for state, count in sorted(evaluation_states.items())
+        )
     )
     isolated = ladder.get("isolated", {})
     copy_last = ladder.get("copy_last", {})
@@ -879,6 +974,9 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     """命令行参数。"""
     parser = argparse.ArgumentParser(description="推理验收：抽样、指标阶梯与复核视频")
     parser.add_argument(
+        "--config", default="configs/config.yaml", help="Hydra 入口配置路径"
+    )
+    parser.add_argument(
         "--out", default=None, help="产物目录（默认 outputs/verification/{时间戳}）"
     )
     parser.add_argument(
@@ -998,8 +1096,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         logger.error("没有可验收片段，请检查 --processed-root / 排除清单")
         return 1
 
-    cfg = load_config()
+    cfg = load_config(args.config)
     inference_cfg = cfg.pipeline.inference
+    raw_protocol = cfg.pipeline.get("blink_evaluation")
+    blink_protocol = None
+    if raw_protocol is not None:
+        values = dict(raw_protocol)
+        if any(value is not None for value in values.values()):
+            fields = set(BlinkEvaluationProtocol.__dataclass_fields__)
+            if set(values) != fields or any(value is None for value in values.values()):
+                raise ValueError("眨眼评价协议必须完整冻结，不能使用部分参数")
+            values["natural_duration_frames"] = tuple(values["natural_duration_frames"])
+            blink_protocol = BlinkEvaluationProtocol(**values)
     engine = BlendshapeInference(cfg, device=args.device, dtype=args.dtype)
     vqvae = load_vqvae(cfg)
     weights_dir = Path(str(inference_cfg.get("weights_dir", "checkpoints/full")))
@@ -1037,6 +1145,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             video_source=args.video_source,
             out_dir=out_dir,
             make_video=not args.no_videos,
+            blink_protocol=blink_protocol,
         )
         outcomes.append(outcome)
     wall_seconds = time.perf_counter() - started

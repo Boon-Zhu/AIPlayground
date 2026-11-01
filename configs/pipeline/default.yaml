@@ -30,6 +30,19 @@ blink_reference:
   source_start_known: true
   source_end_known: true
 
+# 评价协议未标定；全量字段显式冻结后才启用。
+blink_evaluation:
+  rule_version: null
+  count_base: null
+  miss_penalty: null
+  timing_tolerance_frames: null
+  stage1_tolerance: null
+  stage1_timing_tolerance_frames: null
+  duration_tolerance_frames: null
+  natural_duration_frames: null
+  quality_weight: null
+  matched_quality_ceiling_fraction: null
+
 asr_align:
   model_name: "Qwen/Qwen3-ForcedAligner-0.6B"
   device: "cuda"                        # 运行时经 utils.resolve_device() 解析（G17）
