@@ -24,3 +24,11 @@ Standards 复核追加：blink GT/evidence 文件摘要复用 `file_sha256`，�
 - TDD 红灯：`tests/test_train_vqvae.py -k calibrated_long_gap_failure` 原先因旧报告未被覆盖而失败；修复后该测试和原有未标定长缺失失败测试均通过。
 - `PYTHONDONTWRITEBYTECODE=1 /home/boon_zhu/project/transformer_demo/.venv/bin/pytest -q -p no:cacheprovider tests/test_train_vqvae.py tests/test_loss_scale_calibration.py tests/test_activity_supervision.py tests/test_dataset.py`：101 passed。
 - `ruff check`、`ruff format --check` 和 `pyright` 对 `src/training/train_vqvae.py tests/test_train_vqvae.py` 均通过；`git diff --check` 通过。未使用真实数据、真实标定或真实训练。
+
+## 11 最终增量 review 修复（11-S1 / 11-S2）
+
+- 11-S1：`run_admission` 直接消费冻结质量样本的根级片段 entry（`mouth_ranges`、`static_ranges`、两类 evidence 和 `input_fingerprints`），不再使用独立嵌套 `applicability`。样本中 `_blendshape.npy` 与 `evidence` 摘要必须存在且等于 11 实际加载文件的 SHA256，缺失或不一致直接拒绝。TEST ONLY 的 CLI fixture 使用 10 的 `ClipRef` / `input_fingerprints` 实际生成同一格式；还覆盖两项摘要各自缺失和篡改，四例均拒绝。旧眨眼参照测试先更新样本 GT 摘要，确保仍单独触达旧眨眼参照门禁。
+- 11-S2：冻结协议新增必填 `anchor_channel_weights`，要求 51 个动作通道权重有限、非负、总和为正；不提供生产默认值。原时间锚点误差先按通道分别求均值，再按有锚点通道的显式权重加权归一；报告同时输出每通道锚点计数。CLI 手算 fixture 中 jawOpen 有 4 点、每点误差 0.1，browInnerUp 有 2 点、每点误差 0.2，显式权重分别 0.25/0.75，结果为 0.175；缺失权重被拒绝。
+- Standards 11：准入模块文件摘要复用共享 `file_sha256`，与原 SHA256 文件字节契约一致。`src/data/blendshape_extract.py` 对可选 landmarker 做局部类型收窄，测试中对 `OmegaConf.to_container` 两处字典解包先确认 dict；不修改提取算法。
+
+验证：`OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONDONTWRITEBYTECODE=1 /home/boon_zhu/project/transformer_demo/.venv/bin/pytest -q -p no:cacheprovider tests/test_vqvae_admission.py tests/test_verify_inference.py tests/test_inference_evaluation.py tests/test_blink_references.py tests/test_build_blink_references.py tests/test_missing_evidence.py tests/test_key_state_anchors.py tests/test_activity_supervision.py tests/test_blendshape_extract.py`：177 passed。对 `git diff --name-only --diff-filter=ACMR -z 42c71530c548c4bdb5d06da99988ab582c07a692 HEAD -- '*.py'` 所列 54 个文件，分别执行主 repo venv 的 `ruff check`、`ruff format --check`、`pyright`：均通过，Pyright 0 errors / 0 warnings。所有输入、阈值与权重均是合成 fixture；未执行真实数据、模型训练、标定或批量推理。本轮没有实际生产准入结论。

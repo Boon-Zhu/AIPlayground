@@ -111,12 +111,27 @@ def _fixture(tmp_path, blink_frame=12):
         "mouth_evidence": {"source": "synthetic", "version": "v1"},
         "static_evidence": {"source": "synthetic", "version": "v1"},
     }
+    from scripts.verify_inference import ARTIFACT_SUFFIXES, ClipRef, input_fingerprints
+
+    for suffix in ARTIFACT_SUFFIXES:
+        path = tmp_path / f"fixture{suffix}"
+        if not path.exists():
+            path.write_bytes(b"TEST ONLY fixture")
+    (tmp_path / "transcript.txt").write_text("TEST ONLY", encoding="utf-8")
+    clip_ref = ClipRef("fixture", "etk", "B1", tmp_path, tmp_path, 1.0)
     sample_path = tmp_path / "sample.json"
     sample_path.write_text(
         json.dumps(
             {
                 "sample_version": "fixture-v1",
-                "clips": [{"clip_id": "fixture", "applicability": applicability}],
+                "clips": [
+                    {
+                        "clip_id": "fixture",
+                        **applicability,
+                        "evidence_version": "TEST ONLY",
+                        "input_fingerprints": input_fingerprints(clip_ref),
+                    }
+                ],
             }
         )
     )
@@ -158,6 +173,7 @@ def _fixture(tmp_path, blink_frame=12):
             "prominence": 0.01,
             "min_separation": 1,
         },
+        "anchor_channel_weights": {name: 1.0 for name in ACTION_CHANNEL_NAMES},
         "activity": {
             "spans": [1],
             "reference": {"1": {name: 0.1 for name in ACTION_CHANNEL_NAMES}},
@@ -181,7 +197,6 @@ def _fixture(tmp_path, blink_frame=12):
                 "evidence": asset(ev),
                 "evidence_rule_version": "ack-missing-supervision-1029/p25-v1",
                 "codes": asset(code_path),
-                "applicability": applicability,
             }
         ],
     }
@@ -355,6 +370,13 @@ def test_admission_rejects_stale_blink_reference(tmp_path):
     gt[12, 0] = 0.7
     np.save(gt_path, gt)
     manifest["clips"][0]["ground_truth"] = asset(gt_path)
+    sample_path = tmp_path / "sample.json"
+    sample = json.loads(sample_path.read_text())
+    sample["clips"][0]["input_fingerprints"]["_blendshape.npy"] = asset(gt_path)[
+        "sha256"
+    ]
+    sample_path.write_text(json.dumps(sample))
+    manifest["protocol"]["quality"]["sample_sha256"] = asset(sample_path)["sha256"]
     cache_path = tmp_path / "cache.json"
     cache = json.loads(cache_path.read_text())
     cache["clips"]["fixture"]["ground_truth_sha256"] = asset(gt_path)["sha256"]
@@ -408,3 +430,66 @@ def test_admission_manifest_hash_must_be_frozen(tmp_path):
     args[3] = "0" * 64
     with pytest.raises(ValueError, match="清单 SHA256"):
         main(args)
+
+
+@pytest.mark.parametrize("key", ["_blendshape.npy", "evidence"])
+@pytest.mark.parametrize("bad", ["stale", "missing"])
+def test_admission_rejects_unbound_quality_sample_inputs(tmp_path, key, bad):
+    manifest, asset = _fixture(tmp_path)
+    sample_path = tmp_path / "sample.json"
+    sample = json.loads(sample_path.read_text())
+    fingerprints = sample["clips"][0]["input_fingerprints"]
+    if bad == "missing":
+        del fingerprints[key]
+    else:
+        fingerprints[key] = "0" * 64
+    sample_path.write_text(json.dumps(sample))
+    manifest["protocol"]["quality"]["sample_sha256"] = asset(sample_path)["sha256"]
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="样本.*指纹"):
+        main(_args(manifest_path, tmp_path / "out"))
+
+
+def test_admission_anchor_error_reduces_channels_before_weights(tmp_path, monkeypatch):
+    from src.blendshape import ACTION_CHANNEL_NAMES, BLENDSHAPE_NAMES
+    from src.models.vq_vae import VQVAE
+
+    manifest, _ = _fixture(tmp_path)
+    manifest["protocol"]["anchor_channel_weights"] = {
+        name: (0.25 if name == "jawOpen" else 0.75 if name == "browInnerUp" else 0.0)
+        for name in ACTION_CHANNEL_NAMES
+    }
+    original_forward = VQVAE.forward
+
+    def fixed_errors(self, x, *args, **kwargs):
+        out = original_forward(self, x, *args, **kwargs)
+        reconstructed = x.clone()
+        reconstructed[..., BLENDSHAPE_NAMES.index("jawOpen")] += 0.1
+        reconstructed[..., BLENDSHAPE_NAMES.index("browInnerUp")] += 0.2
+        out["reconstructed"] = reconstructed
+        return out
+
+    monkeypatch.setattr(VQVAE, "forward", fixed_errors)
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(json.dumps(manifest))
+    out_dir = tmp_path / "out"
+    assert main(_args(manifest_path, out_dir)) == 0
+    action = json.loads((out_dir / "vqvae_admission.json").read_text())["clips"][0][
+        "diagnostics"
+    ]["action"]
+    assert action["anchor_channel_count"]["jawOpen"] == 4
+    assert action["anchor_channel_count"]["browInnerUp"] == 2
+    assert action["anchor_channel_mae"]["jawOpen"] == pytest.approx(0.1)
+    assert action["anchor_channel_mae"]["browInnerUp"] == pytest.approx(0.2)
+    assert action["anchor_mae"] == pytest.approx(0.175)
+
+
+@pytest.mark.parametrize("bad_weights", [None, {}, {"jawOpen": 1.0}])
+def test_admission_requires_frozen_anchor_channel_weights(tmp_path, bad_weights):
+    manifest, _ = _fixture(tmp_path)
+    manifest["protocol"]["anchor_channel_weights"] = bad_weights
+    path = tmp_path / "manifest.json"
+    path.write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="锚点.*权重"):
+        main(_args(path, tmp_path / "out"))
