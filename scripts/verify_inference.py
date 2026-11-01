@@ -21,6 +21,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import random
@@ -31,11 +32,12 @@ import time
 import wave
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+from omegaconf import OmegaConf
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -67,9 +69,14 @@ from src.data.blink_references import (  # noqa: E402
     unknown_blink_window_reference,
 )
 from src.data.missing_evidence import (  # noqa: E402
+    EVIDENCE_SUFFIX,
     MissingEvidenceSettings,
     load_blendshape_evidence,
     long_gap_record,
+)
+from src.inference.quality_evaluation import (  # noqa: E402
+    QualityProtocol,
+    evaluate_quality_source,
 )
 from src.inference.visualize import (  # noqa: E402
     BLENDSHAPE_NAMES,
@@ -190,6 +197,7 @@ def collect_clips(
     failure_ids: set[str] | None = None,
     overrun_ids: set[str] | None = None,
     long_gap_frames: int | None = None,
+    clip_ids: set[str] | None = None,
 ) -> SampleResult:
     """扫描 ``data/processed`` 并按排除规则收集候选片段。"""
     result = SampleResult()
@@ -207,6 +215,8 @@ def collect_clips(
             continue
         for clip_dir in sorted(p for p in batch_dir.iterdir() if p.is_dir()):
             clip_id = clip_dir.name
+            if clip_ids is not None and clip_id not in clip_ids:
+                continue
             source = source_of(clip_id)
             if source == "other":
                 result.excluded["未知来源"] += 1
@@ -357,6 +367,75 @@ def _sha1(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def input_fingerprints(clip: ClipRef) -> dict[str, str | None]:
+    """冻结每个推理和评价消费输入，缺失文件显式记录。"""
+    paths = {suffix: clip.artifact(suffix) for suffix in ARTIFACT_SUFFIXES}
+    paths["evidence"] = clip.processed_dir / f"{clip.clip_id}{EVIDENCE_SUFFIX}"
+    paths["blink_reference"] = blink_reference_path(clip.artifact("_blendshape.npy"))
+    paths["transcript"] = clip.raw_dir / "transcript.txt"
+    paths["context"] = clip.raw_dir / "context.json"
+    return {
+        name: _sha256(path) if path.is_file() else None for name, path in paths.items()
+    }
+
+
+def audit_frozen_sample(
+    outcomes: Sequence[ClipOutcome],
+    manifest: Mapping[str, Any],
+    manifest_text: str,
+    protocol: QualityProtocol,
+) -> list[str]:
+    """可在 report-only 重算清单与每个实际输入的冻结关系。"""
+    reasons: list[str] = []
+    try:
+        if not isinstance(manifest, Mapping) or not isinstance(manifest_text, str):
+            raise ValueError("清单或其快照类型无效")
+        if (
+            hashlib.sha256(manifest_text.encode("utf-8")).hexdigest()
+            != protocol.sample_sha256
+        ):
+            raise ValueError("清单 SHA256 不匹配")
+        if json.loads(manifest_text) != manifest:
+            raise ValueError("清单快照不一致")
+        if (
+            not isinstance(manifest.get("sample_version"), str)
+            or not manifest["sample_version"]
+        ):
+            raise ValueError("清单版本缺失")
+        entries = manifest["clips"]
+        if not isinstance(entries, list) or not entries:
+            raise ValueError("清单为空")
+        ids = [entry["clip_id"] for entry in entries]
+        if (
+            len(ids) != len(set(ids))
+            or len(outcomes) != len(ids)
+            or set(ids) != {outcome.clip_id for outcome in outcomes}
+        ):
+            raise ValueError("清单与源片段集合不一致或重复")
+        by_id = {entry["clip_id"]: entry for entry in entries}
+        for outcome in outcomes:
+            entry = by_id[outcome.clip_id]
+            if (
+                not entry.get("evidence_version")
+                or entry.get("input_fingerprints") != outcome.input_fingerprints
+            ):
+                reasons.append(f"{outcome.clip_id}: 冻结输入指纹或适用帧证据版本不匹配")
+            required = (*ARTIFACT_SUFFIXES, "evidence", "blink_reference", "transcript")
+            if any(not outcome.input_fingerprints.get(key) for key in required):
+                reasons.append(f"{outcome.clip_id}: 必需输入或证据缺失")
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+        reasons.append(f"冻结样本清单无效: {exc}")
+    return reasons
+
+
 def _git_commit() -> str:
     """当前提交（复现信息）。"""
     try:
@@ -391,6 +470,8 @@ class ClipOutcome:
     blink_reference: dict[str, Any] = field(default_factory=dict)
     blink_event_score: float | None = None
     blink_evaluation: dict[str, Any] = field(default_factory=dict)
+    quality: dict[str, Any] = field(default_factory=dict)
+    input_fingerprints: dict[str, str | None] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         """转成可 JSON 序列化的字典。"""
@@ -408,12 +489,15 @@ class ClipOutcome:
             "timings_ms": {k: round(v, 1) for k, v in self.timings_ms.items()},
             "worst_channels": [
                 {"channel": name, "mae": round(value, 5)}
-                for name, value in self.channel_mae[:10]
+                for name, value in self.channel_mae
             ],
             "video": self.video,
             "blink_reference": self.blink_reference,
+            "blink_reference_scope": "diagnostic_window_not_formal_denominator",
             "blink_event_score": self.blink_event_score,
             "blink_evaluation": self.blink_evaluation,
+            "quality": self.quality,
+            "input_fingerprints": self.input_fingerprints,
         }
 
 
@@ -426,6 +510,8 @@ def evaluate_clip(
     out_dir: Path,
     make_video: bool,
     blink_protocol: BlinkEvaluationProtocol | None = None,
+    quality_protocol: QualityProtocol | None = None,
+    quality_reference: Mapping[str, Any] | None = None,
 ) -> ClipOutcome:
     """跑单片段两种模式的推理、指标阶梯与复核视频。"""
     ground_truth = np.load(clip.artifact("_blendshape.npy")).astype(np.float32)
@@ -441,6 +527,7 @@ def evaluate_clip(
         frames_pred=0,
         metrics={},
         blink_reference=blink_reference.to_dict(),
+        input_fingerprints=input_fingerprints(clip),
     )
 
     predictions: dict[str, np.ndarray] = {}
@@ -448,10 +535,15 @@ def evaluate_clip(
     for mode, request in (("isolated", isolated_request), ("end2end", end2end_request)):
         try:
             result = engine.infer(request)
+            prediction = np.asarray(result.blendshape)
+            violations = check_contract(ground_truth, prediction)
         except Exception as exc:
             outcome.errors.append(f"{mode}: {type(exc).__name__}: {exc}")
             continue
-        predictions[mode] = np.asarray(result.blendshape)
+        if violations:
+            outcome.violations.extend(f"{mode}: {item}" for item in violations)
+            continue
+        predictions[mode] = prediction
         results[mode] = result
 
     if not predictions:
@@ -461,7 +553,6 @@ def evaluate_clip(
     primary_mode = "isolated" if "isolated" in predictions else next(iter(predictions))
     primary_result = results[primary_mode]
     outcome.frames_pred = int(primary.shape[0])
-    outcome.violations = check_contract(ground_truth, primary)
     blink_source: BlinkSourceReference | None = None
     blink_statuses: tuple[Any, ...] | None = None
     if blink_protocol is not None:
@@ -508,7 +599,12 @@ def evaluate_clip(
         "copy_last": copy_last_baseline(ground_truth),
     }
     try:
-        ladder["vqvae_roundtrip"] = vqvae_roundtrip(ground_truth, vqvae)
+        roundtrip = vqvae_roundtrip(ground_truth, vqvae)
+        violations = check_contract(ground_truth, roundtrip)
+        if violations:
+            outcome.violations.extend(f"vqvae_roundtrip: {item}" for item in violations)
+        else:
+            ladder["vqvae_roundtrip"] = roundtrip
     except Exception as exc:
         outcome.warnings.append(f"VQ-VAE 往返基线失败: {exc}")
     ladder.update(predictions)
@@ -545,6 +641,25 @@ def evaluate_clip(
                 "status": "insufficient_evidence",
                 "reason": "roundtrip_unavailable",
             }
+
+    if quality_protocol is not None and quality_reference is not None:
+        if primary_mode != quality_protocol.generation_mode:
+            outcome.errors.append("quality: frozen generation mode unavailable")
+        else:
+            evidence = load_blendshape_evidence(
+                clip.artifact("_blendshape.npy"),
+                frame_count=len(ground_truth),
+                settings=MissingEvidenceSettings(enabled=True, unknown_policy="mask"),
+                clip_id=clip.clip_id,
+            )
+            outcome.quality = evaluate_quality_source(
+                ground_truth,
+                primary,
+                reference=quality_reference,
+                evidence=evidence.statuses,
+                blink=outcome.blink_evaluation,
+                protocol=quality_protocol,
+            )
 
     for name, prediction in ladder.items():
         metrics = compute_metrics(ground_truth, prediction)
@@ -674,6 +789,8 @@ def load_outcomes(metrics_path: Path) -> tuple[list[ClipOutcome], dict[str, Any]
                 video=entry.get("video"),
                 blink_reference=dict(entry.get("blink_reference") or {}),
                 blink_evaluation=dict(entry.get("blink_evaluation") or {}),
+                quality=dict(entry.get("quality") or {}),
+                input_fingerprints=dict(entry.get("input_fingerprints") or {}),
                 blink_event_score=(
                     None
                     if entry.get("blink_event_score") is None
@@ -694,6 +811,22 @@ def aggregate_channel_mae(
             totals.setdefault(name, []).append(value)
     ranking = [(name, _mean(values)) for name, values in totals.items()]
     return sorted(ranking, key=lambda item: item[1], reverse=True)
+
+
+def summarize_quality_coverage(outcomes: Sequence[ClipOutcome]) -> dict[str, Any]:
+    """按源片段统计覆盖；失败独立保留，不按平均抵消。"""
+    summary: dict[str, Any] = {}
+    for capability in ("mouth", "blink", "static"):
+        counts: Counter[str] = Counter()
+        units = 0
+        for outcome in outcomes:
+            result = outcome.quality.get(capability, {})
+            status = str(result.get("status", "insufficient_evidence"))
+            counts[status] += 1
+            if status in ("pass", "fail"):
+                units += int(result.get("units", 0))
+        summary[capability] = {"clips_by_status": dict(counts), "units": units}
+    return summary
 
 
 def build_report(
@@ -721,6 +854,27 @@ def build_report(
         f"- 门禁：**{'通过' if gate_ok else '不通过'}**"
         + ("（" + "；".join(gate_reasons) + "）" if gate_reasons else "")
     )
+    lines.append("- 独立 free 质量（逐源片段；not_applicable 不计覆盖）：")
+    lines.append(
+        f"- 集合覆盖：`{json.dumps(summarize_quality_coverage(outcomes), ensure_ascii=False, sort_keys=True)}`。"
+    )
+    for outcome in outcomes:
+        for capability in ("mouth", "blink", "static"):
+            result = outcome.quality.get(
+                capability, {"status": "insufficient_evidence", "reason": "missing"}
+            )
+            lines.append(
+                f"  - `{outcome.clip_id}` {capability}: `{json.dumps(result, ensure_ascii=False, sort_keys=True)}`"
+            )
+    lines.append(
+        "- 训练 loss：未由本入口评价；教师强制：未由本入口评价；free 生成：见上述独立结果。"
+    )
+    lines.append(
+        f"- 冻结协议与样本版本：`{json.dumps(meta.get('quality_protocol'), ensure_ascii=False, sort_keys=True)}`；`{meta.get('sample_version', '未冻结')}`。"
+    )
+    lines.append(
+        "- 眨眼正式分母为源片段；窗口参照仅为诊断，不进入正式事件分母。逐通道动作诊断及输入指纹见 metrics.json。"
+    )
     lines.append(
         f"- 片段数：{len(outcomes)}（"
         + "、".join(
@@ -747,7 +901,7 @@ def build_report(
             else "；硬事件评分：未生成（无正式冻结协议或证据不足）"
         )
     )
-    lines.append("- 现有门禁不包含眨眼硬事件判定；证据不足不能作为眨眼质量通过。")
+    lines.append("- 三项质量能力须分别通过；缺少证据不构成通过。")
     lines.append(
         "- 眨眼阶段 1 使用 VQ-VAE 往返重建的原时间轨迹；阶段 2 使用生成器所选模式的事件轨迹，具体模式见片段记录。"
     )
@@ -903,7 +1057,10 @@ def build_report(
 
 
 def gate_reasons(
-    outcomes: Sequence[ClipOutcome], ladder: Mapping[str, Mapping[str, float]]
+    outcomes: Sequence[ClipOutcome],
+    ladder: Mapping[str, Mapping[str, float]],
+    *,
+    quality_coverage: Mapping[str, Any] | None = None,
 ) -> list[str]:
     """门禁判定（V-9）：契约违规 / 推理失败 / 主模型未赢 copy-last 基线。
 
@@ -911,6 +1068,41 @@ def gate_reasons(
         违规原因列表；空列表表示门禁通过。
     """
     reasons: list[str] = []
+    if not outcomes:
+        reasons.append("空样本：证据不足")
+    if len({outcome.clip_id for outcome in outcomes}) != len(outcomes):
+        reasons.append("重复源片段：不能计入正式分母")
+    for capability in ("mouth", "blink", "static"):
+        requirement = (quality_coverage or {}).get(capability)
+        if not isinstance(requirement, Mapping):
+            reasons.append(f"{capability}: 覆盖协议未冻结")
+            continue
+        applicable = []
+        for outcome in outcomes:
+            result = outcome.quality.get(capability, {})
+            status = result.get("status", "insufficient_evidence")
+            if status not in ("pass", "not_applicable"):
+                reasons.append(f"{outcome.clip_id}: {capability} {status}")
+            if status in ("pass", "fail"):
+                applicable.append(result)
+        units = sum(int(item.get("units", 0)) for item in applicable)
+        if len(applicable) < int(requirement["min_clips"]) or units < int(
+            requirement["min_units"]
+        ):
+            reasons.append(
+                f"{capability}: 覆盖不足 clips={len(applicable)} units={units}"
+            )
+    for outcome in outcomes:
+        for name in (
+            "zero",
+            "mean",
+            "copy_last",
+            "vqvae_roundtrip",
+            "isolated",
+            "end2end",
+        ):
+            if name not in outcome.metrics:
+                reasons.append(f"{outcome.clip_id}: 基线或生成模式 {name} 缺失")
     error_count = sum(len(outcome.errors) for outcome in outcomes)
     violation_count = sum(len(outcome.violations) for outcome in outcomes)
     if error_count:
@@ -946,7 +1138,33 @@ def rebuild_report(out_dir: Path, report_path: Path | None) -> int:
     ]
     gate = payload.get("gate", {})
     reasons = [str(reason) for reason in gate.get("reasons", [])]
-    gate_ok = bool(gate.get("passed", not reasons))
+    protocol_data = payload.get("meta", {}).get("quality_protocol")
+    coverage = None
+    quality_protocol = None
+    if protocol_data:
+        try:
+            protocol_data = dict(protocol_data)
+            protocol_data["mouth_channels"] = tuple(protocol_data["mouth_channels"])
+            protocol_data["static_channels"] = tuple(protocol_data["static_channels"])
+            quality_protocol = QualityProtocol(**protocol_data)
+            coverage = quality_protocol.coverage()
+        except (TypeError, KeyError, ValueError):
+            reasons.append("质量协议无法重建")
+    for reason in gate_reasons(outcomes, ladder, quality_coverage=coverage):
+        if reason not in reasons:
+            reasons.append(reason)
+    if quality_protocol is not None:
+        for reason in audit_frozen_sample(
+            outcomes,
+            payload.get("sample_manifest", {}),
+            payload.get("sample_manifest_text", ""),
+            quality_protocol,
+        ):
+            if reason not in reasons:
+                reasons.append(reason)
+    if not gate.get("passed", False) and not reasons:
+        reasons.append("原始门禁未通过或缺失")
+    gate_ok = not reasons
     sampling_path = out_dir / "sampling.json"
     excluded: Counter[str] = Counter()
     if sampling_path.is_file():
@@ -1047,6 +1265,44 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         return rebuild_report(out_dir, report_path)
 
+    cfg = load_config(args.config)
+    quality_protocol = None
+    sample_manifest: dict[str, Any] = {}
+    sample_manifest_text = ""
+    manifest_errors: list[str] = []
+    raw_quality = cfg.pipeline.get("quality_evaluation")
+    if raw_quality is not None:
+        quality_values = dict(raw_quality)
+        if any(value is not None for value in quality_values.values()):
+            if set(quality_values) != set(QualityProtocol.__dataclass_fields__) or any(
+                value is None for value in quality_values.values()
+            ):
+                raise ValueError("质量评价协议必须完整冻结，不能使用部分参数")
+            quality_values["mouth_channels"] = tuple(quality_values["mouth_channels"])
+            quality_values["static_channels"] = tuple(quality_values["static_channels"])
+            quality_protocol = QualityProtocol(**quality_values)
+            manifest_path = Path(quality_protocol.sample_manifest)
+            if _sha256(manifest_path) != quality_protocol.sample_sha256:
+                raise ValueError("冻结样本清单 SHA256 不匹配")
+            sample_manifest_text = manifest_path.read_bytes().decode("utf-8")
+            sample_manifest = json.loads(sample_manifest_text)
+            if (
+                not isinstance(sample_manifest.get("sample_version"), str)
+                or not sample_manifest["sample_version"]
+            ):
+                raise ValueError("样本清单缺少版本")
+            entries = sample_manifest.get("clips")
+            if not isinstance(entries, list) or any(
+                not isinstance(e, dict) or not isinstance(e.get("clip_id"), str)
+                for e in entries
+            ):
+                raise ValueError("样本清单 clips 格式无效")
+            if not entries:
+                raise ValueError("样本清单不能为空")
+            ids = [e["clip_id"] for e in entries]
+            if len(ids) != len(set(ids)):
+                raise ValueError("样本清单含重复源片段")
+
     sources = tuple(s for s in args.sources.split(",") if s)
     processed_root = Path(args.processed_root)
     sample = collect_clips(
@@ -1054,16 +1310,40 @@ def main(argv: Sequence[str] | None = None) -> int:
         raw_root=Path(args.raw_root),
         overrun_ids=load_overrun_ids(Path(args.quality)),
         long_gap_frames=args.long_gap_frames,
+        clip_ids={entry["clip_id"] for entry in sample_manifest["clips"]}
+        if quality_protocol
+        else None,
     )
-    selected = sample_clips(
-        sample.selected, args.per_source, args.seed, sources=sources
-    )
+    if quality_protocol is None:
+        selected = sample_clips(
+            sample.selected, args.per_source, args.seed, sources=sources
+        )
+    else:
+        candidates_by_id: dict[str, list[ClipRef]] = {}
+        for clip in sample.selected:
+            candidates_by_id.setdefault(clip.clip_id, []).append(clip)
+        selected = []
+        for entry in sample_manifest["clips"]:
+            clip_id = entry["clip_id"]
+            matches = candidates_by_id.get(clip_id, [])
+            paths = [processed_root / batch / clip_id for batch in BATCHES]
+            existing_count = sum(path.is_dir() for path in paths)
+            if len(matches) != 1 or existing_count != 1:
+                manifest_errors.append(
+                    f"冻结清单片段 {clip_id} 缺失、被排除或重复：目录数 {existing_count}，候选数 {len(matches)}"
+                )
+                continue
+            selected.append(matches[0])
     out_dir.mkdir(parents=True, exist_ok=True)
 
     sampling = {
+        "selection_mode": "frozen_manifest"
+        if quality_protocol
+        else "stratified_sample",
         "seed": args.seed,
         "per_source": args.per_source,
         "sources": list(sources),
+        "manifest_errors": manifest_errors,
         "candidates": dict(sample.candidates),
         "excluded": dict(sample.excluded),
         "isolation_records": sample.isolation_records,
@@ -1090,13 +1370,44 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.dry_run:
         for clip in selected:
             print(f"{clip.source:10s} {clip.clip_id:28s} {clip.duration_s:6.2f}s")
-        return 0
+        return 1 if manifest_errors else 0
 
     if not selected:
         logger.error("没有可验收片段，请检查 --processed-root / 排除清单")
+        meta = {
+            "date": time.strftime("%Y-%m-%d"),
+            "commit": _git_commit(),
+            "device": args.device or "unknown",
+            "dtype": args.dtype or "unknown",
+            "seed": args.seed,
+            "per_source": args.per_source,
+            "vqvae_sha1": "not_loaded",
+            "generator_sha1": "not_loaded",
+            "quality_protocol": quality_protocol.to_dict()
+            if quality_protocol
+            else None,
+            "sample_version": sample_manifest.get("sample_version"),
+        }
+        reasons = gate_reasons([], {}) + manifest_errors
+        payload = {
+            "meta": meta,
+            "clips": [],
+            "sample_manifest": sample_manifest,
+            "sample_manifest_text": sample_manifest_text,
+            "ladder": {},
+            "channel_ranking": [],
+            "quality_coverage": summarize_quality_coverage([]),
+            "gate": {"passed": False, "reasons": reasons},
+        }
+        (out_dir / "metrics.json").write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        (out_dir / "report.md").write_text(
+            build_report([], {}, [], meta, sample.excluded, out_dir, False, reasons),
+            encoding="utf-8",
+        )
         return 1
 
-    cfg = load_config(args.config)
     inference_cfg = cfg.pipeline.inference
     raw_protocol = cfg.pipeline.get("blink_evaluation")
     blink_protocol = None
@@ -1118,35 +1429,78 @@ def main(argv: Sequence[str] | None = None) -> int:
         "dtype": args.dtype or str(inference_cfg.get("dtype")),
         "seed": args.seed,
         "per_source": args.per_source,
+        "quality_protocol": quality_protocol.to_dict() if quality_protocol else None,
+        "sample_version": sample_manifest.get("sample_version"),
+        "generation_history": "continuous_self_predicted",
+        "generation_modes": ["isolated", "end2end"],
+        "blink_protocol": asdict(blink_protocol) if blink_protocol else None,
+        "config_sha256": hashlib.sha256(
+            json.dumps(
+                OmegaConf.to_container(cfg, resolve=True),
+                sort_keys=True,
+                ensure_ascii=False,
+            ).encode("utf-8")
+        ).hexdigest(),
         "vqvae_sha1": _sha1(
             resolve_weights_path(
                 inference_cfg.get("vqvae_checkpoint"),
                 weights_dir,
                 "vqvae/vqvae_final.pt",
             )
-        )[:12],
+        ),
         "generator_sha1": _sha1(
             resolve_weights_path(
                 inference_cfg.get("generator_checkpoint"),
                 weights_dir,
                 "transformer/generator_final.pt",
             )
-        )[:12],
+        ),
     }
 
     outcomes: list[ClipOutcome] = []
+    manifest_by_id = {
+        entry["clip_id"]: entry for entry in sample_manifest.get("clips", [])
+    }
     started = time.perf_counter()
     for index, clip in enumerate(selected, start=1):
         logger.info("[%d/%d] %s", index, len(selected), clip.clip_id)
-        outcome = evaluate_clip(
-            clip,
-            engine,
-            vqvae,
-            video_source=args.video_source,
-            out_dir=out_dir,
-            make_video=not args.no_videos,
-            blink_protocol=blink_protocol,
-        )
+        reference = manifest_by_id.get(clip.clip_id)
+        try:
+            outcome = evaluate_clip(
+                clip,
+                engine,
+                vqvae,
+                video_source=args.video_source,
+                out_dir=out_dir,
+                make_video=not args.no_videos,
+                blink_protocol=blink_protocol,
+                quality_protocol=quality_protocol,
+                quality_reference=reference,
+            )
+            if quality_protocol is not None:
+                if (
+                    reference is None
+                    or reference.get("input_fingerprints") != outcome.input_fingerprints
+                ):
+                    outcome.errors.append("冻结输入指纹缺失或不匹配")
+                if reference is None or not reference.get("evidence_version"):
+                    outcome.errors.append("适用帧证据版本缺失")
+                if any(
+                    outcome.input_fingerprints.get(key) is None
+                    for key in ("evidence", "blink_reference", "transcript")
+                ):
+                    outcome.errors.append("必需源片段证据缺失")
+        except Exception as exc:
+            outcome = ClipOutcome(
+                clip.clip_id,
+                clip.source,
+                clip.duration_s,
+                0,
+                0,
+                {},
+                errors=[f"source: {type(exc).__name__}: {exc}"],
+                input_fingerprints=input_fingerprints(clip),
+            )
         outcomes.append(outcome)
     wall_seconds = time.perf_counter() - started
 
@@ -1178,11 +1532,25 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         plot_channel_ranking(ranking, out_dir / "figures" / "channel_ranking.png")
 
-    reasons = gate_reasons(outcomes, ladder)
+    reasons = gate_reasons(
+        outcomes,
+        ladder,
+        quality_coverage=quality_protocol.coverage() if quality_protocol else None,
+    )
+    reasons.extend(manifest_errors)
+    if quality_protocol is not None:
+        reasons.extend(
+            audit_frozen_sample(
+                outcomes, sample_manifest, sample_manifest_text, quality_protocol
+            )
+        )
     gate_ok = not reasons
 
     metrics_payload = {
         "meta": {**meta, "wall_seconds": round(wall_seconds, 1)},
+        "sample_manifest": sample_manifest,
+        "sample_manifest_text": sample_manifest_text,
+        "quality_coverage": summarize_quality_coverage(outcomes),
         "ladder": ladder,
         "channel_ranking": [{"channel": n, "mae": v} for n, v in ranking],
         "gate": {"passed": gate_ok, "reasons": reasons},

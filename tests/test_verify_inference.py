@@ -238,8 +238,27 @@ def _outcome(mod: Any, *, mae: float = 0.05, errors=(), violations=()) -> Any:
 
 def test_gate_passes_when_metrics_beat_baseline(mod: Any) -> None:
     outcomes = [_outcome(mod)]
+    outcomes[0].quality = {
+        name: {"status": "pass", "units": 1} for name in ("mouth", "blink", "static")
+    }
+    outcomes[0].metrics.update(
+        {
+            name: {"mae": 0.1}
+            for name in ("zero", "mean", "copy_last", "vqvae_roundtrip", "end2end")
+        }
+    )
     ladder = {"isolated": {"mae_mean": 0.05}, "copy_last": {"mae_mean": 0.08}}
-    assert mod.gate_reasons(outcomes, ladder) == []
+    assert (
+        mod.gate_reasons(
+            outcomes,
+            ladder,
+            quality_coverage={
+                name: {"min_clips": 1, "min_units": 1}
+                for name in ("mouth", "blink", "static")
+            },
+        )
+        == []
+    )
 
 
 def test_gate_flags_baseline_loss_and_violations(mod: Any) -> None:
@@ -306,7 +325,7 @@ def test_report_only_rebuilds_from_metrics(mod: Any, tmp_path: Path) -> None:
     )
     dest = tmp_path / "docs" / "report.md"
     code = mod.rebuild_report(out, dest)
-    assert code == 0
+    assert code == 1  # 旧报告缺少独立质量与完整基线证据
     text = dest.read_text(encoding="utf-8")
     assert "推理验收报告" in text
     assert "etk_X" in text
@@ -1056,3 +1075,543 @@ def test_main_loads_explicit_hydra_blink_protocol(
                 str(tmp_path / "partial"),
             ]
         )
+
+
+@pytest.mark.parametrize(
+    ("bad_prediction", "message"),
+    [(np.full((30, 52), np.nan), "NaN"), (np.empty((0, 52)), "帧数为 0")],
+)
+def test_all_generation_modes_report_contract_failures(
+    mod: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    bad_prediction: np.ndarray,
+    message: str,
+) -> None:
+    processed, raw, _ = _make_roots(tmp_path)
+    clip_id = "etk_G00001_01_01_001"
+    raw_clip = raw / "B1" / clip_id
+    raw_clip.mkdir(parents=True)
+    (raw_clip / "transcript.txt").write_text("测试", encoding="utf-8")
+    clip = mod.ClipRef(clip_id, "etk", "B1", processed / "B1" / clip_id, raw_clip, 1.0)
+    predictions = iter([np.zeros((30, 52)), bad_prediction])
+
+    def infer(_: Any) -> Any:
+        return SimpleNamespace(
+            blendshape=next(predictions),
+            codes=torch.zeros(10, dtype=torch.long),
+            warnings=[],
+            timings_ms={},
+        )
+
+    monkeypatch.setattr(mod, "vqvae_roundtrip", lambda gt, _: gt.copy())
+    monkeypatch.setattr(mod, "plot_comparison", lambda *_args, **_kwargs: None)
+    outcome = mod.evaluate_clip(
+        clip,
+        SimpleNamespace(infer=infer),
+        object(),
+        video_source="none",
+        out_dir=tmp_path,
+        make_video=False,
+    )
+    assert any("end2end" in item and message in item for item in outcome.violations)
+    assert "end2end" not in outcome.metrics
+
+
+def test_report_only_does_not_trust_stale_passing_gate(
+    mod: Any, tmp_path: Path
+) -> None:
+    output = tmp_path / "output"
+    output.mkdir()
+    payload = {
+        "meta": {
+            "date": "fixture",
+            "commit": "fixture",
+            "device": "cpu",
+            "dtype": "float32",
+            "seed": 1,
+            "per_source": 1,
+            "vqvae_sha1": "v",
+            "generator_sha1": "g",
+        },
+        "ladder": {
+            "isolated": {"clips": 1, "mae_mean": 0.1},
+            "copy_last": {"clips": 1, "mae_mean": 0.2},
+        },
+        "gate": {"passed": True, "reasons": []},
+        "clips": [
+            {
+                "clip_id": "source",
+                "source": "fixture",
+                "duration_s": 1,
+                "frames_ground_truth": 30,
+                "frames_prediction": 30,
+                "metrics": {"isolated": {"mae": 0.1}},
+                "violations": ["end2end: NaN"],
+                "errors": [],
+            }
+        ],
+    }
+    (output / "metrics.json").write_text(json.dumps(payload), encoding="utf-8")
+    assert mod.rebuild_report(output, None) == 1
+    assert "end2end: NaN" in (output / "report.md").read_text(encoding="utf-8")
+
+
+def test_gate_requires_each_quality_capability_and_complete_ladder(mod: Any) -> None:
+    outcome = _outcome(mod)
+    outcome.quality = {
+        "mouth": {"status": "pass"},
+        "blink": {"status": "fail"},
+        "static": {"status": "insufficient_evidence"},
+    }
+    ladder = {"isolated": {"mae_mean": 0.01}, "copy_last": {"mae_mean": 0.5}}
+    reasons = mod.gate_reasons([outcome], ladder)
+    assert any("blink" in reason for reason in reasons)
+    assert any("static" in reason for reason in reasons)
+    assert any("vqvae_roundtrip" in reason for reason in reasons)
+    assert mod.gate_reasons([], ladder)
+
+
+def test_collection_gate_accepts_complementary_capability_coverage(mod: Any) -> None:
+    clips = [_outcome(mod) for _ in range(3)]
+    for index, clip in enumerate(clips):
+        clip.clip_id = f"clip-{index}"
+        clip.metrics.update(
+            {
+                name: {"mae": 0.1}
+                for name in ("zero", "mean", "copy_last", "vqvae_roundtrip", "end2end")
+            }
+        )
+        clip.quality = {
+            name: {"status": "not_applicable", "units": 0}
+            for name in ("mouth", "blink", "static")
+        }
+    for index, name in enumerate(("mouth", "blink", "static")):
+        clips[index].quality[name] = {"status": "pass", "units": 3}
+    protocol = {
+        name: {"min_clips": 1, "min_units": 2} for name in ("mouth", "blink", "static")
+    }
+    ladder = {"isolated": {"mae_mean": 0.05}, "copy_last": {"mae_mean": 0.08}}
+    assert mod.gate_reasons(clips, ladder, quality_coverage=protocol) == []
+    clips[1].quality["blink"]["status"] = "fail"
+    assert any(
+        "blink" in reason and "fail" in reason
+        for reason in mod.gate_reasons(clips, ladder, quality_coverage=protocol)
+    )
+    clips[1].quality["blink"]["status"] = "insufficient_evidence"
+    assert any(
+        "blink" in reason and "insufficient" in reason
+        for reason in mod.gate_reasons(clips, ladder, quality_coverage=protocol)
+    )
+
+
+@pytest.mark.parametrize(
+    ("scenario", "capability", "expected"),
+    [
+        ("pass", None, "pass"),
+        ("mouth_fail", "mouth", "fail"),
+        ("mouth_insufficient", "mouth", "insufficient_evidence"),
+        ("blink_fail", "blink", "fail"),
+        ("blink_insufficient", "blink", "insufficient_evidence"),
+        ("static_fail", "static", "fail"),
+        ("static_long_fail", "static", "fail"),
+        ("static_insufficient", "static", "insufficient_evidence"),
+        ("fingerprint_fail", "fingerprint", "fail"),
+        ("mode_fail", "mode", "fail"),
+        ("sample_mismatch", "sample", "fail"),
+        ("partial_protocol", "protocol", "fail"),
+        ("mouth_wrong_channel", "protocol", "fail"),
+        ("static_span_exceeds_source", "static", "insufficient_evidence"),
+        ("static_empty_interval", "static", "insufficient_evidence"),
+        ("static_single_frame", "static", "insufficient_evidence"),
+        ("static_improves", None, "pass"),
+        ("missing_speech_evidence", "mouth", "insufficient_evidence"),
+        ("coverage_missing", "coverage", "fail"),
+        ("empty_manifest", "protocol", "fail"),
+        ("duplicate_manifest", "protocol", "fail"),
+    ],
+)
+def test_main_frozen_quality_on_complementary_sources(
+    mod: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    scenario: str,
+    capability: str | None,
+    expected: str,
+) -> None:
+    """TEST ONLY: main 消费冻结配置、互补源片段和显式适用帧。"""
+    import hashlib
+    import shutil
+    from omegaconf import OmegaConf
+
+    processed, raw = tmp_path / "processed", tmp_path / "raw"
+    fixture_quality = tmp_path / "quality.json"
+    fixture_quality.write_text("{}", encoding="utf-8")
+    ids = [f"etk_test_{index}" for index in range(3)]
+    jaw = BLENDSHAPE_NAMES.index("jawOpen")
+    eye = BLENDSHAPE_NAMES.index("eyeBlinkRight")
+    predictions: dict[str, np.ndarray] = {}
+    entries = []
+    for index, clip_id in enumerate(ids):
+        clip_dir = _make_clip(processed, "B1", clip_id, 1.0)
+        raw_clip = raw / "B1" / clip_id
+        raw_clip.mkdir(parents=True)
+        (raw_clip / "transcript.txt").write_text("测试", encoding="utf-8")
+        gt = np.zeros((30, 52), dtype=np.float32)
+        if index == 0:
+            gt[:8, jaw] = np.arange(8) * 0.1
+        elif index == 1:
+            gt[10:12, eye] = 0.9
+        else:
+            gt[15:25, jaw] = np.arange(10) * 0.01
+        if scenario == "static_single_frame" and index == 2:
+            gt = np.zeros((1, 52), dtype=np.float32)
+        blend_path = clip_dir / f"{clip_id}_blendshape.npy"
+        np.save(blend_path, gt)
+        statuses = [EvidenceStatus.RELIABLE] * len(gt)
+        if scenario == "blink_insufficient" and index == 1:
+            statuses[-1] = EvidenceStatus.UNKNOWN
+        write_blendshape_evidence(
+            blend_path,
+            statuses=statuses,
+            reasons=["fixture"] * len(gt),
+            metadata={"fixture": "TEST ONLY"},
+        )
+        source = build_blink_source_reference(
+            clip_id=clip_id,
+            sequence=gt,
+            evidence_statuses=statuses,
+            fps=30,
+            settings=BlinkDetectionSettings(
+                close_threshold=0.8,
+                pair_tolerance_frames=1,
+                plateau_atol=0,
+                source_start_known=True,
+                source_end_known=True,
+            ),
+            rule_version="TEST ONLY",
+        )
+        write_blink_source_reference(blend_path, source)
+        pred = gt.copy()
+        if scenario == "mouth_fail" and index == 0:
+            pred[:8, jaw] = 0
+        if scenario == "blink_fail" and index == 1:
+            pred[:, eye] = 0
+        if scenario == "static_fail" and index == 2:
+            pred[15:25:2, jaw] += 0.3
+        if scenario == "static_long_fail" and index == 2:
+            pred[15:25, jaw] += np.arange(10) * 0.02
+        if scenario == "static_improves" and index == 2:
+            pred[15:25, jaw] += np.arange(9, -1, -1) * 0.02
+        predictions[clip_id] = pred
+        clip = mod.ClipRef(clip_id, "etk", "B1", clip_dir, raw_clip, 1.0)
+        entries.append(
+            {
+                "clip_id": clip_id,
+                "evidence_version": "TEST ONLY",
+                "mouth_evidence": {
+                    "source": "fixture speech labels",
+                    "version": "TEST ONLY",
+                },
+                "static_evidence": {
+                    "source": "fixture static labels",
+                    "version": "TEST ONLY",
+                },
+                "input_fingerprints": mod.input_fingerprints(clip),
+                "mouth_ranges": [[0, 8]] if index == 0 else [],
+                "static_ranges": (
+                    [[0, 1]]
+                    if scenario == "static_single_frame"
+                    else (
+                        [[15, 15]]
+                        if scenario == "static_empty_interval"
+                        else (
+                            [[15, 18]]
+                            if scenario == "static_insufficient"
+                            else [[15, 25]]
+                        )
+                    )
+                )
+                if index == 2
+                else [],
+            }
+        )
+    if scenario == "sample_mismatch":
+        entries.append({"clip_id": "etk_absent"})
+    if scenario == "empty_manifest":
+        entries.clear()
+    if scenario == "duplicate_manifest":
+        entries.append(entries[0])
+    if scenario == "missing_speech_evidence":
+        del entries[0]["mouth_evidence"]
+    manifest = tmp_path / "frozen.json"
+    manifest.write_text(
+        json.dumps({"sample_version": "TEST ONLY-v1", "clips": entries}),
+        encoding="utf-8",
+    )
+    if scenario == "fingerprint_fail":
+        (raw / "B1" / ids[0] / "transcript.txt").write_text("已更改", encoding="utf-8")
+    config_dir = tmp_path / "configs"
+    shutil.copytree(REPO_ROOT / "configs", config_dir)
+    pipeline_path = config_dir / "pipeline" / "default.yaml"
+    pipeline = OmegaConf.load(pipeline_path)
+    pipeline.blink_evaluation = {
+        "rule_version": "TEST ONLY",
+        "count_base": 3,
+        "miss_penalty": 2,
+        "timing_tolerance_frames": 2,
+        "stage1_tolerance": 0.1,
+        "stage1_timing_tolerance_frames": 0.5,
+        "duration_tolerance_frames": 0,
+        "natural_duration_frames": [2, 4],
+        "quality_weight": 1,
+        "matched_quality_ceiling_fraction": 0.25,
+    }
+    pipeline.quality_evaluation = {
+        "version": "TEST ONLY",
+        "sample_manifest": str(manifest),
+        "sample_sha256": hashlib.sha256(manifest.read_bytes()).hexdigest(),
+        "generation_mode": "isolated",
+        "mouth_channels": ["browInnerUp"]
+        if scenario == "mouth_wrong_channel"
+        else ["jawOpen"],
+        "mouth_min_gt_change": 0.9 if scenario == "mouth_insufficient" else 0.05,
+        "mouth_max_change_error": 0.03,
+        "static_channels": ["jawOpen"],
+        "static_long_span": 40 if scenario == "static_span_exceeds_source" else 4,
+        "static_max_short_change": 0.03,
+        "static_max_long_change": 0.03,
+        "blink_max_penalty": 0.1,
+        "mouth_min_clips": 1,
+        "mouth_min_units": 3,
+        "blink_min_clips": 1,
+        "blink_min_units": 2 if scenario == "coverage_missing" else 1,
+        "static_min_clips": 1,
+        "static_min_units": 2,
+    }
+    OmegaConf.save(pipeline, pipeline_path)
+    if scenario == "partial_protocol":
+        pipeline.quality_evaluation["mouth_max_change_error"] = None
+        OmegaConf.save(pipeline, pipeline_path)
+
+    def infer(request: Any) -> Any:
+        clip_id = Path(request.audio).name.removesuffix("_vocals.wav")
+        if scenario == "mode_fail" and clip_id == ids[1] and request.alignment is None:
+            raise RuntimeError("TEST ONLY unsupported length")
+        return SimpleNamespace(
+            blendshape=predictions[clip_id],
+            codes=torch.zeros(10, dtype=torch.long),
+            warnings=[],
+            timings_ms={},
+        )
+
+    monkeypatch.setattr(
+        mod,
+        "BlendshapeInference",
+        lambda *_args, **_kwargs: SimpleNamespace(infer=infer),
+    )
+    monkeypatch.setattr(mod, "load_vqvae", lambda _: object())
+    monkeypatch.setattr(mod, "vqvae_roundtrip", lambda gt, _: gt.copy())
+    for name in (
+        "plot_comparison",
+        "plot_metric_distribution",
+        "plot_error_vs_duration",
+        "plot_channel_ranking",
+    ):
+        monkeypatch.setattr(mod, name, lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(mod, "_sha1", lambda _: "TEST ONLY")
+    out = tmp_path / "out"
+    arguments = [
+        "--config",
+        str(config_dir / "config.yaml"),
+        "--processed-root",
+        str(processed),
+        "--raw-root",
+        str(raw),
+        "--quality",
+        str(fixture_quality),
+        "--sources",
+        "etk",
+        "--per-source",
+        "3",
+        "--no-videos",
+        "--no-report",
+        "--out",
+        str(out),
+    ]
+    if scenario in (
+        "partial_protocol",
+        "mouth_wrong_channel",
+        "empty_manifest",
+        "duplicate_manifest",
+    ):
+        with pytest.raises(
+            ValueError,
+            match={
+                "partial_protocol": "必须完整冻结",
+                "mouth_wrong_channel": "口型",
+                "empty_manifest": "不能为空",
+                "duplicate_manifest": "重复",
+            }[scenario],
+        ):
+            mod.main(arguments)
+        return
+    exit_code = mod.main(arguments)
+    data = json.loads((out / "metrics.json").read_text(encoding="utf-8"))
+    by_id = {entry["clip_id"]: entry for entry in data["clips"]}
+    assert data["meta"]["sample_version"] == "TEST ONLY-v1"
+    assert (
+        by_id[ids[0]]["quality"]["mouth"]["applicable_frames"] == 8
+        if scenario not in ("mouth_insufficient", "missing_speech_evidence")
+        else True
+    )
+    if capability is None:
+        assert exit_code == 0, data["gate"]
+        assert [
+            by_id[ids[i]]["quality"][name]["status"]
+            for i, name in enumerate(("mouth", "blink", "static"))
+        ] == ["pass"] * 3
+        assert by_id[ids[0]]["quality"]["blink"]["status"] == "not_applicable"
+        assert by_id[ids[1]]["blink_evaluation"]["stage2"]["truth_count"] == 1
+        assert (
+            by_id[ids[1]]["blink_reference_scope"]
+            == "diagnostic_window_not_formal_denominator"
+        )
+        assert data["quality_coverage"]["blink"]["units"] == 1
+        assert len(by_id[ids[0]]["worst_channels"]) == 51
+        assert mod.rebuild_report(out, None) == 0
+        if scenario == "pass":
+            extra = _make_clip(processed, "B1", "etk_extra_candidate", 1.0)
+            (extra / "etk_extra_candidate_vocals.wav").write_bytes(b"invalid audio")
+            changed_out = tmp_path / "changed"
+            changed_args = arguments.copy()
+            changed_args[changed_args.index("--out") + 1] = str(changed_out)
+            changed_args[changed_args.index("--per-source") + 1] = "1"
+            changed_args.extend(["--seed", "55"])
+            assert mod.main(changed_args) == 0
+            changed = json.loads(
+                (changed_out / "metrics.json").read_text(encoding="utf-8")
+            )
+            assert {entry["clip_id"] for entry in changed["clips"]} == set(ids)
+            failure_path = processed / "B1" / "preprocess_failures.json"
+            failure_path.write_text(
+                json.dumps({"av_failures": [{"clip_id": ids[1]}], "llm_failures": []}),
+                encoding="utf-8",
+            )
+            excluded_out = tmp_path / "excluded"
+            changed_args[changed_args.index("--out") + 1] = str(excluded_out)
+            assert mod.main(changed_args) == 1
+            excluded = json.loads(
+                (excluded_out / "metrics.json").read_text(encoding="utf-8")
+            )
+            assert any(ids[1] in reason for reason in excluded["gate"]["reasons"])
+            failure_path.unlink()
+            duplicate = _make_clip(processed, "B2", ids[0], 1.0)
+            duplicate_out = tmp_path / "duplicate"
+            changed_args[changed_args.index("--out") + 1] = str(duplicate_out)
+            assert mod.main(changed_args) == 1
+            duplicated = json.loads(
+                (duplicate_out / "metrics.json").read_text(encoding="utf-8")
+            )
+            assert any(
+                ids[0] in reason and "重复" in reason
+                for reason in duplicated["gate"]["reasons"]
+            )
+            shutil.rmtree(duplicate)
+            (processed / "B1" / ids[2] / f"{ids[2]}_blendshape.npy").unlink()
+            missing_out = tmp_path / "missing"
+            changed_args[changed_args.index("--out") + 1] = str(missing_out)
+            assert mod.main(changed_args) == 1
+            missing = json.loads(
+                (missing_out / "metrics.json").read_text(encoding="utf-8")
+            )
+            assert any(ids[2] in reason for reason in missing["gate"]["reasons"])
+        data["sample_manifest_text"] += " "
+        (out / "metrics.json").write_text(json.dumps(data), encoding="utf-8")
+        assert mod.rebuild_report(out, None) == 1
+        assert "清单 SHA256" in (out / "report.md").read_text(encoding="utf-8")
+    else:
+        assert exit_code == 1
+        if capability == "fingerprint":
+            assert any("指纹" in error for error in by_id[ids[0]]["errors"])
+            assert mod.rebuild_report(out, None) == 1
+            return
+        if capability == "mode":
+            assert any("end2end" in error for error in by_id[ids[1]]["errors"])
+            assert mod.rebuild_report(out, None) == 1
+            return
+        if capability == "sample":
+            assert any("清单" in reason for reason in data["gate"]["reasons"])
+            assert mod.rebuild_report(out, None) == 1
+            return
+        if capability == "coverage":
+            assert any(
+                "blink" in reason and "覆盖不足" in reason
+                for reason in data["gate"]["reasons"]
+            )
+            assert by_id[ids[1]]["quality"]["blink"]["status"] == "pass"
+            assert mod.rebuild_report(out, None) == 1
+            return
+        target = ids[{"mouth": 0, "blink": 1, "static": 2}[capability]]
+        assert by_id[target]["quality"][capability]["status"] == expected, by_id[target]
+        data["gate"] = {"passed": True, "reasons": []}
+        (out / "metrics.json").write_text(json.dumps(data), encoding="utf-8")
+        assert mod.rebuild_report(out, None) == 1
+        assert capability in (out / "report.md").read_text(encoding="utf-8")
+
+
+def test_invalid_roundtrip_baseline_blocks_formal_gate(
+    mod: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    processed, raw, _ = _make_roots(tmp_path)
+    clip_id = "etk_G00001_01_01_001"
+    raw_clip = raw / "B1" / clip_id
+    raw_clip.mkdir(parents=True)
+    (raw_clip / "transcript.txt").write_text("测试", encoding="utf-8")
+    clip = mod.ClipRef(clip_id, "etk", "B1", processed / "B1" / clip_id, raw_clip, 1.0)
+    result = SimpleNamespace(
+        blendshape=np.zeros((30, 52)),
+        codes=torch.zeros(10, dtype=torch.long),
+        warnings=[],
+        timings_ms={},
+    )
+    monkeypatch.setattr(mod, "vqvae_roundtrip", lambda gt, _: np.full_like(gt, np.nan))
+    monkeypatch.setattr(mod, "plot_comparison", lambda *_args, **_kwargs: None)
+    outcome = mod.evaluate_clip(
+        clip,
+        SimpleNamespace(infer=lambda _: result),
+        object(),
+        video_source="none",
+        out_dir=tmp_path,
+        make_video=False,
+    )
+    assert "vqvae_roundtrip" not in outcome.metrics
+    assert any("vqvae_roundtrip" in item for item in outcome.violations)
+
+
+def test_main_empty_collection_writes_rebuildable_failure(
+    mod: Any, tmp_path: Path
+) -> None:
+    processed, raw, quality = _make_roots(tmp_path)
+    out = tmp_path / "empty"
+    code = mod.main(
+        [
+            "--processed-root",
+            str(processed),
+            "--raw-root",
+            str(raw),
+            "--quality",
+            str(quality),
+            "--sources",
+            "missing",
+            "--out",
+            str(out),
+            "--no-report",
+            "--no-videos",
+        ]
+    )
+    assert code == 1
+    data = json.loads((out / "metrics.json").read_text(encoding="utf-8"))
+    assert data["clips"] == []
+    assert not data["gate"]["passed"]
+    assert mod.rebuild_report(out, None) == 1

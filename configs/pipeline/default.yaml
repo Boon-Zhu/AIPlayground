@@ -43,6 +43,27 @@ blink_evaluation:
   quality_weight: null
   matched_quality_ceiling_fraction: null
 
+# 独立质量协议：所有字段均须经证据冻结，不提供生产默认值。
+quality_evaluation:
+  version: null
+  sample_manifest: null
+  sample_sha256: null
+  generation_mode: null
+  mouth_channels: null
+  mouth_min_gt_change: null
+  mouth_max_change_error: null
+  static_channels: null
+  static_long_span: null
+  static_max_short_change: null
+  static_max_long_change: null
+  blink_max_penalty: null
+  mouth_min_clips: null
+  mouth_min_units: null
+  blink_min_clips: null
+  blink_min_units: null
+  static_min_clips: null
+  static_min_units: null
+
 asr_align:
   model_name: "Qwen/Qwen3-ForcedAligner-0.6B"
   device: "cuda"                        # 运行时经 utils.resolve_device() 解析（G17）

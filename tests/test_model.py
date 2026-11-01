@@ -381,3 +381,37 @@ class TestConfig:
             gen = _make_generator()
         assert isinstance(gen, BlendshapeGenerator)
         load_mock.assert_not_called()
+
+
+def test_free_generation_keeps_predicted_history_beyond_training_window(
+    generator: BlendshapeGenerator,
+) -> None:
+    """TEST ONLY: 31 码超过 90 帧训练窗，逐次输入包含全部自身生成码。"""
+    audio, text, timestamps, _ = _make_inputs(t_feat=155)
+    histories: list[torch.Tensor] = []
+
+    def record(_module: nn.Module, args: tuple[Any, ...]) -> None:
+        histories.append(args[1].detach().clone())
+
+    handle = generator.fusion.register_forward_pre_hook(record)
+    try:
+        codes = generator.generate_codes(audio, text, timestamps, max_codes=31)
+    finally:
+        handle.remove()
+    assert codes.shape == (BATCH, 31)
+    assert [history.shape[1] for history in histories] == list(range(1, 32))
+    for step, history in enumerate(histories):
+        if step:
+            expected = generator.code_proj(
+                generator.vqvae.quantizer.decode_from_codes(codes[:, :step])
+            )
+            torch.testing.assert_close(history[:, 1:], expected)
+
+
+def test_free_generation_rejects_unsupported_fusion_length(
+    generator: BlendshapeGenerator,
+) -> None:
+    """TEST ONLY: 位置上限以错误结束，不截断或重置历史。"""
+    audio, text, timestamps, _ = _make_inputs(t_feat=325)
+    with pytest.raises(ValueError, match="max_input_len"):
+        generator.generate_codes(audio, text, timestamps, max_codes=65)

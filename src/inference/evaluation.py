@@ -170,6 +170,7 @@ def check_contract(
             continue
         if arr.shape[0] < 1:
             violations.append(f"{label}帧数为 0")
+            continue
         if not np.isfinite(arr).all():
             violations.append(f"{label}含 NaN/Inf")
         elif float(arr.min()) < -ATOL or float(arr.max()) > 1.0 + ATOL:
