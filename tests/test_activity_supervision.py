@@ -218,6 +218,7 @@ def test_stage1_run_consumes_activity_calibration(tmp_path) -> None:
         write_loss_scale_calibration,
     )
     from src.training.train_vqvae import run
+    from src.blendshape import ACTION_CHANNEL_NAMES
 
     root = tmp_path / "data"
     ids = ["synthetic_a", "synthetic_b"]
@@ -299,6 +300,16 @@ def test_stage1_run_consumes_activity_calibration(tmp_path) -> None:
             "cheek_nose": 1.0,
         },
     }
+    cfg.training.loss_weights.anchors = 0.1
+    cfg.training.position_supervision = {
+        "objective": "finite_anchors",
+        "frozen": True,
+        "grid_spacing": 3,
+        "max_per_channel": 4,
+        "prominence": 0.1,
+        "min_separation": 1,
+        "channel_weights": {name: 1.0 for name in ACTION_CHANNEL_NAMES},
+    }
     run(cfg)
     checkpoint = torch.load(
         tmp_path / "checkpoints/vqvae/checkpoint_epoch_1.pt", weights_only=True
@@ -309,6 +320,8 @@ def test_stage1_run_consumes_activity_calibration(tmp_path) -> None:
         == json.loads(asset_path.read_text())["asset_fingerprint"]
     )
     assert checkpoint["val_metrics"]["loss_multi_span_change"] > 0
+    assert checkpoint["val_metrics"]["loss_anchors"] >= 0
+    assert checkpoint["val_metrics"]["loss_l1"] == 0
 
 
 def test_activity_asset_floor_and_span_fail_closed() -> None:

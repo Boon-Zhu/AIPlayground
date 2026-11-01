@@ -25,7 +25,7 @@ from torch import nn
 from torch.utils.data import DataLoader, Dataset, Subset
 from torch.utils.tensorboard import SummaryWriter
 
-from src.blendshape import ACTION_CHANNEL_NAMES
+from src.blendshape import ACTION_CHANNEL_NAMES, BLENDSHAPE_NAMES
 from src.data.activity_references import (
     ActivityReference,
     activity_reference_from_calibration,
@@ -35,6 +35,7 @@ from src.training.activity_supervision import (
     reduce_activity_statistics,
     validate_activity_weights,
 )
+from src.data.key_state_anchors import AnchorSettings
 from src.data.dataset import (
     BlendshapeDataset,
     BlendshapeBatch,
@@ -250,6 +251,56 @@ def _require_adjacent_span_one(cfg: DictConfig) -> None:
         raise ValueError("adjacent_velocity 标定消费必须包含相邻跨度 span=1")
 
 
+def _configured_anchors(
+    cfg: DictConfig,
+) -> tuple[AnchorSettings | None, dict[str, float] | None]:
+    """仅消费显式冻结的实验配置，默认沿用密集基线。"""
+    raw = cfg.training.get("position_supervision")
+    if raw is None or raw.get("objective", "dense_l1") == "dense_l1":
+        return None, None
+    if raw.get("objective") != "finite_anchors" or raw.get("frozen") is not True:
+        raise ValueError("有限锚点必须明确选择并冻结实验配置")
+    if (
+        not bool(cfg.data.synthetic.enabled)
+        and not MissingEvidenceSettings.from_config(cfg.data).enabled
+    ):
+        raise ValueError("有限锚点要求启用可靠帧证据")
+    keys = ("grid_spacing", "max_per_channel", "prominence", "min_separation")
+    if any(raw.get(key) is None for key in keys):
+        raise ValueError("有限锚点参数未完整配置")
+    settings = AnchorSettings(
+        grid_spacing=raw.grid_spacing,
+        max_per_channel=raw.max_per_channel,
+        prominence=float(raw.prominence),
+        min_separation=raw.min_separation,
+    )
+    weights = raw.get("channel_weights")
+    if not isinstance(weights, Mapping) or set(weights) != set(ACTION_CHANNEL_NAMES):
+        raise ValueError("有限锚点需要全部动作通道的显式权重")
+    values = {str(k): float(v) for k, v in weights.items()}
+    if (
+        any(not math.isfinite(v) or v < 0 for v in values.values())
+        or sum(values.values()) <= 0
+    ):
+        raise ValueError("锚点通道权重须有限非负且总和为正")
+    weight = cfg.training.loss_weights.get("anchors")
+    change_cfg = cfg.training.get("change_supervision")
+    change = (
+        cfg.training.loss_weights.get("multi_span_change")
+        if change_cfg is not None
+        and change_cfg.get("objective") == "multi_span_directional_change"
+        else cfg.training.loss_weights.velocity
+    )
+    if (
+        weight is None
+        or change is None
+        or not math.isfinite(float(weight))
+        or not 0 < float(weight) < float(change)
+    ):
+        raise ValueError("锚点权重必须显式为正并小于变化项权重")
+    return settings, values
+
+
 def _window_valid_frames(ds: BlendshapeSource, idx: int) -> int:
     """取窗口有效帧数（支持 Subset 包装，T-11）。"""
     if isinstance(ds, Subset):
@@ -296,6 +347,7 @@ def build_data(
     """
     seq_len = int(cfg.data.seq_len)
     evidence_settings = MissingEvidenceSettings.from_config(cfg.data)
+    anchor_settings, _ = _configured_anchors(cfg)
     blink_reference_settings = BlinkReferenceConsumerSettings.from_config(cfg.data)
     if cfg.data.synthetic.enabled:
         ds: Dataset = SyntheticBlendshapeDataset(
@@ -305,6 +357,7 @@ def build_data(
             seed=int(cfg.data.synthetic.seed),
             return_evidence=True,
             activity_reference=activity_reference,
+            anchor_settings=anchor_settings,
         )
         train_idx, val_idx = _split_train_val(len(ds), int(cfg.seed))
         return Subset(ds, train_idx), Subset(ds, val_idx)
@@ -323,6 +376,7 @@ def build_data(
             missing_evidence=evidence_settings,
             blink_references=blink_reference_settings,
             activity_reference=activity_reference,
+            anchor_settings=anchor_settings,
         ),
         BlendshapeDataset(
             str(cfg.training.data_dir),
@@ -333,6 +387,7 @@ def build_data(
             missing_evidence=evidence_settings,
             blink_references=blink_reference_settings,
             activity_reference=activity_reference,
+            anchor_settings=anchor_settings,
         ),
     )
 
@@ -417,9 +472,11 @@ def train_epoch(
         cfg,
         scale_calibration,
     )
+    anchor_settings, anchor_weights = _configured_anchors(cfg)
     sums: dict[str, float] = {
         "total": 0.0,
         "l1": 0.0,
+        "anchors": 0.0,
         "velocity": 0.0,
         "multi_span_change": 0.0,
         "commitment": 0.0,
@@ -437,6 +494,8 @@ def train_epoch(
     for batch_idx, raw_batch in enumerate(loader):
         batch = _move_blendshape_batch(raw_batch, device)
         x = batch["blendshape"]
+        if anchor_settings is not None and "anchor_reference" not in batch:
+            raise ValueError("训练批次缺少源锚点参照")
         out = model(x, valid_frames=batch["valid_frames"])
         loss_dict = vqvae_loss(
             out,
@@ -455,6 +514,14 @@ def train_epoch(
             activity_states=batch.get("activity_states"),
             activity_state_weights=change_supervision.activity_state_weights,
             activity_group_weights=change_supervision.activity_group_weights,
+            position_objective="finite_anchors"
+            if anchor_settings is not None
+            else "dense_l1",
+            anchor_mask=batch.get("anchor_mask"),
+            anchor_channel_weights=anchor_weights,
+            anchor_references=batch.get("anchor_reference"),
+            anchor_clip_ids=batch["clip_id"],
+            anchor_start_frames=batch["start_frame"],
         )
         optimizer.zero_grad()
         loss_dict["total"].backward()
@@ -595,10 +662,15 @@ def evaluate(
         cfg,
         scale_calibration,
     )
+    anchor_settings, anchor_weights = _configured_anchors(cfg)
     batch_size = int(cfg.training.batch_size)
     sums: dict[str, float] = {"loss": 0.0, "mse": 0.0, "mae": 0.0, "velocity_mae": 0.0}
     count = 0
     activity_totals: dict[int, torch.Tensor] = {}
+    anchor_error_sums = torch.zeros(
+        len(BLENDSHAPE_NAMES), dtype=torch.float64, device=device
+    )
+    anchor_counts = torch.zeros(len(BLENDSHAPE_NAMES), dtype=torch.int64, device=device)
     with torch.no_grad():
         for start in range(0, n, batch_size):
             idxs = list(range(start, min(start + batch_size, n)))
@@ -607,6 +679,8 @@ def evaluate(
                 device,
             )
             x = batch["blendshape"]
+            if anchor_settings is not None and "anchor_reference" not in batch:
+                raise ValueError("验证批次缺少源锚点参照")
             out = model(x, valid_frames=batch["valid_frames"])
             activity_batch: dict[int, torch.Tensor] = {}
             loss_dict = vqvae_loss(
@@ -627,11 +701,27 @@ def evaluate(
                 activity_state_weights=change_supervision.activity_state_weights,
                 activity_group_weights=change_supervision.activity_group_weights,
                 activity_statistics_out=activity_batch,
+                position_objective="finite_anchors"
+                if anchor_settings is not None
+                else "dense_l1",
+                anchor_mask=batch.get("anchor_mask"),
+                anchor_channel_weights=anchor_weights,
+                anchor_references=batch.get("anchor_reference"),
+                anchor_clip_ids=batch["clip_id"],
+                anchor_start_frames=batch["start_frame"],
             )
             for span, stats in activity_batch.items():
                 activity_totals[span] = (
                     activity_totals.get(span, torch.zeros_like(stats)) + stats
                 )
+            if anchor_settings is not None:
+                anchor_mask = batch.get("anchor_mask")
+                if anchor_mask is None:
+                    raise ValueError("验证批次缺少锚点掩码")
+                anchor_error_sums += (
+                    (out["reconstructed"] - x).abs().to(torch.float64) * anchor_mask
+                ).sum(dim=(0, 1))
+                anchor_counts += anchor_mask.sum(dim=(0, 1))
             metrics = compute_blendshape_metrics(
                 out["reconstructed"], x, batch["valid_frames"]
             )
@@ -674,6 +764,26 @@ def evaluate(
         result["loss_multi_span_change"] = combined
         result["loss_total"] += combined - previous
         result["loss"] += combined - previous
+    if anchor_settings is not None:
+        assert anchor_weights is not None
+        weighted_error = 0.0
+        weight_sum = 0.0
+        for index, name in enumerate(BLENDSHAPE_NAMES):
+            if name in anchor_weights and anchor_counts[index].item() > 0:
+                weight = anchor_weights[name]
+                weighted_error += (
+                    weight * (anchor_error_sums[index] / anchor_counts[index]).item()
+                )
+                weight_sum += weight
+        if weight_sum <= 0:
+            raise ValueError("验证集锚点集为空或有效权重为零")
+        aggregate = (
+            float(cfg.training.loss_weights.anchors) * weighted_error / weight_sum
+        )
+        difference = aggregate - result["loss_anchors"]
+        result["loss_anchors"] = aggregate
+        result["loss"] += difference
+        result["loss_total"] += difference
     return result
 
 
@@ -773,6 +883,7 @@ def run(cfg: DictConfig) -> None:
         else "0.95"
     )
     change_supervision = _configured_change_supervision(cfg, scale_calibration)
+    _configured_anchors(cfg)
     model = build_model(cfg).to(device)
     train_ds, val_ds = build_data(
         cfg, activity_reference=change_supervision.activity_reference
