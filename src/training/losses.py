@@ -15,6 +15,10 @@ import torch.nn.functional as F
 from omegaconf import DictConfig
 
 from src.blendshape import ACTION_CHANNEL_NAMES, action_channel_indices
+from src.data.key_state_anchors import (
+    AnchorWindowReference,
+    validate_anchor_window_reference,
+)
 from src.models.vq_vae import VQVAE
 from src.training.loss_scale_calibration import (
     LossScaleCalibration,
@@ -49,6 +53,12 @@ def vqvae_loss(
     change_span_weights: Mapping[int, float] | None = None,
     change_penalty: str = "l1",
     change_huber_delta: float | None = None,
+    position_objective: str = "dense_l1",
+    anchor_mask: torch.Tensor | None = None,
+    anchor_channel_weights: Mapping[str, float] | None = None,
+    anchor_references: Sequence[AnchorWindowReference] | None = None,
+    anchor_clip_ids: Sequence[str] | None = None,
+    anchor_start_frames: torch.Tensor | None = None,
 ) -> dict[str, torch.Tensor]:
     """VQ-VAE 阶段 1 损失（T-4：velocity 用 L1）。
 
@@ -90,7 +100,81 @@ def vqvae_loss(
             f"可选 {sorted(_CHANGE_OBJECTIVES)}"
         )
 
-    if valid_frames is None and direct_frame_mask is None:
+    if position_objective not in {"dense_l1", "finite_anchors"}:
+        raise ValueError("未知位置目标")
+    if position_objective == "dense_l1" and (
+        anchor_mask is not None or anchor_channel_weights is not None
+    ):
+        raise ValueError("dense_l1 与有限锚点配置互斥")
+    anchor_loss = torch.zeros((), device=recon.device, dtype=recon.dtype)
+    if position_objective == "finite_anchors":
+        if (
+            anchor_mask is None
+            or anchor_mask.shape != target.shape
+            or anchor_mask.dtype != torch.bool
+        ):
+            raise ValueError("有限锚点需要与目标同形的布尔掩码")
+        names = (
+            tuple(channel_names)
+            if channel_names is not None
+            else ("_neutral", *ACTION_CHANNEL_NAMES)
+        )
+        active_names = [names[i] for i in indices]
+        if anchor_channel_weights is None or set(anchor_channel_weights) != set(
+            active_names
+        ):
+            raise ValueError("须为全部动作通道显式提供锚点权重")
+        frame_mask = _valid_frame_mask(target, valid_frames)
+        if direct_frame_mask is not None:
+            if direct_frame_mask.shape != frame_mask.shape:
+                raise ValueError("direct_frame_mask 形状错误")
+            frame_mask = frame_mask & direct_frame_mask.to(
+                device=target.device, dtype=torch.bool
+            )
+        mask = anchor_mask.to(target.device)
+        if (mask & ~frame_mask.unsqueeze(-1)).any() or mask[
+            ..., [i for i in range(target.shape[-1]) if i not in indices]
+        ].any():
+            raise ValueError("锚点包含不可靠帧或非动作通道")
+        if anchor_references is not None:
+            if (
+                anchor_clip_ids is None
+                or anchor_start_frames is None
+                or valid_frames is None
+                or len(anchor_references) != target.shape[0]
+                or len(anchor_clip_ids) != target.shape[0]
+                or anchor_start_frames.shape != (target.shape[0],)
+            ):
+                raise ValueError("源锚点参照缺少窗口身份")
+            for i, reference in enumerate(anchor_references):
+                validate_anchor_window_reference(
+                    reference,
+                    mask[i],
+                    clip_id=anchor_clip_ids[i],
+                    start_frame=int(anchor_start_frames[i].item()),
+                    valid_frames=int(valid_frames[i].item()),
+                )
+        elif not mask.any(dim=(1, 2)).all():
+            raise ValueError("空窗口缺少源锚点参照")
+        contributions = []
+        used_weights = []
+        for i, name in zip(indices, active_names, strict=True):
+            weight = float(anchor_channel_weights[name])
+            if not math.isfinite(weight) or weight < 0:
+                raise ValueError("锚点通道权重必须有限非负")
+            chosen = mask[..., i]
+            if chosen.any():
+                contributions.append(
+                    (recon[..., i] - target[..., i]).abs()[chosen].mean() * weight
+                )
+                used_weights.append(weight)
+        if not contributions or sum(used_weights) <= 0:
+            if mask.any():
+                raise ValueError("锚点集为空或有效权重为零")
+        else:
+            anchor_loss = torch.stack(contributions).sum() / sum(used_weights)
+        l1 = torch.zeros_like(anchor_loss)
+    elif valid_frames is None and direct_frame_mask is None:
         l1 = F.l1_loss(recon_action, target_action)
     else:
         mask = _valid_frame_mask(target, valid_frames)
@@ -175,10 +259,20 @@ def vqvae_loss(
         multi_span_w = multi_span_weight * multi_span_change
     else:
         multi_span_w = torch.zeros_like(multi_span_change)
+    if position_objective == "finite_anchors":
+        if weights.get("anchors") is None:
+            raise ValueError("有限锚点必须显式配置 loss_weights.anchors")
+        anchor_weight = float(weights.anchors)
+        if not math.isfinite(anchor_weight) or anchor_weight <= 0:
+            raise ValueError("锚点总权重必须有限且为正")
+        anchor_w = anchor_weight * anchor_loss
+    else:
+        anchor_w = torch.zeros_like(anchor_loss)
     commitment_w = weights.commitment * commitment
     result = {
-        "total": l1_w + velocity_w + multi_span_w + commitment_w,
+        "total": l1_w + anchor_w + velocity_w + multi_span_w + commitment_w,
         "l1": l1_w,
+        "anchors": anchor_w,
         "velocity": velocity_w,
         "multi_span_change": multi_span_w,
         "commitment": commitment_w,
