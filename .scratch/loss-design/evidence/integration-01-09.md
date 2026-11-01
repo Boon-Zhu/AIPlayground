@@ -34,3 +34,13 @@ OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 .venv/bin/pytest -q tests/test_validation_ag
 ```
 
 当时结果 2 failed、7 deselected。这是本轮 01–08 集成基线问题，须纳入最终独立 review 与 freshfix；修复后重跑节点及适用交集。10、11 的后续变更还需各自针对回归，本次套件不替代最终检查。
+
+## 零有效帧修复后的定向验证
+
+修复提交 `2772374`，由 `d1a928e` 合入 integration。2026-11-01 在主仓库 `d1a928e` 上执行：
+
+```bash
+OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 .venv/bin/pytest -q tests/test_validation_aggregation.py::test_zero_valid_batches_receive_no_weight tests/test_validation_aggregation.py::test_empty_and_all_zero_validation_sets_are_finite
+```
+
+结果：**2 passed**。上面的 958 passed、2 failed 是修复前的历史套件结果，不作改写；修复后的全阶段默认套件待 10、11 完成后统一执行。
