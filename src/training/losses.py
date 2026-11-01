@@ -20,6 +20,10 @@ from src.data.key_state_anchors import (
     validate_anchor_window_reference,
 )
 from src.models.vq_vae import VQVAE
+from src.training.activity_supervision import (
+    activity_statistics,
+    reduce_activity_change,
+)
 from src.training.loss_scale_calibration import (
     LossScaleCalibration,
     validate_change_span_weights,
@@ -53,6 +57,10 @@ def vqvae_loss(
     change_span_weights: Mapping[int, float] | None = None,
     change_penalty: str = "l1",
     change_huber_delta: float | None = None,
+    activity_states: Mapping[int, torch.Tensor] | None = None,
+    activity_state_weights: Mapping[int, float] | None = None,
+    activity_group_weights: Mapping[str, float] | None = None,
+    activity_statistics_out: dict[int, torch.Tensor] | None = None,
     position_objective: str = "dense_l1",
     anchor_mask: torch.Tensor | None = None,
     anchor_channel_weights: Mapping[str, float] | None = None,
@@ -94,6 +102,11 @@ def vqvae_loss(
     )
     recon_action = recon[..., indices]
     target_action = target[..., indices]
+    if (
+        activity_states is not None
+        and change_objective != "multi_span_directional_change"
+    ):
+        raise ValueError("活动归约只适用于多跨度变化目标")
     if change_objective not in _CHANGE_OBJECTIVES:
         raise ValueError(
             f"未知阶段 1 变化目标 {change_objective!r}；"
@@ -241,6 +254,10 @@ def vqvae_loss(
             quantile=scale_quantile,
             penalty=change_penalty,
             huber_delta=change_huber_delta,
+            activity_states=activity_states,
+            activity_state_weights=activity_state_weights,
+            activity_group_weights=activity_group_weights,
+            activity_statistics_out=activity_statistics_out,
         )
     commitment = out["commitment_loss"]
 
@@ -295,11 +312,24 @@ def _multi_span_change_loss(
     quantile: str,
     penalty: str,
     huber_delta: float | None,
+    activity_states: Mapping[int, torch.Tensor] | None,
+    activity_state_weights: Mapping[int, float] | None,
+    activity_group_weights: Mapping[str, float] | None,
+    activity_statistics_out: dict[int, torch.Tensor] | None,
 ) -> tuple[torch.Tensor, dict[int, torch.Tensor]]:
     """按跨度独立归约原始带方向增量，再显式组合跨度。"""
     span_values = tuple(validate_change_spans(spans))
     normalized_weights = validate_change_span_weights(span_weights, span_values)
     weight_values = tuple(normalized_weights[span] for span in span_values)
+    if activity_states is not None:
+        if (
+            set(activity_states) != set(span_values)
+            or activity_state_weights is None
+            or activity_group_weights is None
+        ):
+            raise ValueError("活动状态、跨度和显式归约权重必须完整匹配")
+    elif activity_state_weights is not None or activity_group_weights is not None:
+        raise ValueError("活动权重需要活动状态")
     delta = _validate_change_penalty(penalty, huber_delta)
     if scale_calibration is None:
         raise ValueError("多跨度变化目标必须提供版本化 scale_calibration")
@@ -344,10 +374,36 @@ def _multi_span_change_loss(
                 reduction="none",
                 beta=delta,
             )
-        per_channel = (per_pair_error * pair_weights.unsqueeze(-1)).sum(
-            dim=(0, 1)
-        ) / pair_weights.sum().clamp(min=1e-8)
-        span_value = per_channel.mean()
+        if activity_states is None:
+            per_channel = (per_pair_error * pair_weights.unsqueeze(-1)).sum(
+                dim=(0, 1)
+            ) / pair_weights.sum().clamp(min=1e-8)
+            span_value = per_channel.mean()
+        else:
+            assert (
+                activity_state_weights is not None
+                and activity_group_weights is not None
+            )
+            action_names = (
+                ACTION_CHANNEL_NAMES
+                if channel_names is None
+                else tuple(name for name in channel_names if name != "_neutral")
+            )
+            if activity_statistics_out is not None:
+                activity_statistics_out[span] = activity_statistics(
+                    per_pair_error,
+                    pair_weights,
+                    activity_states[span].to(prediction.device),
+                ).detach()
+            span_value = reduce_activity_change(
+                per_pair_error,
+                pair_weights,
+                activity_states[span].to(prediction.device),
+                action_names,
+                stage=1,
+                state_weights=activity_state_weights,
+                group_weights=activity_group_weights,
+            )
         component = span_value * span_weight
         components[span] = component
         combined = combined + component

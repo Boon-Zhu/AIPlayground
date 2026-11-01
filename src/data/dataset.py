@@ -20,6 +20,12 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset
 
+from src.data.activity_references import (
+    ActivityReference,
+    build_activity_states,
+    crop_activity_states,
+)
+from src.blendshape import BLENDSHAPE_NAMES
 from src.data.blink_references import (
     BlinkReferenceConsumerSettings,
     BlinkSourceReference,
@@ -38,7 +44,6 @@ from src.data.missing_evidence import (
     long_gap_record,
     pad_window_evidence,
 )
-from src.blendshape import BLENDSHAPE_NAMES
 from src.data.key_state_anchors import (
     AnchorSettings,
     AnchorWindowReference,
@@ -77,6 +82,7 @@ class BlendshapeSample(TypedDict):
     direct_frame_mask: torch.Tensor
     change_endpoint_weights: torch.Tensor
     blink_reference: NotRequired[dict[str, Any]]
+    activity_states: NotRequired[dict[int, torch.Tensor]]
     anchor_mask: NotRequired[torch.Tensor]
     anchor_reference: NotRequired[AnchorWindowReference]
 
@@ -93,6 +99,7 @@ class BlendshapeBatch(TypedDict):
     direct_frame_mask: torch.Tensor
     change_endpoint_weights: torch.Tensor
     blink_reference: list[dict[str, Any]]
+    activity_states: NotRequired[dict[int, torch.Tensor]]
     anchor_mask: NotRequired[torch.Tensor]
     anchor_reference: NotRequired[list[AnchorWindowReference]]
 
@@ -134,6 +141,7 @@ class BlendshapeDataset(Dataset[torch.Tensor | BlendshapeSample]):
         return_evidence: bool = False,
         missing_evidence: MissingEvidenceSettings | None = None,
         blink_references: BlinkReferenceConsumerSettings | None = None,
+        activity_reference: ActivityReference | None = None,
         anchor_settings: AnchorSettings | None = None,
     ) -> None:
         """
@@ -148,6 +156,10 @@ class BlendshapeDataset(Dataset[torch.Tensor | BlendshapeSample]):
             missing_evidence: 证据权重与长缺失隔离策略。
             blink_references: 源片段眨眼参照消费策略。
         """
+        self.activity_reference = activity_reference
+        if activity_reference is not None and not return_evidence:
+            raise ValueError("活动参照要求 return_evidence=True")
+        self._activity_sources: dict[int, dict[int, torch.Tensor]] = {}
         self.seq_len = seq_len
         self.stride = stride
         self.return_evidence = return_evidence
@@ -212,17 +224,31 @@ class BlendshapeDataset(Dataset[torch.Tensor | BlendshapeSample]):
                 if isolation is not None:
                     self.isolated_clips.append(isolation)
                     continue
-                if self.anchor_settings is not None:
-                    reliable = torch.from_numpy(
-                        evidence.codes == int(EvidenceStatusCode.RELIABLE)
+            if self.activity_reference is not None:
+                indices = [
+                    BLENDSHAPE_NAMES.index(name)
+                    for name in self.activity_reference.channel_names
+                ]
+                self._activity_sources[file_idx] = build_activity_states(
+                    torch.from_numpy(data[:, indices].copy()).float(),
+                    self.activity_reference,
+                    reliable_frames=torch.from_numpy(
+                        self._file_evidence[file_idx].codes.copy()
                     )
-                    self._file_anchors[file_idx] = select_key_state_anchors(
-                        torch.from_numpy(data),
-                        reliable,
-                        BLENDSHAPE_NAMES,
-                        self.anchor_settings,
-                        stage=1,
-                    )
+                    == int(EvidenceStatusCode.RELIABLE),
+                )
+            if self.anchor_settings is not None:
+                reliable = torch.from_numpy(
+                    self._file_evidence[file_idx].codes
+                    == int(EvidenceStatusCode.RELIABLE)
+                )
+                self._file_anchors[file_idx] = select_key_state_anchors(
+                    torch.from_numpy(data),
+                    reliable,
+                    BLENDSHAPE_NAMES,
+                    self.anchor_settings,
+                    stage=1,
+                )
             if T >= seq_len:
                 # 从头开始按 stride 滑动
                 for start in range(0, T - seq_len + 1, stride):
@@ -299,6 +325,10 @@ class BlendshapeDataset(Dataset[torch.Tensor | BlendshapeSample]):
             "direct_frame_mask": direct,
             "change_endpoint_weights": endpoints,
         }
+        if self.activity_reference is not None:
+            result["activity_states"] = crop_activity_states(
+                self._activity_sources[file_idx], start=start, length=self.seq_len
+            )
         if self.anchor_settings is not None:
             end = min(start + self.seq_len, data.shape[0])
             anchors = crop_key_state_anchors(self._file_anchors[file_idx], start, end)
@@ -391,6 +421,7 @@ class SyntheticBlendshapeDataset(Dataset[torch.Tensor | BlendshapeSample]):
         noise_std: float = 0.02,
         seed: int = 42,
         return_evidence: bool = False,
+        activity_reference: ActivityReference | None = None,
         anchor_settings: AnchorSettings | None = None,
     ) -> None:
         """
@@ -409,6 +440,10 @@ class SyntheticBlendshapeDataset(Dataset[torch.Tensor | BlendshapeSample]):
         self.noise_std = noise_std
         self.seed = seed
         self.return_evidence = return_evidence
+        if activity_reference is not None and not return_evidence:
+            raise ValueError("活动参照要求 return_evidence=True")
+        self.activity_reference = activity_reference
+        self._activity_sources: list[dict[int, torch.Tensor]] = []
         self.anchor_settings = anchor_settings
         if anchor_settings is not None and not return_evidence:
             raise ValueError("锚点要求 return_evidence=True")
@@ -441,6 +476,14 @@ class SyntheticBlendshapeDataset(Dataset[torch.Tensor | BlendshapeSample]):
             sample = sample.T
 
             self.data.append(torch.from_numpy(sample.copy()).float())
+            if activity_reference is not None:
+                indices = [
+                    BLENDSHAPE_NAMES.index(name)
+                    for name in activity_reference.channel_names
+                ]
+                self._activity_sources.append(
+                    build_activity_states(self.data[-1][:, indices], activity_reference)
+                )
         self.anchors = (
             [
                 select_key_state_anchors(
@@ -476,6 +519,8 @@ class SyntheticBlendshapeDataset(Dataset[torch.Tensor | BlendshapeSample]):
             "direct_frame_mask": torch.ones(self.seq_len, dtype=torch.bool),
             "change_endpoint_weights": torch.ones(self.seq_len, dtype=torch.float32),
         }
+        if self.activity_reference is not None:
+            result["activity_states"] = self._activity_sources[idx]
         if self.anchors is not None:
             result["anchor_mask"] = self.anchors[idx]
             result["anchor_reference"] = AnchorWindowReference(
@@ -1100,6 +1145,20 @@ def blendshape_collate(
         "change_endpoint_weights": torch.stack(endpoint_weights),
         "blink_reference": blink_references,
     }
+    activity = [
+        sample.get("activity_states") if isinstance(sample, dict) else None
+        for sample in batch
+    ]
+    if any(item is not None for item in activity):
+        if any(item is None for item in activity):
+            raise ValueError("batch 活动状态必须全部提供")
+        present = [item for item in activity if item is not None]
+        spans = set(present[0])
+        if any(set(item) != spans for item in present):
+            raise ValueError("batch 活动跨度不一致")
+        result["activity_states"] = {
+            span: torch.stack([item[span] for item in present]) for span in spans
+        }
     masks = [
         sample.get("anchor_mask") if not isinstance(sample, torch.Tensor) else None
         for sample in batch
