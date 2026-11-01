@@ -20,6 +20,12 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset
 
+from src.data.activity_references import (
+    ActivityReference,
+    build_activity_states,
+    crop_activity_states,
+)
+from src.blendshape import BLENDSHAPE_NAMES
 from src.data.blink_references import (
     BlinkReferenceConsumerSettings,
     BlinkSourceReference,
@@ -70,6 +76,7 @@ class BlendshapeSample(TypedDict):
     direct_frame_mask: torch.Tensor
     change_endpoint_weights: torch.Tensor
     blink_reference: NotRequired[dict[str, Any]]
+    activity_states: NotRequired[dict[int, torch.Tensor]]
 
 
 class BlendshapeBatch(TypedDict):
@@ -84,6 +91,7 @@ class BlendshapeBatch(TypedDict):
     direct_frame_mask: torch.Tensor
     change_endpoint_weights: torch.Tensor
     blink_reference: list[dict[str, Any]]
+    activity_states: NotRequired[dict[int, torch.Tensor]]
 
 
 class MultimodalBatch(TypedDict):
@@ -123,6 +131,7 @@ class BlendshapeDataset(Dataset[torch.Tensor | BlendshapeSample]):
         return_evidence: bool = False,
         missing_evidence: MissingEvidenceSettings | None = None,
         blink_references: BlinkReferenceConsumerSettings | None = None,
+        activity_reference: ActivityReference | None = None,
     ) -> None:
         """
         Args:
@@ -136,6 +145,10 @@ class BlendshapeDataset(Dataset[torch.Tensor | BlendshapeSample]):
             missing_evidence: 证据权重与长缺失隔离策略。
             blink_references: 源片段眨眼参照消费策略。
         """
+        self.activity_reference = activity_reference
+        if activity_reference is not None and not return_evidence:
+            raise ValueError("活动参照要求 return_evidence=True")
+        self._activity_sources: dict[int, dict[int, torch.Tensor]] = {}
         self.seq_len = seq_len
         self.stride = stride
         self.return_evidence = return_evidence
@@ -196,6 +209,19 @@ class BlendshapeDataset(Dataset[torch.Tensor | BlendshapeSample]):
                 if isolation is not None:
                     self.isolated_clips.append(isolation)
                     continue
+            if self.activity_reference is not None:
+                indices = [
+                    BLENDSHAPE_NAMES.index(name)
+                    for name in self.activity_reference.channel_names
+                ]
+                self._activity_sources[file_idx] = build_activity_states(
+                    torch.from_numpy(data[:, indices].copy()).float(),
+                    self.activity_reference,
+                    reliable_frames=torch.from_numpy(
+                        self._file_evidence[file_idx].codes.copy()
+                    )
+                    == int(EvidenceStatusCode.RELIABLE),
+                )
             if T >= seq_len:
                 # 从头开始按 stride 滑动
                 for start in range(0, T - seq_len + 1, stride):
@@ -272,6 +298,10 @@ class BlendshapeDataset(Dataset[torch.Tensor | BlendshapeSample]):
             "direct_frame_mask": direct,
             "change_endpoint_weights": endpoints,
         }
+        if self.activity_reference is not None:
+            result["activity_states"] = crop_activity_states(
+                self._activity_sources[file_idx], start=start, length=self.seq_len
+            )
         if self.blink_references.enabled:
             valid_frames = min(self.seq_len, data.shape[0] - start)
             result["blink_reference"] = self._window_blink_reference(
@@ -355,6 +385,7 @@ class SyntheticBlendshapeDataset(Dataset[torch.Tensor | BlendshapeSample]):
         noise_std: float = 0.02,
         seed: int = 42,
         return_evidence: bool = False,
+        activity_reference: ActivityReference | None = None,
     ) -> None:
         """
         Args:
@@ -372,6 +403,10 @@ class SyntheticBlendshapeDataset(Dataset[torch.Tensor | BlendshapeSample]):
         self.noise_std = noise_std
         self.seed = seed
         self.return_evidence = return_evidence
+        if activity_reference is not None and not return_evidence:
+            raise ValueError("活动参照要求 return_evidence=True")
+        self.activity_reference = activity_reference
+        self._activity_sources: list[dict[int, torch.Tensor]] = []
 
         rng = np.random.RandomState(seed)
 
@@ -401,6 +436,14 @@ class SyntheticBlendshapeDataset(Dataset[torch.Tensor | BlendshapeSample]):
             sample = sample.T
 
             self.data.append(torch.from_numpy(sample.copy()).float())
+            if activity_reference is not None:
+                indices = [
+                    BLENDSHAPE_NAMES.index(name)
+                    for name in activity_reference.channel_names
+                ]
+                self._activity_sources.append(
+                    build_activity_states(self.data[-1][:, indices], activity_reference)
+                )
 
     def __len__(self) -> int:
         return self.num_samples
@@ -413,7 +456,7 @@ class SyntheticBlendshapeDataset(Dataset[torch.Tensor | BlendshapeSample]):
         blend = self.data[idx]
         if not self.return_evidence:
             return blend
-        return {
+        result: BlendshapeSample = {
             "blendshape": blend,
             "valid_frames": self.seq_len,
             "clip_id": f"synthetic_{idx}",
@@ -422,6 +465,9 @@ class SyntheticBlendshapeDataset(Dataset[torch.Tensor | BlendshapeSample]):
             "direct_frame_mask": torch.ones(self.seq_len, dtype=torch.bool),
             "change_endpoint_weights": torch.ones(self.seq_len, dtype=torch.float32),
         }
+        if self.activity_reference is not None:
+            result["activity_states"] = self._activity_sources[idx]
+        return result
 
     def window_valid_frames(self, idx: int) -> int:
         """合成样本窗口恒为完整帧数（与 BlendshapeDataset 接口对称，T-11）。"""
@@ -1029,7 +1075,7 @@ def blendshape_collate(
                 )
             )
         )
-    return {
+    result: BlendshapeBatch = {
         "blendshape": torch.stack(blends),
         "valid_frames": torch.tensor(valid_frames, dtype=torch.long),
         "clip_id": clip_ids,
@@ -1040,3 +1086,18 @@ def blendshape_collate(
         "change_endpoint_weights": torch.stack(endpoint_weights),
         "blink_reference": blink_references,
     }
+    activity = [
+        sample.get("activity_states") if isinstance(sample, dict) else None
+        for sample in batch
+    ]
+    if any(item is not None for item in activity):
+        if any(item is None for item in activity):
+            raise ValueError("batch 活动状态必须全部提供")
+        present = [item for item in activity if item is not None]
+        spans = set(present[0])
+        if any(set(item) != spans for item in present):
+            raise ValueError("batch 活动跨度不一致")
+        result["activity_states"] = {
+            span: torch.stack([item[span] for item in present]) for span in spans
+        }
+    return result
