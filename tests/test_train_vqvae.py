@@ -973,3 +973,321 @@ def test_calibrated_long_gap_failure_writes_current_isolation_report(
     ]
     assert report["rule_version"]
     assert not (tmp_path / "checkpoints" / "vqvae" / "vqvae_final.pt").exists()
+
+
+def test_compact_run_keeps_recent_full_checkpoints_and_resume_best(
+    tmp_path: Path,
+) -> None:
+    cfg = _make_cfg(tmp_path, num_samples=4, epochs=3, batch_size=4)
+    cfg.training.compact_checkpoint = True
+    cfg.training.keep_last_epochs = 2
+    cfg.training.milestone_interval = 0
+    run(cfg)
+    directory = tmp_path / "checkpoints" / "vqvae"
+    assert not (directory / "checkpoint_epoch_1.pt").exists()
+    assert (directory / "checkpoint_epoch_2.pt").is_file()
+    assert (directory / "checkpoint_epoch_3.pt").is_file()
+    state = torch.load(directory / "checkpoint_epoch_3.pt", weights_only=True)
+    assert "best_val_loss" in state
+    assert "train_metrics" in state
+    assert "run_provenance" in state
+    assert (directory / "best.pt").is_file()
+    assert (directory / "vqvae_final.pt").is_file()
+
+
+def test_compact_failure_preserves_recovery_points_and_records_exception(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import src.training.train_vqvae as training
+
+    cfg = _make_cfg(tmp_path, num_samples=4, epochs=2, batch_size=4)
+    cfg.training.compact_checkpoint = True
+    cfg.training.keep_last_epochs = 2
+    cfg.training.milestone_interval = 0
+    original = training.evaluate
+    count = 0
+
+    def failing_evaluate(*args, **kwargs):
+        nonlocal count
+        count += 1
+        metrics = original(*args, **kwargs)
+        if count == 2:
+            metrics["loss"] = float("nan")
+        return metrics
+
+    monkeypatch.setattr(training, "evaluate", failing_evaluate)
+    with pytest.raises(FloatingPointError, match="val.loss"):
+        run(cfg)
+    directory = tmp_path / "checkpoints" / "vqvae"
+    assert (directory / "checkpoint_epoch_1.pt").is_file()
+    assert (directory / "best.pt").is_file()
+    assert not (directory / "checkpoint_epoch_2.pt").exists()
+    assert "FloatingPointError" in (directory / "failures.jsonl").read_text()
+
+
+def test_compact_rejects_existing_directory_and_changed_resume_config(
+    tmp_path: Path,
+) -> None:
+    cfg = _make_cfg(tmp_path, num_samples=4, epochs=1, batch_size=4)
+    cfg.training.compact_checkpoint = True
+    cfg.training.keep_last_epochs = 2
+    cfg.training.milestone_interval = 0
+    run(cfg)
+    directory = tmp_path / "checkpoints" / "vqvae"
+    original = (directory / "best.pt").read_bytes()
+    with pytest.raises(ValueError, match="必须为空"):
+        run(cfg)
+    cfg.training.resume = str(directory / "checkpoint_epoch_1.pt")
+    cfg.training.epochs = 2
+    cfg.training.loss_weights.l1 = 3.0
+    with pytest.raises(ValueError, match="发生变化"):
+        run(cfg)
+    assert (directory / "best.pt").read_bytes() == original
+
+
+def test_compact_resumes_after_best_write_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import src.training.train_vqvae as training
+
+    cfg = _make_cfg(tmp_path, num_samples=4, epochs=1, batch_size=4)
+    cfg.training.compact_checkpoint = True
+    cfg.training.keep_last_epochs = 2
+    cfg.training.milestone_interval = 0
+    original = training._save_checkpoint
+
+    def fail_best(path, state):
+        if path.name == "best.pt":
+            raise OSError("simulated best write failure")
+        original(path, state)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(training, "_save_checkpoint", fail_best)
+        with pytest.raises(OSError, match="best write"):
+            run(cfg)
+    directory = tmp_path / "checkpoints" / "vqvae"
+    assert (directory / "checkpoint_epoch_1.pt").is_file()
+    cfg.training.resume = str(directory / "checkpoint_epoch_1.pt")
+    cfg.training.epochs = 2
+    run(cfg)
+    assert (directory / "best.pt").is_file()
+    assert (directory / "checkpoint_epoch_2.pt").is_file()
+
+
+@pytest.mark.parametrize("source", ["checkpoint_epoch_1.pt", "best.pt"])
+def test_compact_fork_preserves_source_and_inherits_best(
+    tmp_path: Path, source: str
+) -> None:
+    cfg = _make_cfg(tmp_path, num_samples=4, epochs=2, batch_size=4)
+    cfg.training.compact_checkpoint = True
+    cfg.training.keep_last_epochs = 2
+    cfg.training.milestone_interval = 0
+    run(cfg)
+    directory = tmp_path / "checkpoints" / "vqvae"
+    before = {p.name: p.read_bytes() for p in directory.iterdir() if p.is_file()}
+    source_state = torch.load(directory / source, weights_only=True)
+    source_best = torch.load(directory / "best.pt", weights_only=True)
+    cfg.training.resume = str(directory / source)
+    cfg.training.checkpoint_dir = str(tmp_path / "fork_checkpoints")
+    cfg.training.output_dir = str(tmp_path / "fork_outputs")
+    cfg.training.epochs = int(source_state["epoch"]) + 1
+    run(cfg)
+    fork_dir = tmp_path / "fork_checkpoints" / "vqvae"
+    state = torch.load(
+        fork_dir / f"checkpoint_epoch_{cfg.training.epochs}.pt", weights_only=True
+    )
+    assert state["best_val_loss"] <= source_best["best_val_loss"]
+    assert state["run_provenance"]["fork"]["source_checkpoint_sha256"]
+    assert {
+        p.name: p.read_bytes() for p in directory.iterdir() if p.is_file()
+    } == before
+
+
+def test_compact_rng_roundtrip_weights_only(tmp_path: Path) -> None:
+    import random
+    import numpy as np
+    from src.training.compact_checkpoint import capture_rng, restore_rng
+
+    state = {"rng_state": capture_rng()}
+    path = tmp_path / "rng.pt"
+    torch.save(state, path)
+    expected = (random.random(), np.random.random(), torch.rand(4))
+    restore_rng(torch.load(path, weights_only=True))
+    actual = (random.random(), np.random.random(), torch.rand(4))
+    assert actual[:2] == expected[:2]
+    assert torch.equal(actual[2], expected[2])
+
+
+def test_compact_corrupt_best_repaired_only_from_best_epoch(tmp_path: Path) -> None:
+    from src.training.compact_checkpoint import restore_best
+
+    provenance = {"id": "test"}
+    state = {
+        "run_provenance": provenance,
+        "best_val_loss": 1.0,
+        "val_metrics": {"loss": 1.0},
+    }
+    path = tmp_path / "best.pt"
+    path.write_bytes(b"broken")
+    assert (
+        restore_best(state, provenance, tmp_path / "checkpoint_epoch_1.pt", tmp_path)
+        == 1.0
+    )
+    assert torch.load(path, weights_only=True) == state
+    path.write_bytes(b"broken")
+    state["val_metrics"]["loss"] = 2.0
+    with pytest.raises(ValueError, match="无法恢复"):
+        restore_best(state, provenance, tmp_path / "checkpoint_epoch_1.pt", tmp_path)
+    assert path.read_bytes() == b"broken"
+
+
+@pytest.mark.parametrize(
+    "stage,suffix",
+    [("vqvae", "_blendshape_evidence.json"), ("transformer", "_audio_features.pt")],
+)
+def test_compact_data_fingerprint_tracks_changes(
+    tmp_path: Path, stage: str, suffix: str
+) -> None:
+    from src.training.compact_checkpoint import _data_assets
+
+    cfg = _make_cfg(tmp_path, num_samples=4, epochs=1, batch_size=4)
+    cfg.data.synthetic.enabled = False
+    root = tmp_path / "data"
+    clip = root / "clip"
+    clip.mkdir(parents=True)
+    (clip / "clip_blendshape.npy").write_bytes(b"blend")
+    cfg.training.data_dir = str(root)
+    before = _data_assets(cfg, stage)
+    target = clip / ("clip" + suffix)
+    target.write_bytes(b"first")
+    after = _data_assets(cfg, stage)
+    assert before != after
+    target.write_bytes(b"second")
+    assert after != _data_assets(cfg, stage)
+    target.unlink()
+    assert before == _data_assets(cfg, stage)
+
+
+def test_compact_fork_prepare_failure_can_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import src.training.compact_checkpoint as compact
+
+    cfg = _make_cfg(tmp_path, num_samples=4, epochs=1, batch_size=4)
+    cfg.training.compact_checkpoint = True
+    cfg.training.keep_last_epochs = 2
+    cfg.training.milestone_interval = 0
+    run(cfg)
+    source = tmp_path / "checkpoints" / "vqvae"
+    before = {p.name: p.read_bytes() for p in source.iterdir() if p.is_file()}
+    cfg.training.resume = str(source / "checkpoint_epoch_1.pt")
+    cfg.training.checkpoint_dir = str(tmp_path / "fork_checkpoints")
+    cfg.training.output_dir = str(tmp_path / "fork_output")
+    cfg.training.epochs = 2
+    original = compact.torch.save
+
+    def fail(state, path):
+        path.write_bytes(b"partial")
+        raise OSError("fork failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(compact.torch, "save", fail)
+        with pytest.raises(OSError, match="fork failure"):
+            run(cfg)
+    target = tmp_path / "fork_checkpoints" / "vqvae"
+    assert not (target / "best.pt.tmp").exists()
+    assert "fork failure" in (target / "failures.jsonl").read_text()
+    assert {p.name: p.read_bytes() for p in source.iterdir() if p.is_file()} == before
+    assert compact.torch.save is original
+    run(cfg)
+    assert (target / "checkpoint_epoch_2.pt").is_file()
+
+
+def test_compact_resume_preserves_next_epoch_sample_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import src.training.train_vqvae as training
+
+    original_epoch = training.train_epoch
+    original_getitem = training.SyntheticBlendshapeDataset.__getitem__
+    orders: list[list[int]] = []
+    recording = False
+    fail_second = False
+
+    def getitem(dataset, index):
+        if recording:
+            orders[-1].append(index)
+        return original_getitem(dataset, index)
+
+    def epoch(*args, **kwargs):
+        nonlocal recording
+        if fail_second and len(orders) == 1:
+            raise RuntimeError("interrupt")
+        orders.append([])
+        recording = True
+        try:
+            return original_epoch(*args, **kwargs)
+        finally:
+            recording = False
+
+    monkeypatch.setattr(training.SyntheticBlendshapeDataset, "__getitem__", getitem)
+    monkeypatch.setattr(training, "train_epoch", epoch)
+    cfg = _make_cfg(tmp_path / "full", num_samples=8, epochs=2, batch_size=4)
+    cfg.training.compact_checkpoint = True
+    cfg.training.keep_last_epochs = 2
+    cfg.training.milestone_interval = 0
+    run(cfg)
+    expected = orders[1]
+    orders.clear()
+    cfg = _make_cfg(tmp_path / "resume", num_samples=8, epochs=2, batch_size=4)
+    cfg.training.compact_checkpoint = True
+    cfg.training.keep_last_epochs = 2
+    cfg.training.milestone_interval = 0
+    fail_second = True
+    with pytest.raises(RuntimeError, match="interrupt"):
+        run(cfg)
+    fail_second = False
+    cfg.training.resume = str(
+        tmp_path / "resume/checkpoints/vqvae/checkpoint_epoch_1.pt"
+    )
+    run(cfg)
+    assert orders[1] == expected
+
+
+def test_compact_fork_pending_marker_write_failure_can_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = _make_cfg(tmp_path, num_samples=4, epochs=1, batch_size=4)
+    cfg.training.compact_checkpoint = True
+    cfg.training.keep_last_epochs = 2
+    cfg.training.milestone_interval = 0
+    run(cfg)
+    source = tmp_path / "checkpoints" / "vqvae"
+    before = {p.name: p.read_bytes() for p in source.iterdir() if p.is_file()}
+    cfg.training.resume = str(source / "checkpoint_epoch_1.pt")
+    cfg.training.checkpoint_dir = str(tmp_path / "fork_checkpoints")
+    cfg.training.output_dir = str(tmp_path / "fork_output")
+    cfg.training.epochs = 2
+    original = Path.write_text
+
+    def fail_marker(
+        path: Path,
+        data: str,
+        encoding: str | None = None,
+        errors: str | None = None,
+        newline: str | None = None,
+    ) -> int:
+        if path.name.startswith("compact_preparing.json"):
+            original(path, "{", encoding="utf-8")
+            raise OSError("pending write failure")
+        return original(path, data, encoding=encoding, errors=errors, newline=newline)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "write_text", fail_marker)
+        with pytest.raises(OSError, match="pending write failure"):
+            run(cfg)
+    target = tmp_path / "fork_checkpoints" / "vqvae"
+    assert not list(target.iterdir())
+    assert {p.name: p.read_bytes() for p in source.iterdir() if p.is_file()} == before
+    run(cfg)
+    assert (target / "checkpoint_epoch_2.pt").is_file()

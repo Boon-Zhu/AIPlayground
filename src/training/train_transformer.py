@@ -7,6 +7,16 @@
 
 from __future__ import annotations
 
+from src.training.compact_checkpoint import (
+    capture_rng,
+    restore_rng,
+    restore_best,
+    check_metrics,
+    enabled,
+    prepare,
+    record_failure,
+)
+
 import json
 import logging
 import random
@@ -16,7 +26,7 @@ from typing import Any, cast
 import hydra
 import numpy as np
 import torch
-from omegaconf import DictConfig
+from omegaconf import DictConfig, OmegaConf
 from torch import nn
 from torch.utils.data import DataLoader, Subset
 from torch.utils.tensorboard import SummaryWriter
@@ -341,9 +351,22 @@ def train_epoch(
         )["velocity_consistency"]
         total = tcfg.loss_weights.ce * ce + tcfg.loss_weights.velocity_consistency * vel
 
+        if enabled(cfg):
+            check_metrics(
+                {
+                    "total": float(total.item()),
+                    "ce": float(ce.item()),
+                    "velocity_consistency": float(vel.item()),
+                },
+                "train_batch",
+            )
         optimizer.zero_grad()
         total.backward()
-        nn.utils.clip_grad_norm_(model.parameters(), float(tcfg.grad_clip_norm))
+        nn.utils.clip_grad_norm_(
+            model.parameters(),
+            float(tcfg.grad_clip_norm),
+            error_if_nonfinite=enabled(cfg),
+        )
         optimizer.step()
         scheduler.step()
 
@@ -578,7 +601,7 @@ def generate_smoke(
     return compute_blendshape_metrics(pred, batch["blendshape"], batch["valid_frames"])
 
 
-def run(cfg: DictConfig) -> None:
+def _run(cfg: DictConfig, provenance: dict[str, Any] | None) -> None:
     """阶段 2 训练主流程（§7.2）。"""
     torch.manual_seed(int(cfg.seed))
     np.random.seed(int(cfg.seed))
@@ -625,85 +648,146 @@ def run(cfg: DictConfig) -> None:
         drop_last=False,
         collate_fn=multimodal_collate,
     )
+    if provenance is not None and (
+        len(val_ds) == 0 or int(cfg.training.eval_interval) != 1
+    ):
+        raise ValueError("紧凑实验要求每 epoch 有验证数据")
     optimizer = build_optimizer(cfg, model)
     scheduler = build_scheduler(cfg, optimizer, len(train_loader))
     writer = SummaryWriter(str(output_dir / "tb" / "transformer"))
 
-    start_epoch = 1
-    if cfg.training.resume:
-        resume_path = str(cfg.training.resume)
-        if not Path(resume_path).is_file():
-            raise ValueError(f"resume checkpoint 不存在: {resume_path}")
-        state = torch.load(resume_path, weights_only=True)
-        # BERT 等冻结子模块键懒加载后才有 → 非严格加载（权重冻结，不影响训练参数）
-        model.load_state_dict(state["model_state_dict"], strict=False)
-        optimizer.load_state_dict(state["optimizer_state_dict"])
-        scheduler.load_state_dict(state["scheduler_state_dict"])
-        start_epoch = int(state["epoch"]) + 1
-        logger.info(f"从 {resume_path} 恢复，epoch={state['epoch']}")
-
-    best_val: float | None = None
-    global_step = 0
-    total_epochs = int(tcfg.epochs)
-    smoke_interval = int(tcfg.generate_smoke_interval)
-    logger.info(
-        f"阶段 2 训练开始：epochs={total_epochs}, train={len(train_ds)}, "
-        f"val={len(val_ds)}, test={len(test_ds)}, device={device}"
-    )
-
-    for epoch in range(start_epoch, total_epochs + 1):
-        train_metrics, global_step = train_epoch(
-            model, train_loader, optimizer, scheduler, device, cfg, writer, global_step
-        )
-        for key, value in train_metrics.items():
-            writer.add_scalar(f"train_epoch/{key}", value, epoch)
-        logger.info(
-            f"epoch {epoch}: "
-            + ", ".join(f"{k}={v:.4f}" for k, v in train_metrics.items())
-        )
-
-        val_metrics: dict[str, float] = {}
-        if epoch % int(cfg.training.eval_interval) == 0 and len(val_ds) > 0:
-            val_metrics = evaluate(model, val_ds, device, cfg)
-            for key, value in val_metrics.items():
-                writer.add_scalar(f"val/{key}", value, epoch)
-            logger.info(
-                f"epoch {epoch} val: "
-                + ", ".join(f"{k}={v:.4f}" for k, v in val_metrics.items())
+    try:
+        start_epoch = 1
+        state: dict[str, Any] = {}
+        if cfg.training.resume:
+            resume_path = str(cfg.training.resume)
+            if not Path(resume_path).is_file():
+                raise ValueError(f"resume checkpoint 不存在: {resume_path}")
+            state = torch.load(resume_path, weights_only=True)
+            if provenance is not None:
+                # 在恢复 RNG 前物化 BERT，避免遗漏 checkpoint 权重或改变续跑随机流。
+                model._materialize_frozen_encoders()  # pyright: ignore[reportPrivateUsage]
+            model.load_state_dict(
+                state["model_state_dict"], strict=provenance is not None
             )
-            if smoke_interval > 0 and epoch % smoke_interval == 0:
-                smoke = generate_smoke(model, val_ds, device, cfg)
-                for key, value in smoke.items():
-                    writer.add_scalar(f"val/generate_{key}", value, epoch)
-                logger.info(
-                    f"epoch {epoch} generate 冒烟: "
-                    + ", ".join(f"{k}={v:.4f}" for k, v in smoke.items())
-                )
-        elif len(val_ds) == 0:
-            logger.warning("验证集为空，跳过评估、冒烟与 best 选择（T-3）")
+            optimizer.load_state_dict(state["optimizer_state_dict"])
+            scheduler.load_state_dict(state["scheduler_state_dict"])
+            start_epoch = int(state["epoch"]) + 1
+            logger.info(f"从 {resume_path} 恢复，epoch={state['epoch']}")
 
-        state: dict[str, Any] = {
-            "epoch": epoch,
-            "model_state_dict": model.state_dict(),
-            "optimizer_state_dict": optimizer.state_dict(),
-            "scheduler_state_dict": scheduler.state_dict(),
-            "val_metrics": val_metrics,
-        }
-        _save_checkpoint(ckpt_dir / f"checkpoint_epoch_{epoch}.pt", state)
-        _cleanup_old_checkpoints(
-            ckpt_dir,
-            epoch,
-            int(cfg.training.keep_last_epochs),
-            int(cfg.training.milestone_interval),
+        best_val: float | None = None
+        global_step = 0
+        if provenance is not None and cfg.training.resume:
+            best_val = restore_best(
+                state, provenance, Path(str(cfg.training.resume)), ckpt_dir
+            )
+            restore_rng(state)
+            global_step = int(state.get("global_step", 0))
+        total_epochs = int(tcfg.epochs)
+        smoke_interval = int(tcfg.generate_smoke_interval)
+        logger.info(
+            f"阶段 2 训练开始：epochs={total_epochs}, train={len(train_ds)}, "
+            f"val={len(val_ds)}, test={len(test_ds)}, device={device}"
         )
-        if val_metrics and (best_val is None or val_metrics["loss"] < best_val):
-            best_val = val_metrics["loss"]
-            _save_checkpoint(ckpt_dir / "best.pt", state)
-            logger.info(f"epoch {epoch}: 更新 best.pt（val loss={best_val:.4f}）")
 
-    _save_checkpoint(ckpt_dir / "generator_final.pt", model.state_dict())
-    writer.close()
-    logger.info("阶段 2 训练完成，已导出 generator_final.pt")
+        for epoch in range(start_epoch, total_epochs + 1):
+            train_metrics, global_step = train_epoch(
+                model,
+                train_loader,
+                optimizer,
+                scheduler,
+                device,
+                cfg,
+                writer,
+                global_step,
+            )
+            if provenance is not None:
+                check_metrics(train_metrics, "train")
+            for key, value in train_metrics.items():
+                writer.add_scalar(f"train_epoch/{key}", value, epoch)
+            logger.info(
+                f"epoch {epoch}: "
+                + ", ".join(f"{k}={v:.4f}" for k, v in train_metrics.items())
+            )
+
+            val_metrics: dict[str, float] = {}
+            if epoch % int(cfg.training.eval_interval) == 0 and len(val_ds) > 0:
+                val_metrics = evaluate(model, val_ds, device, cfg)
+                if provenance is not None:
+                    check_metrics(val_metrics, "val")
+                for key, value in val_metrics.items():
+                    writer.add_scalar(f"val/{key}", value, epoch)
+                logger.info(
+                    f"epoch {epoch} val: "
+                    + ", ".join(f"{k}={v:.4f}" for k, v in val_metrics.items())
+                )
+                if smoke_interval > 0 and epoch % smoke_interval == 0:
+                    smoke = generate_smoke(model, val_ds, device, cfg)
+                    for key, value in smoke.items():
+                        writer.add_scalar(f"val/generate_{key}", value, epoch)
+                    logger.info(
+                        f"epoch {epoch} generate 冒烟: "
+                        + ", ".join(f"{k}={v:.4f}" for k, v in smoke.items())
+                    )
+            elif len(val_ds) == 0:
+                logger.warning("验证集为空，跳过评估、冒烟与 best 选择（T-3）")
+
+            state = {
+                "epoch": epoch,
+                "model_state_dict": model.state_dict(),
+                "optimizer_state_dict": optimizer.state_dict(),
+                "scheduler_state_dict": scheduler.state_dict(),
+                "val_metrics": val_metrics,
+            }
+            improved = bool(val_metrics) and (
+                best_val is None or val_metrics["loss"] < best_val
+            )
+            if improved:
+                best_val = val_metrics["loss"]
+            if provenance is not None:
+                state.update(
+                    rng_state=capture_rng(),
+                    best_val_loss=best_val,
+                    global_step=global_step,
+                    train_metrics=train_metrics,
+                    run_provenance=provenance,
+                    invocation_config=OmegaConf.to_container(cfg, resolve=True),
+                )
+            _save_checkpoint(ckpt_dir / f"checkpoint_epoch_{epoch}.pt", state)
+            if improved:
+                _save_checkpoint(ckpt_dir / "best.pt", state)
+                logger.info(f"epoch {epoch}: 更新 best.pt（val loss={best_val:.4f}）")
+            _cleanup_old_checkpoints(
+                ckpt_dir,
+                epoch,
+                int(cfg.training.keep_last_epochs),
+                int(cfg.training.milestone_interval),
+            )
+
+        _save_checkpoint(ckpt_dir / "generator_final.pt", model.state_dict())
+        logger.info("阶段 2 训练完成，已导出 generator_final.pt")
+    finally:
+        writer.close()
+
+
+def run(cfg: DictConfig) -> None:
+    """运行训练；紧凑实验失败时保留恢复点并记录异常。"""
+    provenance = None
+    try:
+        provenance = prepare(cfg, "transformer") if enabled(cfg) else None
+        _run(cfg, provenance)
+    except BaseException as exc:
+        pending = (
+            Path(str(cfg.training.checkpoint_dir))
+            / "transformer"
+            / "compact_preparing.json"
+        )
+        if provenance is not None or (enabled(cfg) and pending.is_file()):
+            try:
+                record_failure(cfg, "transformer", exc)
+            except BaseException:
+                logger.exception("无法写入紧凑实验失败记录")
+        raise
 
 
 @hydra.main(config_path="../../configs", config_name="config", version_base="1.3")

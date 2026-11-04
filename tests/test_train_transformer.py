@@ -585,3 +585,52 @@ class TestSplits:
         ids = [f"c{i:03d}" for i in range(10)]
         assert [len(s) for s in split_clip_ids(ids, 42)] == [8, 1, 1]
         assert split_clip_ids(ids, 42) == split_clip_ids(ids, 42)
+
+
+def test_compact_transformer_run_saves_full_state(
+    tmp_path: Path, patch_bert: Iterator[None]
+) -> None:
+    cfg = _make_cfg(tmp_path, num_samples=4, epochs=1, batch_size=2)
+    cfg.training.compact_checkpoint = True
+    cfg.training.keep_last_epochs = 2
+    cfg.training.milestone_interval = 0
+    run(cfg)
+    directory = tmp_path / "checkpoints" / "transformer"
+    state = torch.load(directory / "checkpoint_epoch_1.pt", weights_only=True)
+    assert state["best_val_loss"] == state["val_metrics"]["loss"]
+    assert state["train_metrics"]
+    assert (directory / "best.pt").is_file()
+    assert (directory / "generator_final.pt").is_file()
+
+
+def test_compact_resume_materializes_bert_before_restoring_state_and_rng(
+    tmp_path: Path, patch_bert: Iterator[None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import src.training.train_transformer as training
+
+    monkeypatch.setattr(
+        "transformers.AutoModel.from_pretrained", lambda *args, **kwargs: _FakeBert()
+    )
+    cfg = _make_cfg(tmp_path, num_samples=4, epochs=1, batch_size=2)
+    cfg.training.compact_checkpoint = True
+    cfg.training.keep_last_epochs = 2
+    cfg.training.milestone_interval = 0
+    run(cfg)
+    directory = tmp_path / "checkpoints" / "transformer"
+    checkpoint = directory / "checkpoint_epoch_1.pt"
+    state = torch.load(checkpoint, weights_only=True)
+    expected_bert = state["model_state_dict"]["text_encoder._bert.param"].clone()
+    expected_rng = state["rng_state"]["torch"].clone()
+
+    def inspect(model, *args, **kwargs):
+        assert torch.equal(
+            model.state_dict()["text_encoder._bert.param"], expected_bert
+        )
+        assert torch.equal(torch.get_rng_state(), expected_rng)
+        raise RuntimeError("inspected")
+
+    monkeypatch.setattr(training, "train_epoch", inspect)
+    cfg.training.resume = str(checkpoint)
+    cfg.training.transformer.epochs = 2
+    with pytest.raises(RuntimeError, match="inspected"):
+        run(cfg)

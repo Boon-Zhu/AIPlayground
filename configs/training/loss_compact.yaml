@@ -1,0 +1,9 @@
+# loss 实验专用；每个实验必须指定独立的新 checkpoint_dir / output_dir。
+defaults:
+  - default
+  - _self_
+compact_checkpoint: true
+keep_last_epochs: 2
+milestone_interval: 0
+checkpoint_dir: null
+output_dir: null
