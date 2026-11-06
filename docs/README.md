@@ -22,6 +22,8 @@ docs/
 | 我要做什么 | 先读 |
 |-----------|------|
 | 了解项目需求与整体架构 | [architecture/ModelConstruction.md](architecture/ModelConstruction.md) |
+| 讨论 AI 个性化游戏中的角色表演概念 | [reports/ai-character-concept-2026-11-05.md](reports/ai-character-concept-2026-11-05.md)（竞品机制、研究先例、模型与 Harness；不作实施决议） |
+| 评估商业落地、科研价值与相邻方向 | [reports/project-outlook-2026-11-03.md](reports/project-outlook-2026-11-03.md)（商业优先；需求与付费待验证） |
 | 查架构选型理由 | [architecture/ADR.md](architecture/ADR.md) |
 | 写代码前查规范 | [standards/CodeStandards.md](standards/CodeStandards.md) |
 | 确认领域术语 | [CONTEXT.md](../CONTEXT.md) |
@@ -101,6 +103,14 @@ docs/
 
 | 文档 | 内容 |
 |------|------|
+| [ai-character-concept-2026-11-05.md](reports/ai-character-concept-2026-11-05.md) | AI 角色表演概念总览：四款工具、研究先例、Harness、TTS 路线与待讨论分岔 |
+| [ai-character-speechgraphics-audio2face-2026-11-05.md](reports/ai-character-speechgraphics-audio2face-2026-11-05.md) | Speech Graphics / Audio2Face：生成机制、人工、运行时接口与真实采用案例 |
+| [ai-character-metahuman-iclone-2026-11-05.md](reports/ai-character-metahuman-iclone-2026-11-05.md) | MetaHuman / iClone：求解与绑定、制作流程、自动化边界及案例分级 |
+| [ai-character-models-harness-2026-11-05.md](reports/ai-character-models-harness-2026-11-05.md) | 文本与语境控制模型、行为协调先例、表演意图与音频路线概念调查 |
+| [project-outlook-2026-11-03.md](reports/project-outlook-2026-11-03.md) | 项目前景总报告：游戏／动画交付、首客假设、低成本验证与停止条件 |
+| [project-outlook-commercial-2026-11-03.md](reports/project-outlook-commercial-2026-11-03.md) | 商业分报告：竞品许可／价格、付费任务、客户访谈及成本情景 |
+| [project-outlook-research-2026-11-03.md](reports/project-outlook-research-2026-11-03.md) | 科研分报告：研究先例、评价、无泄漏语境控制与自研底座验证 |
+| [project-outlook-adjacent-2026-11-03.md](reports/project-outlook-adjacent-2026-11-03.md) | 相邻方向分报告：可编辑交付、角色适配、质检与配音重录 |
 | [film-expansion-discussion.md](reports/film-expansion-discussion.md) | 影片扩容 Q1–Q12 已确认方向与边界 |
 | [face-identity-probe.md](reports/face-identity-probe.md) | 多人同框非最大人脸身份识别求证 |
 | [face-tracking-probe.md](reports/face-tracking-probe.md) | 身份引导连续定位、人工遮挡与硬切对照 |
