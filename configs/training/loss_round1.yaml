@@ -1,0 +1,118 @@
+# 已获授权的 PARAMETERS-15-2026-11-06 首轮配置。配合 data=loss_round1。
+defaults:
+- loss_compact
+- _self_
+data_dir: data/loss_round1_20261107
+checkpoint_dir: checkpoints/loss_round1_20261107
+output_dir: outputs/loss_round1_20261107/stage1
+loss_weights:
+  l1: 0.0
+  velocity: 0.0
+  anchors: 0.5
+  multi_span_change: 1.0
+  commitment: 0.25
+position_supervision:
+  objective: finite_anchors
+  frozen: true
+  grid_spacing: 1
+  max_per_channel: 32
+  prominence: 0.02
+  min_separation: 3
+  channel_weights:
+    browDownLeft: 1.0
+    browDownRight: 1.0
+    browInnerUp: 1.0
+    browOuterUpLeft: 1.0
+    browOuterUpRight: 1.0
+    cheekPuff: 1.0
+    cheekSquintLeft: 1.0
+    cheekSquintRight: 1.0
+    eyeBlinkLeft: 1.0
+    eyeBlinkRight: 1.0
+    eyeLookDownLeft: 1.0
+    eyeLookDownRight: 1.0
+    eyeLookInLeft: 1.0
+    eyeLookInRight: 1.0
+    eyeLookOutLeft: 1.0
+    eyeLookOutRight: 1.0
+    eyeLookUpLeft: 1.0
+    eyeLookUpRight: 1.0
+    eyeSquintLeft: 1.0
+    eyeSquintRight: 1.0
+    eyeWideLeft: 1.0
+    eyeWideRight: 1.0
+    jawForward: 1.0
+    jawLeft: 1.0
+    jawOpen: 1.0
+    jawRight: 1.0
+    mouthClose: 1.0
+    mouthDimpleLeft: 1.0
+    mouthDimpleRight: 1.0
+    mouthFrownLeft: 1.0
+    mouthFrownRight: 1.0
+    mouthFunnel: 1.0
+    mouthLeft: 1.0
+    mouthLowerDownLeft: 1.0
+    mouthLowerDownRight: 1.0
+    mouthPressLeft: 1.0
+    mouthPressRight: 1.0
+    mouthPucker: 1.0
+    mouthRight: 1.0
+    mouthRollLower: 1.0
+    mouthRollUpper: 1.0
+    mouthShrugLower: 1.0
+    mouthShrugUpper: 1.0
+    mouthSmileLeft: 1.0
+    mouthSmileRight: 1.0
+    mouthStretchLeft: 1.0
+    mouthStretchRight: 1.0
+    mouthUpperUpLeft: 1.0
+    mouthUpperUpRight: 1.0
+    noseSneerLeft: 1.0
+    noseSneerRight: 1.0
+change_supervision:
+  objective: multi_span_directional_change
+  penalty: l1
+  span_weights:
+    1: 0.16666666666666666
+    2: 0.16666666666666666
+    4: 0.16666666666666666
+    8: 0.16666666666666666
+    16: 0.16666666666666666
+    32: 0.16666666666666666
+  huber_delta: null
+loss_calibration:
+  enabled: true
+  asset_path: outputs/loss_round1_20261107/calibration.json
+  splits_file: data/loss_round1_20261107/splits.json
+  spans:
+  - 1
+  - 2
+  - 4
+  - 8
+  - 16
+  - 32
+  quantile: 0.95
+  allow_partial_evidence: false
+activity_supervision:
+  enabled: true
+  quantile: 0.9
+  alpha: 0.2
+  beta: 0.4
+  state_weights:
+    static: 1.0
+    active: 1.0
+  group_weights:
+    mouth_jaw: 0.2
+    eyelid: 0.2
+    eye_direction: 0.2
+    brow: 0.2
+    cheek_nose: 0.2
+preparation:
+  source_root: data/full
+  output_root: data/loss_round1_20261107
+  splits_file: data/full/splits.json
+  splits_sha256: a235ae2e0f4b74903729b671233a3743bb2fc5f086a02718abb54e79b874e0cc
+  historical_manifest: outputs/loss_scale_calibration_20261026/scope/manifest.json
+  admission_version: stage1-round1-20261107-v1
+  preflight_output: outputs/loss_round1_20261107/preflight.json

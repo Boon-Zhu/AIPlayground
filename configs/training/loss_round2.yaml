@@ -1,0 +1,9 @@
+# 2026-11-08：用户批准有效长度向下取整、卷积前裁剪，从头重训 ticket 15。
+defaults:
+  - loss_round1
+  - _self_
+checkpoint_dir: checkpoints/loss_round2_20261108
+output_dir: outputs/loss_round2_20261108/stage1
+resume: null
+preparation:
+  preflight_output: outputs/loss_round2_20261108/preflight.json

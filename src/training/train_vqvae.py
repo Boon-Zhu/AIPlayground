@@ -24,7 +24,7 @@ import math
 import os
 import random
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -46,7 +46,7 @@ from src.training.activity_supervision import (
     reduce_activity_statistics,
     validate_activity_weights,
 )
-from src.data.key_state_anchors import AnchorSettings
+from src.data.key_state_anchors import AnchorSettings, validate_anchor_window_reference
 from src.data.dataset import (
     BlendshapeDataset,
     BlendshapeBatch,
@@ -448,12 +448,43 @@ def _isolated_records(source: BlendshapeSource) -> list[LongGapRecord]:
 def _move_blendshape_batch(
     batch: BlendshapeBatch, device: torch.device
 ) -> BlendshapeBatch:
-    """把阶段 1 张量批次迁移到目标设备。"""
+    """迁移阶段 1 批次，并将监督范围对齐到完整的 3 帧分组。"""
     moved = {
         key: value.to(device) if isinstance(value, torch.Tensor) else value
         for key, value in batch.items()
     }
-    return cast(BlendshapeBatch, moved)
+    result = cast(BlendshapeBatch, moved)
+    original = result["valid_frames"]
+    lengths = original // 3 * 3
+    if bool((lengths < 3).any()):
+        raise ValueError("阶段 1 有效长度向下取整后不足 3 帧")
+    if torch.equal(original, lengths):
+        return result
+    frame_mask = (
+        torch.arange(result["blendshape"].shape[1], device=device)[None, :]
+        < lengths[:, None]
+    )
+    if "anchor_reference" in result and "anchor_mask" in result:
+        references = result["anchor_reference"]
+        # 先核验原身份，避免通过裁剪掩盖错误参照或错误锚点。
+        for i, reference in enumerate(references):
+            validate_anchor_window_reference(
+                reference,
+                result["anchor_mask"][i],
+                clip_id=result["clip_id"][i],
+                start_frame=int(result["start_frame"][i]),
+                valid_frames=int(original[i]),
+            )
+        result["anchor_reference"] = [
+            replace(ref, end_frame=ref.start_frame + int(lengths[i]))
+            for i, ref in enumerate(references)
+        ]
+    if "anchor_mask" in result:
+        result["anchor_mask"] = result["anchor_mask"] & frame_mask.unsqueeze(-1)
+    result["valid_frames"] = lengths
+    result["direct_frame_mask"] = result["direct_frame_mask"] & frame_mask
+    result["change_endpoint_weights"] = result["change_endpoint_weights"] * frame_mask
+    return result
 
 
 def build_model(cfg: DictConfig) -> VQVAE:
@@ -615,12 +646,15 @@ def train_epoch(
         for key in loss_dict:
             sums[key] += float(loss_dict[key].item())
         direct_frames = float(batch["direct_frame_mask"].sum().item())
-        interpolated_endpoints = float(
-            (batch["evidence_status"] == int(EvidenceStatusCode.INTERPOLATED)).sum()
-        )
         valid_positions = (
             torch.arange(x.shape[1], device=device)[None, :]
             < batch["valid_frames"][:, None]
+        )
+        interpolated_endpoints = float(
+            (
+                (batch["evidence_status"] == int(EvidenceStatusCode.INTERPOLATED))
+                & valid_positions
+            ).sum()
         )
         edge_copy_endpoints = float(
             (
