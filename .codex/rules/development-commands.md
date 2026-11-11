@@ -11,8 +11,18 @@ pyright src/ tests/                      # 类型检查
 ## 测试
 
 ```bash
-pytest tests/ -v                         # 全量测试（201 项）
+pytest tests/ -v                         # 全量测试
 ```
+
+项目根 `conftest.py` 将 pytest 的 `tmp_path` / `tmpdir` 默认放在磁盘目录
+`outputs/pytest-tmp/pytest-of-<user>/pytest-<编号>/`，统一覆盖默认临时根目录，
+避免大检查点写入 WSL 的 `/tmp` 内存盘。pytest 自行分配带锁的编号目录，
+支持并发运行，并保留默认的最近 3 次会话清理策略；`outputs/` 已被 Git 忽略。
+
+需要独立指定位置时可以使用 `--basetemp=outputs/<独立运行目录>/pytest-tmp`。
+**该参数会清空目标目录**，只能指向专用测试目录，不能指向训练产物、归档或
+其他测试进程正在使用的目录。不要为模型检查点测试指定 `/tmp`。
+此设置仅管理 pytest 临时 fixture，不修改系统 TMPDIR 或训练输出目录。
 
 冒烟测试（VQ-VAE 端到端，无需真实数据）见 [smoke-test.md](smoke-test.md)。
 
