@@ -70,6 +70,14 @@ from src.training.loss_scale_calibration import (
     validate_change_spans,
 )
 from src.training.losses import vqvae_loss
+from src.training.dense_original_time import (
+    OBJECTIVE as DENSE_OBJECTIVE,
+    configured_dense_supervision,
+    dense_original_time_loss,
+    reliable_masks,
+    validate_dense_resume,
+)
+from src.training.stage1_data_scope import configured_stage1_files
 from src.training.metrics import compute_blendshape_metrics
 
 logger = logging.getLogger(__name__)
@@ -133,6 +141,16 @@ def _configured_change_supervision(
     scale_calibration: LossScaleCalibration | None,
 ) -> Stage1ChangeSupervision:
     """从 Hydra 读取并校验阶段 1 动态目标选择。"""
+    if configured_dense_supervision(cfg) is not None:
+        if scale_calibration is not None:
+            raise ValueError("原时间监督不得传入旧数值标定资产")
+        return Stage1ChangeSupervision(
+            objective=DENSE_OBJECTIVE,
+            penalty="epsilon_squared",
+            spans=(1,),
+            span_weights={1: 1.0},
+            huber_delta=None,
+        )
     raw = cfg.training.get("change_supervision")
     if raw is None:
         activity = cfg.training.get("activity_supervision")
@@ -274,6 +292,8 @@ def _configured_anchors(
     cfg: DictConfig,
 ) -> tuple[AnchorSettings | None, dict[str, float] | None]:
     """仅消费显式冻结的实验配置，默认沿用密集基线。"""
+    if configured_dense_supervision(cfg) is not None:
+        return None, None
     raw = cfg.training.get("position_supervision")
     if raw is None or raw.get("objective", "dense_l1") == "dense_l1":
         return None, None
@@ -382,7 +402,10 @@ def build_data(
         return Subset(ds, train_idx), Subset(ds, val_idx)
 
     calibration_settings = cfg.training.get("loss_calibration")
-    if calibration_settings is not None and bool(
+    dense_settings = configured_dense_supervision(cfg)
+    if dense_settings is not None:
+        train_files, val_files = configured_stage1_files(cfg)
+    elif calibration_settings is not None and bool(
         calibration_settings.get("enabled", False)
     ):
         calibration = load_configured_loss_scale_calibration(
@@ -429,10 +452,12 @@ def build_data(
         anchor_settings=anchor_settings,
     )
     if (
-        calibration_settings is not None
-        and bool(calibration_settings.get("enabled", False))
-        and train_dataset.isolated_clips
-    ):
+        dense_settings is not None
+        or (
+            calibration_settings is not None
+            and bool(calibration_settings.get("enabled", False))
+        )
+    ) and train_dataset.isolated_clips:
         raise CalibrationIsolationError(
             [*train_dataset.isolated_clips, *val_dataset.isolated_clips]
         )
@@ -540,8 +565,28 @@ def _stage1_batch_loss(
     anchor_settings: AnchorSettings | None,
     anchor_weights: dict[str, float] | None,
     activity_statistics: dict[int, torch.Tensor] | None = None,
+    dense_statistics: dict[str, torch.Tensor] | None = None,
 ) -> dict[str, torch.Tensor]:
     """训练与验证共享完全相同的监督参数。"""
+    dense_settings = configured_dense_supervision(cfg)
+    if dense_settings is not None:
+        if (
+            scale_calibration is not None
+            or anchor_settings is not None
+            or anchor_weights is not None
+        ):
+            raise ValueError("原时间监督不得混入旧尺度或锚点参照")
+        if change_supervision.objective != DENSE_OBJECTIVE:
+            raise ValueError("阶段 1 监督分派不一致")
+        return dense_original_time_loss(
+            out,
+            batch["blendshape"],
+            batch["valid_frames"],
+            batch["direct_frame_mask"],
+            batch["evidence_status"],
+            dense_settings,
+            statistics_out=dense_statistics,
+        )
     return vqvae_loss(
         out,
         batch["blendshape"],
@@ -592,6 +637,7 @@ def train_epoch(
         scale_calibration,
     )
     anchor_settings, anchor_weights = _configured_anchors(cfg)
+    dense_settings = configured_dense_supervision(cfg)
     sums: dict[str, float] = {
         "total": 0.0,
         "l1": 0.0,
@@ -645,7 +691,18 @@ def train_epoch(
             sums.setdefault(key, 0.0)
         for key in loss_dict:
             sums[key] += float(loss_dict[key].item())
-        direct_frames = float(batch["direct_frame_mask"].sum().item())
+        if dense_settings is None:
+            supervision_frames = batch["direct_frame_mask"]
+            supervision_endpoints = batch["change_endpoint_weights"]
+        else:
+            supervision_frames, _ = reliable_masks(
+                x,
+                batch["valid_frames"],
+                batch["direct_frame_mask"],
+                batch["evidence_status"],
+            )
+            supervision_endpoints = supervision_frames.to(x.dtype)
+        direct_frames = float(supervision_frames.sum().item())
         valid_positions = (
             torch.arange(x.shape[1], device=device)[None, :]
             < batch["valid_frames"][:, None]
@@ -669,13 +726,13 @@ def train_epoch(
             ).sum()
         )
         pair_weights = torch.minimum(
-            batch["change_endpoint_weights"][:, 1:],
-            batch["change_endpoint_weights"][:, :-1],
+            supervision_endpoints[:, 1:],
+            supervision_endpoints[:, :-1],
         )
         change_pairs = float((pair_weights > 0).sum().item())
         pair_weight_mass = float(pair_weights.sum().item())
-        normalized_endpoints = batch["change_endpoint_weights"] * valid_positions.to(
-            dtype=batch["change_endpoint_weights"].dtype
+        normalized_endpoints = supervision_endpoints * valid_positions.to(
+            dtype=supervision_endpoints.dtype
         )
         span_pair_stats: dict[str, float] = {}
         for span in change_supervision.spans or (1,):
@@ -782,6 +839,8 @@ def evaluate(
     sums: dict[str, float] = {"loss": 0.0, "mse": 0.0, "mae": 0.0, "velocity_mae": 0.0}
     count = 0
     activity_totals: dict[int, torch.Tensor] = {}
+    dense_settings = configured_dense_supervision(cfg)
+    dense_totals: dict[str, torch.Tensor] = {}
     anchor_error_sums = torch.zeros(
         len(BLENDSHAPE_NAMES), dtype=torch.float64, device=device
     )
@@ -798,6 +857,7 @@ def evaluate(
                 raise ValueError("验证批次缺少源锚点参照")
             out = model(x, valid_frames=batch["valid_frames"])
             activity_batch: dict[int, torch.Tensor] = {}
+            dense_batch: dict[str, torch.Tensor] = {}
             loss_dict = _stage1_batch_loss(
                 out,
                 batch,
@@ -808,7 +868,12 @@ def evaluate(
                 anchor_settings,
                 anchor_weights,
                 activity_batch,
+                dense_batch,
             )
+            for key, statistic in dense_batch.items():
+                dense_totals[key] = (
+                    dense_totals.get(key, torch.zeros_like(statistic)) + statistic
+                )
             for span, stats in activity_batch.items():
                 activity_totals[span] = (
                     activity_totals.get(span, torch.zeros_like(stats)) + stats
@@ -833,6 +898,38 @@ def evaluate(
                 sums[key] += value * len(idxs)
             count += len(idxs)
     result = {key: value / max(count, 1) for key, value in sums.items()}
+    if dense_settings is not None:
+        # 位置、pair、有效离散码分别归约，验证结果不依赖 batch 分组。
+        position = (
+            float(
+                (
+                    dense_totals["position_sum"]
+                    / dense_totals["position_count"].clamp_min(1)
+                ).item()
+            )
+            * dense_settings.position_weight
+        )
+        change = (
+            float(
+                (
+                    dense_totals["change_sum"]
+                    / dense_totals["change_count"].clamp_min(1)
+                ).item()
+            )
+            * dense_settings.change_weight
+        )
+        commitment = float(
+            (
+                dense_totals["commitment_sum"]
+                / dense_totals["commitment_count"].clamp_min(1)
+            ).item()
+        )
+        result.update(
+            loss_dense_position=position,
+            loss_dense_change=change,
+            loss_commitment=commitment,
+        )
+        result["loss"] = result["loss_total"] = position + change + commitment
     if change_supervision.activity_reference is not None:
         assert (
             change_supervision.activity_state_weights is not None
@@ -982,6 +1079,7 @@ def _run(cfg: DictConfig, provenance: dict[str, Any] | None) -> None:
         else "0.95"
     )
     change_supervision = _configured_change_supervision(cfg, scale_calibration)
+    dense_settings = configured_dense_supervision(cfg)
     _configured_anchors(cfg)
     model = build_model(cfg).to(device)
     try:
@@ -1045,6 +1143,7 @@ def _run(cfg: DictConfig, provenance: dict[str, Any] | None) -> None:
             if not Path(resume_path).is_file():
                 raise ValueError(f"resume checkpoint 不存在: {resume_path}")
             state = torch.load(resume_path, weights_only=True)
+            validate_dense_resume(state, dense_settings)
             # BERT 等冻结子模块键懒加载后才有 → 非严格加载（权重冻结，不影响训练参数）
             model.load_state_dict(state["model_state_dict"], strict=False)
             optimizer.load_state_dict(state["optimizer_state_dict"])
@@ -1130,6 +1229,9 @@ def _run(cfg: DictConfig, provenance: dict[str, Any] | None) -> None:
                     }
                 ),
                 "stage1_change_supervision": change_supervision.to_dict(),
+                "stage1_dense_supervision": None
+                if dense_settings is None
+                else dense_settings.contract(),
             }
             improved = bool(val_metrics) and (
                 best_val is None or val_metrics["loss"] < best_val
@@ -1180,7 +1282,7 @@ def run(cfg: DictConfig) -> None:
         raise
 
 
-@hydra.main(config_path="../../configs", config_name="config", version_base="1.3")
+@hydra.main(config_path="../../configs", config_name="stage1_v3", version_base="1.3")
 def main(cfg: DictConfig) -> None:
     """CLI 入口（CodeStandards §十二 训练脚本模板）。"""
     run(cfg)

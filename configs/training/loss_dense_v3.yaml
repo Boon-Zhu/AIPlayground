@@ -1,0 +1,18 @@
+# 当前真实数据 recipe；必须配合 data=loss_round1，保留既有准入范围。
+# 仅准备消费入口；未授权或启动实际训练。
+defaults:
+  - dense_v3
+  - _self_
+data_dir: data/loss_round1_20261107
+checkpoint_dir: checkpoints/loss_dense_v3_20261111
+output_dir: outputs/loss_dense_v3_20261111/stage1
+compact_checkpoint: true
+keep_last_epochs: 2
+milestone_interval: 0
+resume: null
+data_scope:
+  splits_file: data/loss_round1_20261107/splits.json
+  splits_sha256: 9fb1ec7de75fcbe3e298460fc9b9d2f5a8f86bf89aa18b91f6da5790c181f84f
+  scope_file: data/loss_round1_20261107/scope.json
+  scope_sha256: 510c51051766a17319ae16ef353ddd82b1e040d0dbd962614a587d9951b78fa8
+  admission_version: stage1-round1-20261107-v1

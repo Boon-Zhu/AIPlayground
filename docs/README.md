@@ -30,6 +30,7 @@ docs/
 | 查眨眼 v2 候选公式、尺度与验证契约 | [plans/blink-candidate-v2-design.md](plans/blink-candidate-v2-design.md)、[独立核对](reports/blink-candidate-v2-review.md)、[统一验收：不可采用](reports/blink-candidate-v2-validation.md) |
 | 查原时间眨眼 v3 对照候选 | [plans/blink-candidate-v3-design.md](plans/blink-candidate-v3-design.md)、[独立核对](reports/blink-candidate-v3-review.md)、[统一验收与曲线对照](reports/blink-candidate-v3-validation.md) |
 | 比较眨眼 v3 原时间核与一般监督在其他通道的优化 | [实验协议](plans/supervision-transfer-experiment.md)、[49 通道曲线对照与推广边界](reports/supervision-transfer-comparison.md) |
+| 查当前阶段 1 全帧原时间监督与新训练入口 | [已接入实现、证据边界与历史复现](reports/dense-original-time-integration.md) |
 | 审阅表情生成 loss 语义规格与待标定边界 | [plans/loss-design-spec.md](plans/loss-design-spec.md) |
 | 修改数据管线（MediaPipe / preprocess） | [plans/mediapipe-plan.md](plans/mediapipe-plan.md)、[plans/preprocess-plan.md](plans/preprocess-plan.md) |
 | 修改 video_splitter | [plans/video-splitter-plan.md](plans/video-splitter-plan.md) |

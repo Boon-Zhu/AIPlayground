@@ -1,0 +1,5 @@
+# Stage 1 当前入口；历史 config.yaml 与其训练组保持不变。
+defaults:
+  - config
+  - override training: dense_v3
+  - _self_
