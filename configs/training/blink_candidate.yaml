@@ -1,0 +1,58 @@
+# 12 的唯一预注册候选；只用于合成 CPU 验证，不是生产检测/训练参数。
+blink_candidate:
+  version: blink-template-soft-alignment-v1
+  output_dir: outputs/blink_candidate_20261107
+  workers: 2
+  threads_per_worker: 1
+  candidate:
+    temperature: 0.01
+    threshold_temperature: 0.05
+    phase_scales: [0.5, 1.0, 1.5]
+    shift_step_frames: 1
+    curve_weight: 1.0
+    duration_weight: 0.05
+    count_weight: 1.0
+    miss_weight: 1.5
+    count_base: 2.0
+    duration_tolerance_frames: 1.0
+  detection:
+    close_threshold: 0.5
+    pair_tolerance_frames: 1
+    plateau_atol: 0.000001
+    source_start_known: true
+    source_end_known: true
+  evaluation:
+    rule_version: TEST-ONLY-blink-candidate-20261107-v1
+    count_base: 2.0
+    miss_penalty: 1.5
+    timing_tolerance_frames: 3.0
+    stage1_tolerance: 0.02
+    stage1_timing_tolerance_frames: 1.0
+    duration_tolerance_frames: 1.0
+    natural_duration_frames: [2.0, 16.0]
+    quality_weight: 1.0
+    matched_quality_ceiling_fraction: 0.5
+  fixtures:
+    frame_count: 72
+    fps: 30
+    baseline: 0.05
+    amplitude: 0.95
+    centers: [18, 48]
+    half_width: 6
+    plateau_frames: 4
+    wavy_amplitude: 0.04
+    impaired: [low_amplitude, missing, extra_one, extra_two, missing_eye, long_closure, no_recovery, merged_events, all_closed, outside_window, closing_short, holding_short, recovery_short, swapped_events]
+    shift_frames: 3
+    amplitude_scale: 0.4
+    long_half_width: 14
+    variants: [exact, shifted, low_amplitude, missing, extra_one, extra_two, missing_eye, long_closure, no_recovery, merged_events, explicit_none, unknown_boundary, all_closed, outside_window, closing_short, holding_short, recovery_short, swapped_events, wavy]
+  optimization:
+    steps: 120
+    learning_rate: 0.03
+    seed: 42
+  acceptance:
+    numerical_tolerance: 0.00001
+    require_all_hard_nonregression: true
+    require_all_impaired_hard_improvement: true
+    require_count_ordering: true
+    require_zero_unknown_gradient: true
