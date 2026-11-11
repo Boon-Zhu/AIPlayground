@@ -6,9 +6,13 @@
 
 **Blocked by:** 03: Context 冲突检查与准入版本闭环; 06: 活动迟滞与功能组归约; 11: VQ-VAE 重建诊断与阶段 2 准入检查; 13: 阶段 2 眨眼事件监督接入
 
-**Status:** ready-for-agent
+**Status:** blocked（2026-11-07：12首个冻结候选无可采用结果，13尚不能贯通，保持依赖边界；[证据](../evidence/12-blink-candidate-validation-2026-11-07.md)）
+
+2026-11-08 更新：12 的 v2 冻结验证结论仍为 `no_adoptable_candidate`，13 未解除阻塞，本票保持原依赖边界。见 [统一验收](../../../docs/reports/blink-candidate-v2-validation.md)。
 
 **What to build:** 把经质量检查的原始 GT 动作监督贯通到阶段 2，使冻结 VQ-VAE 解码路径参与动作质量计算，CE 作为独立离散码辅助监督保留；接入 Context 冻结准入、VQ 前置门禁、眨眼事件项、独立开关和分项证据，并用通过/失败 fixture 验证端到端训练边界。
+
+2026-11-08 v3 更新：最新原时间对照仍为 `no_adoptable_candidate`，13未接入，本票继续保持依赖边界。见[统一验收](../../../docs/reports/blink-candidate-v3-validation.md)。
 
 **Execution prerequisites:** 01–11 已完成；13 已接入可采用候选；验证阶段公共协议与资产中本票所需部分就绪；D14 通过。本票的 fixture 验证代码工作不得等待 15 的实际模型证据，也不得要求模型先通过准入。
 

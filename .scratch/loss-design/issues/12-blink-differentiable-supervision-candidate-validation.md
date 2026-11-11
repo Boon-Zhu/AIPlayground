@@ -6,9 +6,13 @@
 
 **Blocked by:** 09: 眨眼硬事件评价
 
-**Status:** ready-for-agent
+**Status:** evaluated-no-adoptable-candidate（2026-11-08，最新 v3 冻结25例完成，6例硬指标回退；[最新验收](../../../docs/reports/blink-candidate-v3-validation.md)。2026-11-07 v1 的19例／4例回退保留为[历史证据](../evidence/12-blink-candidate-validation-2026-11-07.md)）
+
+2026-11-08：用户授权基于新决议重开 v2 实现与验证，主代理设计、子代理实现、另一子代理独立核对、主代理最终验收。旧 v1 结论不变；v2 已完成冻结执行，结论为 **`no_adoptable_candidate`**：25 例全部完成，17 个受损例中 11 个独立硬指标回退。见 [统一验收](../../../docs/reports/blink-candidate-v2-validation.md)、[独立核对](../../../docs/reports/blink-candidate-v2-review.md)、[契约](../../../docs/plans/blink-candidate-v2-design.md) 与 [新协议](../PROTOCOL-12-v2-2026-11-08.md)。13/14 对应路径继续阻塞，未启动正式模型训练。
 
 **What to build:** 在冻结候选协议下实现并隔离一或多个可微眨眼近似候选，验证其 finite/nonzero 梯度、候选排序、边界与幅度/时长行为，并用 09 的硬事件评价检查近似改善是否转化为真实硬事件改善。产出明确结论：存在“可采用候选”，或不存在且原因与证据完整。
+
+2026-11-08 v3：用户确认原时间监督、暂不添加独立时间项和动作×时间交互后，授权确定参数再按原流程实验。[设计](../../../docs/plans/blink-candidate-v3-design.md) 与 [协议](../PROTOCOL-12-v3-2026-11-08.md) 已登记，代码／独立核对／冻结执行已完成。相关回归229项通过；同25例中17个受损例有11个硬指标改善、6个回退，仍无可采用候选。真实额外闭合残留与旧硬评价排序敏感性分开解释，见[统一验收](../../../docs/reports/blink-candidate-v3-validation.md)。旧 v1/v2 冻结失败记录保留；13/14对应路径继续阻塞。
 
 **Execution prerequisites:** 01–11 已完成；验证阶段公共资产与协议中本票所需部分已就绪；D12 通过。候选公式、对照、判断阈值、样本和失败处理须在正式候选比较前冻结。原型只能服务候选判断，不能自动升级为正式算法或参数。
 

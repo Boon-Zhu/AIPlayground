@@ -27,6 +27,9 @@ docs/
 | 确认领域术语 | [GLOSSARY.md](../GLOSSARY.md) |
 | 修改 VQ-VAE | [plans/vq-vae-plan.md](plans/vq-vae-plan.md) |
 | 讨论表情生成 loss、口型与眨眼监督设计 | [plans/loss-design-discussion.md](plans/loss-design-discussion.md) |
+| 查眨眼 v2 候选公式、尺度与验证契约 | [plans/blink-candidate-v2-design.md](plans/blink-candidate-v2-design.md)、[独立核对](reports/blink-candidate-v2-review.md)、[统一验收：不可采用](reports/blink-candidate-v2-validation.md) |
+| 查原时间眨眼 v3 对照候选 | [plans/blink-candidate-v3-design.md](plans/blink-candidate-v3-design.md)、[独立核对](reports/blink-candidate-v3-review.md)、[统一验收与曲线对照](reports/blink-candidate-v3-validation.md) |
+| 比较眨眼 v3 原时间核与一般监督在其他通道的优化 | [实验协议](plans/supervision-transfer-experiment.md)、[49 通道曲线对照与推广边界](reports/supervision-transfer-comparison.md) |
 | 审阅表情生成 loss 语义规格与待标定边界 | [plans/loss-design-spec.md](plans/loss-design-spec.md) |
 | 修改数据管线（MediaPipe / preprocess） | [plans/mediapipe-plan.md](plans/mediapipe-plan.md)、[plans/preprocess-plan.md](plans/preprocess-plan.md) |
 | 修改 video_splitter | [plans/video-splitter-plan.md](plans/video-splitter-plan.md) |
@@ -54,6 +57,7 @@ docs/
 | 查自回归实现契约与验证 batch 聚合缺陷 | [reports/autoregressive-contract-investigation.md](reports/autoregressive-contract-investigation.md)、[独立复核](reports/autoregressive-contract-review.md) |
 | 查 Q2 自身预测历史训练的相关团队研究 | [reports/self-history-training-research.md](reports/self-history-training-research.md)（文献调研完成；Q2 候选方向已确认，具体方法与训练对照待验证；未批准或启动实验） |
 | 查固定验收片段 52 维真值 Blendshape 的幅度与时间尺度 | [reports/truth-motion-statistics-investigation.md](reports/truth-motion-statistics-investigation.md) |
+| 查真实训练片段能否支持简单眨眼／恢复阈值 | [reports/blink-threshold-investigation.md](reports/blink-threshold-investigation.md) |
 | 查验证聚合修复、BERT 懒加载与 resume 生命周期复核 | [验证聚合修复](reports/validation-aggregation-fix.md)、[生命周期调查](reports/text-encoder-lifecycle-investigation.md)、[独立复核](reports/aggregation-fix-and-lifecycle-review.md) |
 | 查 BERT train/eval 生命周期修复与固定候选 loss/物理排序复核 | [BERT 修复](reports/text-encoder-lifecycle-fix.md)、[loss 排序](reports/loss-ranking-investigation.md)、[独立复核](reports/bert-fix-and-loss-ranking-review.md) |
 | 判断扩容后二次训练的入口与对照条件 | [reports/training-expansion-readiness.md](reports/training-expansion-readiness.md) |
@@ -141,6 +145,7 @@ docs/
 | [train-val-history-review.md](reports/train-val-history-review.md) | 训练/验证历史对照的独立设计、实现与产物复核 |
 | [self-history-training-research.md](reports/self-history-training-research.md) | Q2 自身预测历史训练的团队文献调研与候选边界；方向已决，具体方法与训练对照待验证 |
 | [truth-motion-statistics-investigation.md](reports/truth-motion-statistics-investigation.md) | 固定验收片段 45 片的 52 维真值幅度、时间尺度、眼部/其他组及来源差异；不设定 loss 数值 |
+| [blink-threshold-investigation.md](reports/blink-threshold-investigation.md) | 21,352 个零缺失训练片段的眼部系数分布与时序阈值敏感性；未找到可直接采用的统一阈值 |
 | [autoregressive-contract-investigation.md](reports/autoregressive-contract-investigation.md) | 自回归契约差分、验证聚合反例与扩容对照的影响边界 |
 | [autoregressive-contract-review.md](reports/autoregressive-contract-review.md) | 自回归及验证聚合排查的独立实现与证据复核 |
 | [validation-aggregation-fix.md](reports/validation-aggregation-fix.md) | 阶段 2 验证全局有效位置聚合修复、独立分母回归、resume 与阶段 1 风险边界 |
