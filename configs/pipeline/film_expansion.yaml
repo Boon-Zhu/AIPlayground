@@ -16,12 +16,12 @@ film_expansion:
   stage_versions:
     prepare: 3
     transcribe: 7
-    match: 8
-    align: 2
-    track: 1
+    match: 9
+    align: 3
+    track: 2
     identify: 4
-    select: 2
-    annotate: 4
+    select: 4
+    annotate: 5
     export: 1
   sample_rate: ${pipeline.asr_align.sample_rate}
   transcription_source: ocr
@@ -103,6 +103,7 @@ film_expansion:
   upscale_below_height: ${pipeline.face_cluster.upscale_below_height}
   scene_size: [64, 36]
   scene_difference: 0.18
+  scene_changed_fraction: 0.2
   min_track_frames: 10
   crop_padding: 0.25
   crop_padding_fallbacks: [0.15, 0.05]

@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-import math
 import json
+import math
+import wave
+from contextlib import nullcontext
+from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
+from omegaconf import DictConfig
+
+from .audio import extract_audio
 from .records import digest, read_json, safe_id, write_json
 
 
@@ -24,6 +30,84 @@ class ReviewStore:
             read_json(self.decisions_path) if self.decisions_path.exists() else {}
         )
 
+    def alignment_page(
+        self, rows: list[dict[str, Any]], source: Path, source_sha: str, cfg: DictConfig
+    ) -> list[Path]:
+        """按时间对齐信号导出原声摘录，宽窗和成片继续使用各自的预览。"""
+        index = self.root / "text.index.json"
+        text_index = read_json(index) if index.exists() else {}
+        page = self.root / "alignment.md"
+        page.parent.mkdir(parents=True, exist_ok=True)
+        lines = [
+            "# 台词发音范围复核",
+            "",
+            "音频取自每条台词首个对齐项的开始到末项的结束。宽窗视频可核对前后对白和换镜。实际成片以切点复核为准。",
+            "",
+        ]
+        artifacts = [page]
+        full_audio = self.root.parent / "audio/source.wav"
+        with (
+            wave.open(str(full_audio), "rb")
+            if full_audio.is_file()
+            else nullcontext() as pcm
+        ):
+            for row in rows:
+                key = safe_id(row["id"])
+                lines.extend([f"## {key}", "", row["text"], ""])
+                wide = text_index.get(key, {}).get("record", {}).get("preview")
+                if wide and Path(wide).is_file():
+                    url = quote(str(Path(wide).resolve()), safe="/")
+                    lines.append(f"[原画宽窗]({url})")
+                intervals = row.get("alignment", [])
+                if row.get("status") != "ready" or not intervals:
+                    lines.extend(["尚无可复听的发音定位。", ""])
+                    continue
+                start, end = intervals[0]["start"], intervals[-1]["end"]
+                if end <= start:
+                    lines.extend(["整句对齐时长为零，待复核。", ""])
+                    continue
+                signature = digest([source_sha, start, end, int(cfg.sample_rate)])
+                wav = self.root / "alignment" / signature / f"{key}.wav"
+                wav.parent.mkdir(parents=True, exist_ok=True)
+                staged = wav.with_suffix(".partial.wav")
+                try:
+                    if pcm is not None:
+                        rate = pcm.getframerate()
+                        low = round(start * rate)
+                        high = round(end * rate)
+                        pcm.setpos(low)
+                        block = pcm.readframes(high - low)
+                        if (
+                            len(block)
+                            != (high - low) * pcm.getsampwidth() * pcm.getnchannels()
+                        ):
+                            raise ValueError(f"{key} 发音摘录超出源音轨")
+                        with wave.open(str(staged), "wb") as out:
+                            out.setparams(pcm.getparams())
+                            out.writeframes(block)
+                    else:
+                        extract_audio(
+                            source,
+                            staged,
+                            start=start,
+                            end=end,
+                            sample_rate=int(cfg.sample_rate),
+                            timeout=float(cfg.media_timeout),
+                            tolerance=float(cfg.audio_extract_tolerance),
+                        )
+                    staged.replace(wav)
+                finally:
+                    staged.unlink(missing_ok=True)
+                artifacts.append(wav)
+                lines.extend(
+                    [
+                        f"[对齐原声 {start:.3f}–{end:.3f} 秒]({wav.relative_to(self.root).as_posix()})",
+                        "",
+                    ]
+                )
+        page.write_text("\n".join(lines), encoding="utf-8")
+        return artifacts
+
     def export(
         self, kind: str, records: dict[str, Any], fields: dict[str, Any]
     ) -> Path:
@@ -39,26 +123,12 @@ class ReviewStore:
         }
         version = digest(index)
         path = self.root / f"{kind}_{version}.json"
-        old_index_path = self.root / f"{kind}.index.json"
-        old_index = read_json(old_index_path) if old_index_path.exists() else {}
-        old = read_json(path) if path.exists() else {}
-        template = {}
-        for key, row in index.items():
-            prior = old.get(key, {})
-            if (
-                key in old
-                and old_index.get(key, {}).get("signature") == row["signature"]
-            ):
-                template[key] = prior
-            else:
-                template[key] = {
-                    "status": "",
-                    **fields,
-                    **row["record"].get("prefill", {}),
-                }
-        write_json(old_index_path, index)
+        # 文件名的签名包含本版的全部 record、字段与预填值。切换到其他版本再
+        # 切回时，已有的人工模板仍是这版证据的权威意见，包括尚未导入的填写。
+        write_json(self.root / f"{kind}.index.json", index)
         write_json(path.with_suffix(".index.json"), index)
-        write_json(path, template)
+        if not path.exists():
+            write_json(path, {key: row["fields"] for key, row in index.items()})
         lines = [
             f"# {kind} 本地复核",
             "",
@@ -94,7 +164,7 @@ class ReviewStore:
             ):
                 lines.extend(
                     [
-                        "此视频展示字幕附近的音频搜索窗口，可能含邻句或多人；start/end 不是最终切点。发音范围见 alignment/timeline.json。",
+                        "此视频展示字幕附近的音频搜索窗口，可能含邻句或多人；start/end 不是最终切点。align 完成后可在 review/alignment.md 逐句复听对齐原声。",
                         "",
                     ]
                 )
@@ -111,8 +181,11 @@ class ReviewStore:
                 files = (
                     sorted(location.glob("*.mp4")) if location.is_dir() else [location]
                 )
-                for media in files:
+                available = [media for media in files if media.is_file()]
+                for media in available:
                     lines.append(f"- [{media.name}]({media.resolve()})")
+                if not available:
+                    lines.append("预览尚未生成，请查看阶段错误记录。")
                 lines.append("")
             if record.get("audio_preview"):
                 media = Path(record["audio_preview"])

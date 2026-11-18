@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 from hydra import compose, initialize_config_dir
+from omegaconf import open_dict
 
 from src.data.film_expansion import runner as module
 from src.data.film_expansion.cli import execute
@@ -93,6 +94,44 @@ def approve(root: Path, kind: str) -> None:
         row["status"] = "approved"
     write_json(path, payload)
     store.import_file(kind, path)
+
+
+def test_old_visual_config_preserves_separate_tracks_and_effective_signatures(
+    tmp_path: Path, synthetic: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = configuration(tmp_path, synthetic)
+    options = cfg.pipeline.film_expansion
+    with open_dict(options):
+        for key in (
+            "crop_padding_fallbacks",
+            "visual_join_tolerance",
+            "max_context_padding",
+        ):
+            del options[key]
+    runner = module.FilmRunner(cfg)
+    runner.run_stage("prepare")
+    monkeypatch.setattr(runner, "model_signature", lambda name: "test-model")
+    runner.save("script/timeline.json", [])
+    runner.save("alignment/timeline.json", [])
+    runner.save("faces/identity.json", {"candidates": []})
+    runner.save("candidates/clips.json", [])
+    runner.save("candidates/selection_visual.json", [])
+    for stage in ("track", "select", "annotate"):
+        assert runner.inputs(stage)["config"]["crop_padding_fallbacks"] == []
+    select_config = runner.inputs("select")["config"]
+    assert select_config["max_context_padding"] == runner.cfg.clip_padding
+    assert select_config["visual_join_tolerance"] is None
+    rows = [
+        {
+            "id": key,
+            "track_id": "same",
+            "start": i,
+            "end": i + 1,
+            "character_name": "甲",
+        }
+        for i, key in enumerate(("a", "b"))
+    ]
+    assert module.selection_candidates(rows, runner.cfg) == rows
 
 
 def test_text_previews_use_utterance_ids(tmp_path: Path, synthetic: Path) -> None:
@@ -383,6 +422,8 @@ def test_complete_pipeline_wait_resume_and_revision(
     assert not (tmp_path / "exports" / "test_movie" / "manifest.json").exists()
     drafts = read_json(root / "annotations" / "final.json")
     assert len(drafts) == 1 and drafts[0]["naming_status"] == "pending"
+    cut = read_json(root / "review/cut.index.json")[drafts[0]["id"]]["record"]
+    assert (Path(cut["preview"]) / f"{drafts[0]['id']}_original.mp4").is_file()
     preview = Path(drafts[0]["preview"])
     assert (preview / f"{drafts[0]['id']}.mp4").is_file()
     assert (preview / "context.json").is_file()

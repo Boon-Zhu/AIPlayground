@@ -8,6 +8,10 @@
 - 2026-10-14 首批 18 条人工验收未通过，整片试跑与批量生产暂停；没有批准或发布训练数据。
 - 后续在隔离目录完成两轮 122 秒试跑。第二轮改用独立人脸参照与连续字幕联合对齐，用户已确认识别、人脸匹配和两个最终片段无问题；切片低产出问题随后修复，候选数 2→5。
 - 当前仍处于“修复后可复核”的状态，不等同于整片验收通过。ASR/OCR 结果属于探针证据，不自动成为生产默认路线。
+- 2026-10-19 使用当前默认 OCR 管线完成三片 390 秒抽样，得到 6 个最终候选、9 条切点待定记录，均未批准。新片暴露了语义匹配整批暂缓及输入预算超限问题，尚不建议进入整片生产；见[三部影片抽样验证](three-film-validation.md)。
+- 2026-11-18 完成上述三片产出的并行复核及 6 项抽样人工二审。三个抽中的最终候选里，唐探和药神各一条通过，烈日一条确认尾部换人。另三项宽窗确认了两处双人发言，以及一处说话人持续可见但轨迹覆盖不足。后续验证暂时排除当前低分辨率片源《唐人街探案2》。[复核结果](three-film-output-review.md) · [人工片单与逐项反馈](/home/boon_zhu/project/transformer_demo/outputs/film_expansion/three_film_review_20261118/README.md)
+
+- 2026-11-18 修复后，《烈日灼心》和《我不是药神》的 14 个实物候选经用户逐片核查，裁切全部合格。烈日第 29 场几乎无可用画面，第 34 场全部产出，第 19 场在 5 条说话人脸入画的台词中产出 3 条。用户据此判定本次实验基本合格。[人工验收与产出复验](film-yield-validation.md)
 
 ## 推荐阅读顺序
 
@@ -20,8 +24,9 @@
 7. OCR 三份：[固定扫描对照](subtitle-scan-probe.md)、[整片计时](subtitle-full-probe.md)、[相邻帧清理与并行](subtitle-cleanup-parallel-probe.md)。
 8. 剧本/LLM 三份：[小样本对照](film-script-llm-probe.md)、[环节 1～8 首轮](film-llm-pipeline-trial.md)、[独立参照与联合对齐修复](film-llm-repair-trial.md)。
 9. [切片产出率修复](film-cut-yield-repair.md)：连续轨迹被几何拆分导致的低产出。
-10. ASR 三份：[双模型对照](film-asr-probe.md)、[整片输入失败](film-asr-full-probe.md)、[单块长度与显存对照](film-asr-memory-probe.md)。
-11. 人脸求证三份：[身份识别](face-identity-probe.md)、[连续定位](face-tracking-probe.md)、[先切片后聚类](face-tracks-first-probe.md)。
+10. [三部影片抽样验证](three-film-validation.md)：新片验证、人脸参照确认、实际产物与当前生产阻碍。
+11. ASR 三份：[双模型对照](film-asr-probe.md)、[整片输入失败](film-asr-full-probe.md)、[单块长度与显存对照](film-asr-memory-probe.md)。
+12. 人脸求证三份：[身份识别](face-identity-probe.md)、[连续定位](face-tracking-probe.md)、[先切片后聚类](face-tracks-first-probe.md)。
 
 ## 结论台账
 
@@ -41,6 +46,7 @@
 | [film-llm-pipeline-trial.md](film-llm-pipeline-trial.md) | 2026-10-16 | 4 个区间 122 秒走完环节 1～8；7 个候选，0 导出；7 项切点待定 | 首轮完整试跑 |
 | [film-llm-repair-trial.md](film-llm-repair-trial.md) | 2026-10-16 | 独立参照、联合对齐、邻场召回；2 个最终候选，用户已确认识别与片段 | 修复轮 |
 | [film-cut-yield-repair.md](film-cut-yield-repair.md) | 2026-10-17 | 连续轨迹几何拆分修复，候选 2→5；未导入批准、未发布 | 修复轮后续 |
+| [three-film-validation.md](three-film-validation.md) | 2026-10-19 | 三片 390 秒，6 个最终候选；新片语义批次容错与预算问题待修复，未发布 | 小范围验收 |
 | [film-asr-probe.md](film-asr-probe.md) | 2026-10-13 | 0.6B/1.7B 转写快，人名与低声片段仍有问题，1.7B 未明显解决 | ASR 探索 |
 | [film-asr-full-probe.md](film-asr-full-probe.md) | 2026-10-14 | 0.6B 整片直传出现长重复并失败；60 秒窗口改善不一致 | ASR 探索 |
 | [film-asr-memory-probe.md](film-asr-memory-probe.md) | 2026-10-14 | 重复生成在未观察到明显共享显存增长时仍可复现；缩短不保证正常 | ASR 探索 |

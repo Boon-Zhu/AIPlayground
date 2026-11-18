@@ -37,7 +37,7 @@ from .audio import (
 )
 from .cutting import aligned_words, manual_clip, safe_clips
 from .doubts import DoubtResolver
-from .export import Publisher, encode
+from .export import Publisher, encode, review_preview
 from .identity import (
     cluster_embeddings,
     embed_candidate,
@@ -216,7 +216,7 @@ class FilmRunner:
                 "retry_strategy",
                 "retry_padding",
             ],
-            "align": ["joint_alignment_gap", "asr_limit"],
+            "align": ["joint_alignment_gap", "asr_limit", "sample_rate"],
             "track": [
                 "visual_padding",
                 "dedup_iou",
@@ -247,10 +247,11 @@ class FilmRunner:
                 "naming_sample_min",
             ],
             "select": [
-                "visual_join_tolerance",
+                "cpu_workers",
+                "crf",
+                "preset",
+                "audio_bitrate",
                 "crop_padding",
-                "crop_padding_fallbacks",
-                "max_context_padding",
                 "allow_unreviewed_drafts",
                 "min_duration",
                 "max_duration",
@@ -261,8 +262,12 @@ class FilmRunner:
                 "continuity_pause",
             ],
             "annotate": [
+                "cpu_workers",
+                "crf",
+                "preset",
+                "audio_bitrate",
+                "sample_rate",
                 "crop_padding",
-                "crop_padding_fallbacks",
                 "allow_unreviewed_drafts",
                 "annotation_prompt_version",
                 "annotation_max_tokens",
@@ -283,6 +288,22 @@ class FilmRunner:
             ],
         }
         value["config"] = self.configuration(config_keys[stage])
+        if stage in {"track", "select", "annotate"}:
+            value["config"]["crop_padding_fallbacks"] = list(
+                self.cfg.get("crop_padding_fallbacks", [])
+            )
+        if stage == "select":
+            value["config"]["visual_join_tolerance"] = self.cfg.get(
+                "visual_join_tolerance"
+            )
+            value["config"]["max_context_padding"] = self.cfg.get(
+                "max_context_padding", self.cfg.clip_padding
+            )
+        if stage == "track":
+            # 旧影片配置快照未配置暗场换镜判据。
+            value["config"]["scene_changed_fraction"] = self.cfg.get(
+                "scene_changed_fraction"
+            )
         if stage == "transcribe":
             kind = str(self.cfg.transcription_source)
             value["config"] = self.configuration(
@@ -1032,6 +1053,9 @@ class FilmRunner:
         return [
             self.save("alignment/timeline.json", rows),
             self.save("alignment/groups.json", reports),
+            *self.reviews.alignment_page(
+                rows, self.source, self.load("source.json")["video_sha256"], self.cfg
+            ),
         ]
 
     def visual_ranges(self) -> list[list[float]]:
@@ -1382,6 +1406,8 @@ class FilmRunner:
                 )
         selection_path = self.save("candidates/selection_visual.json", candidates)
         clips, pending, records = [], [], {}
+        cut_previews = []
+        source_sha = self.load("source.json")["video_sha256"]
         cfg = cast(
             DictConfig,
             OmegaConf.merge(
@@ -1511,6 +1537,16 @@ class FilmRunner:
                         preview = self.root / "review" / "cuts" / key / digest(record)
                         record["preview"] = str(preview)
                         record["preview_scope"] = "proposed_clip"
+                        original = preview / f"{key}_original.mp4"
+                        review_preview(
+                            self.source,
+                            original,
+                            proposed,
+                            self.cfg,
+                            self.root / "review/originals",
+                            source_sha,
+                        )
+                        cut_previews.append(original)
                         records[key] = record
                         decision = self.reviews.decision("cut", key, record)
                         if decision.get("status") == "rejected":
@@ -1535,14 +1571,8 @@ class FilmRunner:
                                 }
                             )
                             preview_spec = {**proposed}
-                            if not (preview / f"{key}_original.mp4").exists():
-                                encode(
-                                    self.source,
-                                    preview / f"{key}_original.mp4",
-                                    preview_spec,
-                                    self.cfg,
-                                    crop=False,
-                                )
+                            cropped = preview / f"{key}.mp4"
+                            crop_error = preview / "crop_error.json"
                             try:
                                 preview_spec["crop_box"] = crop_for_interval(
                                     candidate,
@@ -1550,17 +1580,30 @@ class FilmRunner:
                                     proposed["end"],
                                     self.cfg,
                                 )
-                                if not (preview / f"{key}.mp4").exists():
-                                    encode(
-                                        self.source,
-                                        preview / f"{key}.mp4",
-                                        preview_spec,
-                                        self.cfg,
-                                    )
                             except ValueError as exc:
-                                write_json(
-                                    preview / "crop_error.json", {"error": str(exc)}
+                                # 旧预览仍保留供追溯，但不再作为本次可播放的裁剪结果。
+                                if cropped.is_file():
+                                    old = (
+                                        preview
+                                        / "superseded"
+                                        / f"{file_digest(cropped)}.mp4"
+                                    )
+                                    old.parent.mkdir(exist_ok=True)
+                                    cropped.replace(old)
+                                write_json(crop_error, {"error": str(exc)})
+                                cut_previews.append(crop_error)
+                            else:
+                                review_preview(
+                                    self.source,
+                                    cropped,
+                                    preview_spec,
+                                    self.cfg,
+                                    self.root / "review/cropped_cache",
+                                    source_sha,
+                                    crop=True,
                                 )
+                                cut_previews.append(cropped)
+                                crop_error.unlink(missing_ok=True)
                             continue
                         clips.append(
                             {
@@ -1600,6 +1643,7 @@ class FilmRunner:
             self.save("candidates/clips.json", clips),
             self.save("candidates/pending.json", pending),
             template,
+            *cut_previews,
         ]
 
     def annotate(self) -> list[Path]:
@@ -1612,6 +1656,7 @@ class FilmRunner:
         )
         annotator = Annotator(self.root, llm_cfg)
         output, records = [], {}
+        source_sha = self.load("source.json")["video_sha256"]
         batch_record = {
             "clips": clips,
             "sample": [
@@ -1692,16 +1737,31 @@ class FilmRunner:
                     visual[clip["candidate_id"]], clip["start"], clip["end"], self.cfg
                 )
                 clip["context"] = context
-                media_signature = digest({"clip": clip, "context": context})
+                review_preview(
+                    self.source,
+                    preview / f"{clip['id']}_original.mp4",
+                    clip,
+                    self.cfg,
+                    self.root / "review/originals",
+                    source_sha,
+                )
+                media_signature = digest(
+                    {
+                        "clip": clip,
+                        "context": context,
+                        "output": self.configuration(
+                            [
+                                "cpu_workers",
+                                "crf",
+                                "preset",
+                                "audio_bitrate",
+                                "sample_rate",
+                            ]
+                        ),
+                    }
+                )
                 metadata = preview / "media_signature.json"
                 if not metadata.exists() or read_json(metadata) != media_signature:
-                    encode(
-                        self.source,
-                        preview / f"{clip['id']}_original.mp4",
-                        clip,
-                        self.cfg,
-                        crop=False,
-                    )
                     encode(self.source, preview / f"{clip['id']}.mp4", clip, self.cfg)
                     extract_audio(
                         self.source,
@@ -1805,6 +1865,9 @@ class FilmRunner:
                 ),
             }
         report["review_files"] = {}
+        alignment_page = self.root / "review/alignment.md"
+        if alignment_page.is_file():
+            report["review_files"]["alignment"] = str(alignment_page)
         for kind in ("text", "cluster", "naming_batch", "cut", "clip", "clip_batch"):
             index_path = self.root / "review" / f"{kind}.index.json"
             if index_path.exists():

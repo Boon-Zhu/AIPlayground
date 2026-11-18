@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from collections import deque
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -17,7 +18,7 @@ from src.data.script_parse import (
     speaker_roster,
 )
 
-from .annotation import AnnotationConfigurationError, Annotator
+from .annotation import AnnotationConfigurationError, AnnotationInputTooLarge, Annotator
 from .records import write_json
 
 
@@ -235,11 +236,17 @@ def semantic_match(
     cfg: DictConfig,
     root: Path,
 ) -> list[dict[str, Any]]:
-    """规则检索候选场，LLM 核对整批，引用失败则留下规则结果并标疑点。"""
+    """联合检索并匹配连续台词，逐条保留通过引用核验的结果。"""
     roster = speaker_roster(lines)
     result = copy.deepcopy(rows)
     reports = []
-    for batch in batches([r for r in result if r.get("status") != "excluded"], cfg):
+    active = [r for r in result if r.get("status") != "excluded"]
+    # 每次拆分仍携带相邻观察，不跨原处理区间或时间间隔。
+    queue: deque[
+        tuple[list[dict[str, Any]], dict[str, Any] | None, dict[str, Any] | None]
+    ] = deque((batch, None, None) for batch in batches(active, cfg))
+    while queue:
+        batch, before, after = queue.popleft()
         scores = []
         for scene_id, text in scenes.items():
             material = [line.text for line in lines if line.scene_id == int(scene_id)]
@@ -312,18 +319,45 @@ def semantic_match(
                 < int(cfg.get("anchor_min_chars", 4))
             },
         }
+        if before is not None or after is not None:
+            evidence["neighboring_observations_for_context_only"] = [
+                {"id": neighbor["id"], "text": neighbor["text"]}
+                for neighbor in (before, after)
+                if neighbor is not None
+            ]
         report: dict[str, Any] = {"candidate_scenes": selected, "evidence": evidence}
         try:
             payload = annotator.generate("script_match", evidence)
             report["result"] = payload
-            errors = validate_matches(payload, batch, supplied, raw, roster)
-            report["validation_errors"] = errors
-            if errors:
-                raise ValueError("; ".join(errors))
-            by_id = {r["id"]: r for r in batch}
+            decisions: dict[str, list[dict[str, Any]]] = {
+                row["id"]: [] for row in batch
+            }
+            returned = payload.get("matches")
+            if not isinstance(returned, list):
+                raise ValueError("匹配返回结构无效")
+            for d in returned:
+                if (
+                    not isinstance(d, dict)
+                    or not isinstance(d.get("id"), str)
+                    or d["id"] not in decisions
+                ):
+                    raise ValueError("匹配返回包含无法归属的条目")
+                decisions[d["id"]].append(d)
             index = {r["index"]: r for r in supplied}
-            for d in payload["matches"]:
-                row = by_id[d["id"]]
+            report["validation_errors"] = []
+            for row in batch:
+                items = decisions[row["id"]]
+                errors = validate_matches(
+                    {"matches": items}, [row], supplied, raw, roster
+                )
+                if errors:
+                    report.setdefault("row_errors", {})[row["id"]] = errors
+                    report["validation_errors"].extend(errors)
+                    row["doubts"] = list(
+                        dict.fromkeys([*row["doubts"], "semantic_review_failed"])
+                    )
+                    continue
+                d = items[0]
                 row["rule_match"] = {
                     k: row.get(k)
                     for k in ("speaker", "scene_id", "script_index", "score", "doubts")
@@ -373,6 +407,11 @@ def semantic_match(
         except AnnotationConfigurationError:
             raise
         except Exception as exc:
+            if isinstance(exc, AnnotationInputTooLarge) and len(batch) > 1:
+                middle = len(batch) // 2
+                queue.appendleft((batch[middle:], batch[middle - 1], after))
+                queue.appendleft((batch[:middle], before, batch[middle]))
+                continue
             report["error"] = str(exc)
             for row in batch:
                 row["doubts"] = list(

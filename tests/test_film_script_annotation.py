@@ -105,6 +105,50 @@ def test_context_uses_complete_scene_and_cross_scene_role_evidence(
     }
 
 
+def test_traits_do_not_merge_relatives_who_share_a_name_prefix(tmp_path: Path) -> None:
+    backend = Backend()
+    labels = [
+        "程勇",
+        "程勇爸爸",
+        "程勇前妻",
+        "程勇",
+        "程勇走过来",
+        "程勇爸爸走过来",
+        "程勇秘书",
+    ]
+    texts = [
+        "我走了",
+        "我很生气",
+        "找律师聊吧",
+        "再见",
+        "回过家吗",
+        "吃饭了",
+        "我记下了",
+    ]
+    lines = [
+        {"index": i, "scene_id": 1, "scene_header": "", "speaker": name, "text": text}
+        for i, (name, text) in enumerate(zip(labels, texts, strict=True))
+    ]
+    clip = {
+        "id": "c1",
+        "speaker": "程勇",
+        "scene_id": 1,
+        "text": "我走了",
+        "utterance_ids": ["u1"],
+    }
+    timeline = [{**clip, "id": "u1", "status": "ready", "script_index": 0}]
+    scenes = {"1": "程勇爸爸推开窗。\n程勇前妻起身。\n程勇爸爸向程勇挥手。"}
+    context = Annotator(tmp_path, config(), backend).context(
+        clip, timeline, scenes, lines
+    )
+    evidence = backend.calls[0]["evidence"]
+    assert [line["index"] for line in evidence["script_lines"]] == [0, 3, 4]
+    assert [line["text"] for line in evidence["script_actions"]] == [
+        "程勇爸爸向程勇挥手。"
+    ]
+    assert context["dialogue_context"] == "程勇爸爸：我很生气\n程勇前妻：找律师聊吧"
+
+
 def test_budget_exceeded_does_not_silently_cut_script_or_call_api(
     tmp_path: Path,
 ) -> None:

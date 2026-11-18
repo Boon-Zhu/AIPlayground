@@ -74,3 +74,57 @@ def test_geometry_children_rejoin_but_missing_frames_and_identity_conflicts_do_n
     assert combined[0]["start"] == 0.0 and combined[0]["end"] == 2.0
     assert len(selection_candidates([pieces[0], row("c", 1.1, 2.0, "甲")], cfg)) == 2
     assert len(selection_candidates([pieces[0], row("d", 1.0, 2.0, "乙")], cfg)) == 2
+
+
+def test_tracking_keeps_a_safe_crop_before_fragmenting_for_identity():
+    from src.data.film_expansion.tracking import split_crops
+
+    target = [0.3, 0.2, 0.5, 0.6]
+    frames = [
+        {
+            "time": i / 25,
+            "end": (i + 1) / 25,
+            "bbox": target,
+            "detection_index": 0,
+            "frame": {"faces": [{"bbox": target}, {"bbox": [0.54, 0.2, 0.7, 0.6]}]},
+        }
+        for i in range(18)
+    ]
+    cfg = OmegaConf.create(
+        {
+            "crop_padding": 0.25,
+            "crop_padding_fallbacks": [0.15, 0.05],
+            "max_split_depth": 8,
+            "min_track_frames": 10,
+        }
+    )
+    [result] = split_crops(frames, cfg)
+    assert result["status"] == "usable"
+    assert result["crop_box"][2] < 0.54
+    assert len(result["frames"]) == 18
+
+
+def test_tracker_stops_at_a_dark_reverse_shot_but_keeps_local_motion():
+    from src.data.film_expansion.tracking import Tracker
+
+    cfg = OmegaConf.create(
+        {
+            "scene_size": [64, 36],
+            "scene_difference": 0.18,
+            "scene_changed_fraction": 0.2,
+            "association_iou": 0.25,
+            "ambiguity_margin": 0.1,
+            "overlap_iou": 0.1,
+        }
+    )
+    tracker = Tracker(cfg)
+    left = np.full((36, 64, 3), 15, dtype=np.uint8)
+    left[7:29, 2:20] = 82
+    moved = np.roll(left, 1, axis=1)
+    right = np.flip(left, axis=1).copy()
+    face = [{"bbox": [0.25, 0.1, 0.6, 0.8]}]
+    a = tracker.step(left, face, time=0.0, end=0.04)
+    b = tracker.step(moved, face, time=0.04, end=0.08)
+    c = tracker.step(right, face, time=0.08, end=0.12)
+    assert not b["cut"] and b["tracks"] == a["tracks"]
+    assert c["cut"] and c["tracks"] != b["tracks"]

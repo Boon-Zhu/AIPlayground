@@ -88,6 +88,60 @@ def encode(
     subprocess.run(args, check=True, timeout=float(cfg.media_timeout))
 
 
+def review_preview(
+    source: Path,
+    target: Path,
+    spec: dict[str, Any],
+    cfg: DictConfig,
+    cache: Path,
+    source_sha: str,
+    *,
+    crop: bool = False,
+) -> None:
+    """按原片、范围、裁剪框及编码配置缓存并原子发布复核媒体。"""
+    encoding = [
+        "original-preview-v1",
+        source_sha,
+        spec["start"],
+        spec["end"],
+        cfg.cpu_workers,
+        cfg.crf,
+        cfg.preset,
+        cfg.audio_bitrate,
+    ]
+    if crop:
+        encoding[0] = "crop-preview-v1"
+        encoding.append(spec["crop_box"])
+    key = digest(encoding)
+    cache.mkdir(parents=True, exist_ok=True)
+    master = cache / f"{key}.mp4"
+    checksum = cache / f"{key}.json"
+    if (
+        not master.is_file()
+        or not checksum.is_file()
+        or read_json(checksum) != file_digest(master)
+    ):
+        temporary = cache / f".{uuid.uuid4().hex}.mp4"
+        try:
+            encode(source, temporary, spec, cfg, crop=crop)
+            os.replace(temporary, master)
+            write_json(checksum, file_digest(master))
+        finally:
+            temporary.unlink(missing_ok=True)
+    if target.is_file() and target.samefile(master):
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    staged = target.with_name(f".{uuid.uuid4().hex}.mp4")
+    try:
+        try:
+            os.link(master, staged)
+        except OSError:
+            shutil.copyfile(master, staged)
+        os.replace(staged, target)
+    finally:
+        staged.unlink(missing_ok=True)
+
+
 def validate_media(path: Path, spec: dict[str, Any], cfg: DictConfig) -> dict[str, Any]:
     """完整解码确认流、实际时间范围与同步，不仅看进程成功。"""
     info = probe(path, float(cfg.probe_timeout))

@@ -129,9 +129,22 @@ class Tracker:
             ).astype(np.float32)
             / 255
         )
-        cut = self.scene is not None and float(
-            np.mean(np.abs(scene - self.scene))
-        ) > float(self.cfg.scene_difference)
+        cut = False
+        if self.scene is not None:
+            delta = np.abs(scene - self.scene)
+            threshold = float(self.cfg.scene_difference)
+            cut = float(delta.mean()) > threshold
+            changed_fraction = self.cfg.get("scene_changed_fraction")
+            if (
+                not cut
+                and changed_fraction is not None
+                and np.mean(delta > threshold) >= float(changed_fraction)
+            ):
+                # 暗场反打可保持相近的平均亮度和脸框位置，但明暗布局已互换。
+                covariance = np.mean(
+                    (scene - scene.mean()) * (self.scene - self.scene.mean())
+                )
+                cut = bool(covariance < 0)
         boxes = [r["bbox"] for r in detections]
         blocked = {
             i
@@ -198,23 +211,37 @@ def crop_for_interval(
     frames = [r for r in candidate["frames"] if r["end"] > start and r["time"] < end]
     if not frames or start < candidate["start"] or end > candidate["end"]:
         raise ValueError("最终切片超出连续视觉轨迹")
-    paddings = [
-        float(cfg.crop_padding),
-        *[
-            float(p)
-            for p in cfg.get("crop_padding_fallbacks", [])
-            if 0 <= float(p) < float(cfg.crop_padding)
-        ],
-    ]
-    for padding in paddings:
+    box, conflicts = _crop_geometry(frames, cfg)
+    if conflicts:
+        raise ValueError("最终裁剪范围混入其他脸")
+    return box
+
+
+def _crop_geometry(
+    frames: list[dict[str, Any]], cfg: DictConfig
+) -> tuple[list[float], list[int]]:
+    """轨迹定位和最终切片共用同一套固定框与逐帧排他检查。"""
+
+    def geometry(padding: float) -> tuple[list[float], list[int]]:
         box = fixed_crop(frames, padding)
-        if not any(
-            j != r["detection_index"] and iou(box, other["bbox"]) > 0
-            for r in frames
-            for j, other in enumerate(r["frame"]["faces"])
-        ):
-            return box
-    raise ValueError("最终裁剪范围混入其他脸")
+        conflicts = [
+            i
+            for i, row in enumerate(frames)
+            if any(
+                j != row["detection_index"] and iou(box, other["bbox"]) > 0
+                for j, other in enumerate(row["frame"]["faces"])
+            )
+        ]
+        return box, conflicts
+
+    padding = float(cfg.crop_padding)
+    box, conflicts = geometry(padding)
+    for fallback in cfg.get("crop_padding_fallbacks", []):
+        if not conflicts:
+            break
+        if 0 <= float(fallback) < padding:
+            box, conflicts = geometry(float(fallback))
+    return box, conflicts
 
 
 def split_crops(
@@ -223,15 +250,7 @@ def split_crops(
     """集中按冲突范围有界拆分；不编码试错、不重复微切。"""
     if not frames:
         return []
-    box = fixed_crop(frames, float(cfg.crop_padding))
-    conflicts = [
-        i
-        for i, row in enumerate(frames)
-        if any(
-            j != row["detection_index"] and iou(box, other["bbox"]) > 0
-            for j, other in enumerate(row["frame"]["faces"])
-        )
-    ]
+    box, conflicts = _crop_geometry(frames, cfg)
     record = {
         "start": frames[0]["time"],
         "end": frames[-1]["end"],
@@ -255,6 +274,10 @@ def selection_candidates(
     candidates: list[dict[str, Any]], cfg: DictConfig
 ) -> list[dict[str, Any]]:
     """同一匿名连续轨迹的几何拆分可重组，身份冲突或真实缺帧不跨越。"""
+    tolerance = cfg.get("visual_join_tolerance")
+    if tolerance is None:
+        # 早期配置尚未启用连续轨迹重组，几何拆分的候选分别进入切片。
+        return sorted(candidates, key=lambda row: row["start"])
     tracks: dict[str, list[dict[str, Any]]] = {}
     result = []
     for row in candidates:
@@ -266,9 +289,7 @@ def selection_candidates(
         rows.sort(key=lambda row: row["start"])
         runs: list[list[dict[str, Any]]] = []
         for row in rows:
-            if not runs or abs(row["start"] - runs[-1][-1]["end"]) > float(
-                cfg.visual_join_tolerance
-            ):
+            if not runs or abs(row["start"] - runs[-1][-1]["end"]) > float(tolerance):
                 runs.append([])
             runs[-1].append(row)
         for run in runs:

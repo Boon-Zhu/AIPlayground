@@ -216,3 +216,144 @@ def test_independent_reference_can_name_multiple_clusters_and_abstain() -> None:
     assert names == {0: "辛小丰", 1: "辛小丰"}
     assert diagnostics["2"]["members"][0]["reference_name"] == ""
     assert not match_references(vectors, [0, 1, 2], np.empty((0, 3)), [], cfg)[0]
+
+
+def test_alignment_review_uses_exact_pcm_and_keeps_pending_rows(tmp_path: Path) -> None:
+    import wave
+
+    from omegaconf import OmegaConf
+
+    audio = tmp_path / "audio/source.wav"
+    audio.parent.mkdir()
+    samples = np.arange(1600, dtype="<i2")
+    with wave.open(str(audio), "wb") as out:
+        out.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+        out.writeframes(samples.tobytes())
+    rows = [
+        {
+            "id": "u1",
+            "status": "ready",
+            "text": "来",
+            "alignment": [{"start": 0.025, "end": 0.050}],
+        },
+        {"id": "u2", "status": "pending", "text": "好"},
+        {
+            "id": "u3",
+            "status": "ready",
+            "text": "走",
+            "alignment": [{"start": 0.1, "end": 0.1}],
+        },
+    ]
+    cfg = OmegaConf.create({"sample_rate": 16000})
+    page, excerpt = ReviewStore(tmp_path).alignment_page(
+        rows, Path("unused"), "source-hash", cfg
+    )
+    with wave.open(str(excerpt), "rb") as stream:
+        assert stream.getframerate() == 16000
+        assert stream.readframes(1600) == samples[400:800].tobytes()
+    contents = page.read_text(encoding="utf-8")
+    assert "## u2" in contents and "## u3" in contents
+    assert "时长为零" in contents
+    assert str(excerpt.relative_to(page.parent)) in contents
+
+
+def test_original_previews_share_completed_encoding_and_survive_retry(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from src.data.film_expansion import export
+
+    cache = tmp_path / "originals"
+    cut = tmp_path / "cut.mp4"
+    final = tmp_path / "final.mp4"
+    cfg = OmegaConf.create(
+        {"cpu_workers": 1, "crf": 18, "preset": "fast", "audio_bitrate": "128k"}
+    )
+    spec = {"start": 0.1, "end": 2.0}
+    calls = []
+
+    def encode(source, target, spec, cfg, *, crop):
+        assert not crop
+        calls.append(cfg.crf)
+        target.write_bytes(f"encoded-{cfg.crf}".encode())
+        if len(calls) == 1:
+            raise RuntimeError("interrupted")
+
+    monkeypatch.setattr(export, "encode", encode)
+
+    def preview(path):
+        export.review_preview(Path("source"), path, spec, cfg, cache, "sha")
+
+    with pytest.raises(RuntimeError, match="interrupted"):
+        preview(cut)
+    assert not cut.exists() and not list(cache.glob("*.mp4"))
+    preview(cut)
+    preview(final)
+    assert cut.samefile(final)
+    assert calls == [18, 18]
+    cfg.crf = 21
+    preview(cut)
+    assert cut.read_bytes() == b"encoded-21" and final.read_bytes() == b"encoded-18"
+
+
+def test_review_restores_only_the_exact_unimported_template(tmp_path: Path) -> None:
+    store = ReviewStore(tmp_path)
+    fields = {"notes": ""}
+    a = {"clip_1": {"evidence": "a"}}
+    b = {"clip_1": {"evidence": "b"}}
+    first = store.export("clip", a, fields)
+    opinion = {"clip_1": {"status": "approved", "notes": "现场核实"}}
+    write_json(first, opinion)
+    second = store.export("clip", b, fields)
+    assert first != second
+    assert read_json(second)["clip_1"] == {"status": "", "notes": ""}
+    assert store.export("clip", a, fields) == first
+    assert read_json(first) == opinion
+    assert not store.decision("clip", "clip_1", a)
+
+
+def test_crop_review_restores_corruption_and_uses_current_crop(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from src.data.film_expansion import export
+
+    calls = []
+
+    def encode(source, target, spec, cfg, *, crop):
+        assert crop
+        calls.append(spec["crop_box"])
+        target.write_bytes(bytes([len(calls)]))
+        if len(calls) == 1:
+            raise RuntimeError("interrupted")
+
+    monkeypatch.setattr(export, "encode", encode)
+    cfg = OmegaConf.create(
+        {"cpu_workers": 1, "crf": 18, "preset": "fast", "audio_bitrate": "128k"}
+    )
+    spec = {"start": 0.0, "end": 1.0, "crop_box": [0, 0, 1, 1]}
+    target = tmp_path / "cut.mp4"
+    target.write_bytes(b"legacy-truncated")
+
+    def render():
+        export.review_preview(
+            Path("source"),
+            target,
+            spec,
+            cfg,
+            tmp_path / "cache",
+            "source-sha",
+            crop=True,
+        )
+
+    with pytest.raises(RuntimeError, match="interrupted"):
+        render()
+    assert target.read_bytes() == b"legacy-truncated"
+    render()
+    assert target.read_bytes() == bytes([2])
+    target.write_bytes(b"corrupt")
+    render()
+    assert target.read_bytes() == bytes([3])
+    spec["crop_box"] = [0.1, 0.2, 0.5, 0.9]
+    render()
+    assert target.read_bytes() == bytes([4])
+    render()
+    assert len(calls) == 4

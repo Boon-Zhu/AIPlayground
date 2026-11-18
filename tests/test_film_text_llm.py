@@ -1,6 +1,8 @@
 """LLM 文本核对的证据约束、失败保留与连续批次检查。"""
 
+import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from omegaconf import OmegaConf
@@ -227,3 +229,117 @@ def test_ocr_review_sees_script_but_preserves_semantic_doubts(tmp_path: Path) ->
     )[0]
     assert captured[0]["script_scenes"][0]["raw_text"] == "辛小丰疾步归来，喊阿道。"
     assert result["doubts"] == ["semantic_uncertain"]
+
+
+def test_valid_sibling_survives_bad_citations_and_duplicate_ids(tmp_path: Path) -> None:
+    lines = [
+        ScriptLine(index=0, scene_id=1, scene_header="", speaker="甲", text="你看看"),
+        ScriptLine(index=1, scene_id=1, scene_header="", speaker="乙", text="来看看"),
+    ]
+    ids = ["wrong_speaker", "valid", "bad_quote", "duplicate", "missing"]
+    rows = [
+        {
+            "id": uid,
+            "text": "你看看",
+            "start": i,
+            "end": i + 1,
+            "doubts": ["script_unmatched"],
+        }
+        for i, uid in enumerate(ids)
+    ]
+    decision = {
+        "kind": "dialogue",
+        "speaker": "甲",
+        "scene_id": 1,
+        "script_indices": [0],
+        "raw_line_ids": ["scene_1_line_001"],
+        "evidence_quote": "甲：你看看",
+    }
+    matches = [
+        {**decision, "id": "wrong_speaker", "speaker": "乙"},
+        {**decision, "id": "valid"},
+        {**decision, "id": "bad_quote", "evidence_quote": "虚构证据"},
+        {**decision, "id": "duplicate"},
+        {**decision, "id": "duplicate"},
+    ]
+
+    def replay(items):
+        return semantic_match(
+            rows,
+            lines,
+            {"1": "甲：你看看\n乙：来看看"},
+            Responses({"matches": items}),
+            settings(),
+            tmp_path,
+        )
+
+    result = replay(matches)
+    assert [r["id"] for r in result if not r["doubts"]] == ["valid"]
+    assert all(
+        "semantic_review_failed" in r["doubts"] for r in result if r["id"] != "valid"
+    )
+    for invalid in (None, {**decision, "id": "stranger"}):
+        assert all(
+            "semantic_review_failed" in r["doubts"] for r in replay([*matches, invalid])
+        )
+
+
+def test_semantic_budget_retrieves_complete_scenes_for_smaller_batches(
+    tmp_path: Path,
+) -> None:
+    cfg = settings()
+    cfg.scene_count = 1
+    cfg.scene_neighbor_radius = 0
+    names = ["东门口集合", "西海岸再会"]
+    lines = [
+        ScriptLine(index=i, scene_id=i + 1, scene_header="", speaker="甲", text=name)
+        for i, name in enumerate(names)
+    ]
+    scenes = {
+        str(i + 1): f"甲：{name}\n" + "场景描述。" * 80 for i, name in enumerate(names)
+    }
+    rows = [
+        {"id": str(i), "text": name, "start": i, "end": i + 1, "doubts": []}
+        for i, name in enumerate(names)
+    ]
+
+    class Backend:
+        def complete(self, messages, **kwargs):
+            evidence = json.loads(messages[-1]["content"].split("\n依据: ", 1)[1])
+            targets = evidence["observed"]
+            assert len(targets) == 1
+            i = int(targets[0]["id"])
+            assert evidence["raw_script_lines"][-1]["text"] == "场景描述。" * 80
+            assert evidence["neighboring_observations_for_context_only"] == [
+                {"id": str(1 - i), "text": names[1 - i]}
+            ]
+            payload = {
+                "matches": [
+                    {
+                        "id": str(i),
+                        "kind": "dialogue",
+                        "speaker": "甲",
+                        "scene_id": i + 1,
+                        "script_indices": [i],
+                        "raw_line_ids": [f"scene_{i + 1}_line_001"],
+                        "evidence_quote": "甲：" + names[i],
+                    }
+                ]
+            }
+            return SimpleNamespace(content=json.dumps(payload, ensure_ascii=False))
+
+    config = OmegaConf.create(
+        {
+            "annotation_max_input_chars": 1250,
+            "model": "local",
+            "annotation_prompt_version": "1",
+            "annotation_max_tokens": 128,
+            "annotation_temperature": 0,
+        }
+    )
+    annotator = Annotator(tmp_path, config, Backend())
+    result = semantic_match(rows, lines, scenes, annotator, cfg, tmp_path)
+    assert [r.get("speaker") for r in result] == ["甲", "甲"]
+    config.annotation_max_input_chars = 100
+    result = semantic_match(rows, lines, scenes, annotator, cfg, tmp_path)
+    assert all("semantic_review_failed" in r["doubts"] for r in result)

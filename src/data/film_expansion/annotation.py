@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -14,14 +16,37 @@ from src.data.script_parse import (
     ScriptLine,
     is_dialogue,
     normalize_speaker,
+    normalize_text,
     speaker_roster,
 )
 
 from .records import digest, read_json, write_json
 
 
+@lru_cache(maxsize=1024)
+def _is_stage_direction(suffix: str) -> bool:
+    """只接受含明确谓语结构的无括号舞台提示；单个称谓仍保留原标签。"""
+    import jieba.posseg
+
+    parts = list(jieba.posseg.cut(suffix, HMM=False))
+    if len(parts) < 2:
+        return False
+    first, second = parts[:2]
+    # 拿起、走过来、翻着、递上等动词短语；不把名词开头的亲属/职务当成动作。
+    if first.flag == "v" and second.flag in {"ul", "uz", "ug", "f", "t", "v"}:
+        return True
+    # “忽然发怒”“异常开心”“冷静地开口”等修饰谓语。
+    if first.flag == "d" and len(first.word) >= 2:
+        return any(part.flag in {"v", "a"} for part in parts[1:])
+    return first.flag == "a" and second.word == "地" and len(parts) > 2
+
+
 class AnnotationConfigurationError(RuntimeError):
     """共用标注配置故障，应停止阶段而非逐片段反复尝试。"""
+
+
+class AnnotationInputTooLarge(ValueError):
+    """完整请求已超过输入预算，尚未发送到模型。"""
 
 
 class Annotator:
@@ -52,7 +77,7 @@ class Annotator:
             return read_json(path)
         serialized = json.dumps(evidence, ensure_ascii=False)
         if len(serialized) > int(self.cfg.annotation_max_input_chars):
-            raise ValueError(
+            raise AnnotationInputTooLarge(
                 f"标注依据 {len(serialized)} 字符超过预算，需要显式分批，不截断 JSON 或剧本"
             )
         if self.backend is None:
@@ -132,17 +157,44 @@ class Annotator:
         before = same_scene[max(0, first - span) : first]
         after = same_scene[last + 1 : last + 1 + span]
         parsed = [ScriptLine(**r) for r in script_lines or []]
+        name = normalize_text(clip["speaker"])
         roster = speaker_roster(parsed)
+        script_speakers = {}
+        for label in {r.speaker for r in parsed}:
+            raw = normalize_text(label)
+            base = normalize_speaker(label, roster)
+            if (
+                base
+                and raw != base
+                and raw.startswith(base)
+                and _is_stage_direction(raw[len(base) :])
+            ):
+                script_speakers[label] = base
+            else:
+                script_speakers[label] = raw
         role_script = [
             {"scene_id": r.scene_id, "index": r.index, "text": r.text}
             for r in parsed
-            if normalize_speaker(r.speaker, roster) == clip["speaker"]
+            if script_speakers[r.speaker] == name
         ]
+        # 优先匹配更长的角色标签。动作行同时提到本人和亲属时仍可保留原文。
+        related = {
+            label for label in script_speakers.values() if label.startswith(name)
+        }
+        mentions = re.compile(
+            "|".join(
+                re.escape(label)
+                for label in sorted(
+                    related | {name}, key=lambda label: (-len(label), label)
+                )
+            )
+        )
         role_actions = [
             {"scene_id": scene_id, "text": line}
             for scene_id, text in (scenes or {}).items()
             for line in text.splitlines()
-            if clip["speaker"] in line and is_dialogue(line) is None
+            if is_dialogue(line) is None
+            and name in mentions.findall(normalize_text(line))
         ]
         dialogue_sources = {"before": "actual", "after": "actual"}
         indices = [
@@ -168,16 +220,16 @@ class Annotator:
             matching = [r for r in parsed if r.scene_id == clip["scene_id"]]
             if not before:
                 before = [
-                    {"speaker": normalize_speaker(r.speaker, roster), "text": r.text}
+                    {"speaker": script_speakers[r.speaker], "text": r.text}
                     for r in matching
-                    if r.index < min(indices) and normalize_speaker(r.speaker, roster)
+                    if r.index < min(indices) and script_speakers[r.speaker]
                 ][-span:]
                 dialogue_sources["before"] = "script_reference"
             if not after:
                 after = [
-                    {"speaker": normalize_speaker(r.speaker, roster), "text": r.text}
+                    {"speaker": script_speakers[r.speaker], "text": r.text}
                     for r in matching
-                    if r.index > max(indices) and normalize_speaker(r.speaker, roster)
+                    if r.index > max(indices) and script_speakers[r.speaker]
                 ][:span]
                 dialogue_sources["after"] = "script_reference"
         dialogue = "\n".join(f"{r['speaker']}：{r['text']}" for r in before + after)
