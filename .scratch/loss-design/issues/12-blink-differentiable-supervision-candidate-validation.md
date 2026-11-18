@@ -6,7 +6,9 @@
 
 **Blocked by:** 09: 眨眼硬事件评价
 
-**Status:** evaluated-no-adoptable-candidate（2026-11-08，最新 v3 冻结25例完成，6例硬指标回退；[最新验收](../../../docs/reports/blink-candidate-v3-validation.md)。2026-11-07 v1 的19例／4例回退保留为[历史证据](../evidence/12-blink-candidate-validation-2026-11-07.md)）
+**Status:** evaluated-no-adoptable-candidate（2026-11-15，最新 v4 冻结25例完成，3例硬指标回退；[最新验收](../../../docs/reports/blink-candidate-v4-validation.md)。v3 的6例回退与更早 v1/v2 结果继续作为历史证据保留。）
+
+2026-11-15：用户授权重开验证，并明确选择「保留 v3 事件项，将一般项改为全可靠帧位置＋相邻变化」。[v4协议](../PROTOCOL-12-v4-2026-11-15.md)冻结后完成25例，17个受损例14个硬指标改善、3个回退；相关回归147项通过。本轮仍无可采用候选，13/14对应路径不解阻；没有新独立代理审查，不自动勾选关闭条件。阶段1全帧监督既有实现不变，未启动模型训练。
 
 2026-11-08：用户授权基于新决议重开 v2 实现与验证，主代理设计、子代理实现、另一子代理独立核对、主代理最终验收。旧 v1 结论不变；v2 已完成冻结执行，结论为 **`no_adoptable_candidate`**：25 例全部完成，17 个受损例中 11 个独立硬指标回退。见 [统一验收](../../../docs/reports/blink-candidate-v2-validation.md)、[独立核对](../../../docs/reports/blink-candidate-v2-review.md)、[契约](../../../docs/plans/blink-candidate-v2-design.md) 与 [新协议](../PROTOCOL-12-v2-2026-11-08.md)。13/14 对应路径继续阻塞，未启动正式模型训练。
 

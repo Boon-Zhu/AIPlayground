@@ -29,6 +29,9 @@ docs/
 | 讨论表情生成 loss、口型与眨眼监督设计 | [plans/loss-design-discussion.md](plans/loss-design-discussion.md) |
 | 查眨眼 v2 候选公式、尺度与验证契约 | [plans/blink-candidate-v2-design.md](plans/blink-candidate-v2-design.md)、[独立核对](reports/blink-candidate-v2-review.md)、[统一验收：不可采用](reports/blink-candidate-v2-validation.md) |
 | 查原时间眨眼 v3 对照候选 | [plans/blink-candidate-v3-design.md](plans/blink-candidate-v3-design.md)、[独立核对](reports/blink-candidate-v3-review.md)、[统一验收与曲线对照](reports/blink-candidate-v3-validation.md) |
+| 查保留事件项、一般位置改为全可靠帧的眨眼 v4 | [冻结验收与曲线对照](reports/blink-candidate-v4-validation.md)（25例完成，仍无可采用候选） |
+| 讨论眨眼 penalty 的微扰稳定性与新评价语义 | [逐项决议](reports/blink-penalty-algorithm-options.md)、[方案 B 规格](plans/blink-penalty-b-design.md)、[独立审查](reports/blink-penalty-b-review.md)、[首次冻结实验](reports/blink-penalty-b-validation.md)（已实施；暂定项待实验后复核） |
+| 复用历史眨眼语义，核对方案 B 剩余问题 | [历史语义复用与问题映射](reports/blink-penalty-semantics-reconciliation.md)（R1 暂不新增次数训练约束；R2 整个事件时长暂定转实验，容差候选未标定） |
 | 比较眨眼 v3 原时间核与一般监督在其他通道的优化 | [实验协议](plans/supervision-transfer-experiment.md)、[49 通道曲线对照与推广边界](reports/supervision-transfer-comparison.md) |
 | 查当前阶段 1 全帧原时间监督与新训练入口 | [已接入实现、证据边界与历史复现](reports/dense-original-time-integration.md) |
 | 审阅表情生成 loss 语义规格与待标定边界 | [plans/loss-design-spec.md](plans/loss-design-spec.md) |
@@ -113,6 +116,7 @@ docs/
 | [training-scripts-plan.md](plans/training-scripts-plan.md) | 第四批：训练脚本 | ✅ 完成 |
 | [loss-design-discussion.md](plans/loss-design-discussion.md) | 表情生成 loss 的口型约束、眨眼事件匹配与未决问题 | 讨论中；未实施、未实验 |
 | [loss-design-spec.md](plans/loss-design-spec.md) | 两阶段 loss 的语义、验收边界与暂定参数清单 | 本地语义规格；未实现；参数待标定 |
+| [blink-penalty-b-design.md](plans/blink-penalty-b-design.md) | 方案 B 固定 GT 连续质量、独立结构与计数／时长验证 | 隔离实现与首次验证完成；Q5.3／R2 暂定，不改训练目标 |
 | [inference-api-plan.md](plans/inference-api-plan.md) | 第五批：推理 API + 后处理（库 / CLI / 常驻服务、Savitzky-Golay、可视化） | ✅ 完成（2026-10-05） |
 | [inference-visualization-plan.md](plans/inference-visualization-plan.md) | 第六批：推理验收可视化（分层抽样、指标阶梯、复核视频内核） | ✅ 完成（2026-10-08） |
 | [ch-sims-import-plan.md](plans/ch-sims-import-plan.md) | CH-SIMS v2 导入 | ✅ 完成 |
@@ -123,6 +127,8 @@ docs/
 
 | 文档 | 内容 |
 |------|------|
+| [blink-penalty-b-validation.md](reports/blink-penalty-b-validation.md) | 方案 B 实现、25 例重评、16 项反例检查、时长敏感性与 4 条逐步轨迹；暂定方案仍待复核 |
+| [blink-penalty-b-review.md](reports/blink-penalty-b-review.md) | 固定域、证据缺口、联合平移与数值契约的独立审查及冻结后结果核对 |
 | [film-expansion-discussion.md](reports/film-expansion-discussion.md) | 影片扩容 Q1–Q12 已确认方向与边界 |
 | [face-identity-probe.md](reports/face-identity-probe.md) | 多人同框非最大人脸身份识别求证 |
 | [face-tracking-probe.md](reports/face-tracking-probe.md) | 身份引导连续定位、人工遮挡与硬切对照 |
