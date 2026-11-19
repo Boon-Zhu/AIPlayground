@@ -1,0 +1,10 @@
+defaults:
+  - film_asr_probe
+  - _self_
+
+output_dir: outputs/film_asr_full_probe/context_60s
+max_new_tokens: 2048
+samples:
+  - {id: dialogue_600, start: 575, duration: 60}
+  - {id: dialogue_1200, start: 1175, duration: 60}
+  - {id: dialogue_1800, start: 1775, duration: 60}

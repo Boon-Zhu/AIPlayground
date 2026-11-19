@@ -21,5 +21,11 @@ av                   # 音视频 I/O（PyAV）
 torchcodec==0.16.0   # TorchAudio 2.9+ 的 save/load 后端（preprocess 音频写出依赖；需系统 FFmpeg）
 # cs2_video 来源识别：家族内人脸身份聚类（本地 ArcFace 推理，无需联网）
 onnxruntime>=1.20
+# 影片数据扩容：完整词边界、可选 ONNX VAD、并行固定间隔字幕 OCR
+jieba==0.42.1
+silero-vad>=6.2,<7
+rapidocr-onnxruntime==1.4.4
 # 第四批：训练脚本
 tensorboard          # 实验可视化（CodeStandards §八）
+# 第五批：推理 API 后处理（可视化导出）
+matplotlib>=3.8      # 52 维曲线 PNG（Agg 后端，无显示依赖）

@@ -436,6 +436,8 @@ class ClipPreprocessor:
         Raises:
             FileNotFoundError: input_dir 不存在或没有有效片段。
         """
+        if (input_dir.parent / ".publishing.json").is_file():
+            raise RuntimeError("影片交付事务尚未完成，请先恢复发布再运行 preprocess")
         if not input_dir.is_dir():
             raise FileNotFoundError(f"输入目录不存在: {input_dir}")
 
@@ -467,6 +469,12 @@ class ClipPreprocessor:
                 # 与「缺少 video.mp4」的既有行为一致（导入端已过滤，此处兜底）。
                 logger.warning(f"跳过 {clip_id}: transcript.txt 为空")
                 continue
+
+            # 共享契约只报告历史诊断，不改变本入口既有处置。
+            from src.data.contracts import validate_raw_clip
+
+            for issue in validate_raw_clip(entry, mode="legacy"):
+                logger.warning("%s: %s", clip_id, issue.message)
 
             # context.json 可选
             dialogue_context = ""

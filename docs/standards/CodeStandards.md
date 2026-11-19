@@ -205,7 +205,11 @@ scipy>=1.10
 av
 torchcodec==0.16.0
 onnxruntime>=1.20
+jieba==0.42.1
+silero-vad>=6.2,<7
+rapidocr-onnxruntime==1.4.4
 tensorboard
+matplotlib>=3.8
 ```
 
 ### requirements-dev.txt（开发依赖）
@@ -221,6 +225,7 @@ pytest-mock
 ```
 ffmpeg                                        # torchcodec / av / demucs 的音视频编解码后端
 libegl1 libgl1 libgles2 libglib2.0-0 libsm6 libxext6 libxrender1   # mediapipe / opencv 运行所需
+fonts-noto-cjk                                # 复核视频的中文台词/分组标签（src/inference/visualize.py）
 ```
 安装：`apt-get install -y ffmpeg libegl1 libgl1 libgles2 libglib2.0-0 libsm6 libxext6 libxrender1`
 （精简容器镜像常缺 `libEGL.so.1`，表现为 mediapipe 初始化直接 `OSError`。）

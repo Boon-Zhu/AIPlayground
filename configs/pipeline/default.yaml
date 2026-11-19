@@ -215,3 +215,31 @@ cncvs:
   force: false
   ffprobe_workers: 8                   # 预检并行 ffprobe 线程数
   ffprobe_timeout: 10.0                # 单条 ffprobe 超时（秒）
+
+inference:
+  # 推理 API（第五批 I-1…I-13，docs/plans/inference-api-plan.md）
+  # 权重目录：vqvae/{weights_dir}/vqvae_final.pt + transformer/{weights_dir}/generator_final.pt
+  weights_dir: "checkpoints/full"
+  vqvae_checkpoint: null          # null → {weights_dir}/vqvae/vqvae_final.pt
+  generator_checkpoint: null      # null → {weights_dir}/transformer/generator_final.pt
+  device: "cuda"                  # 运行时经 utils.resolve_device() 解析
+  dtype: "bfloat16"               # 运行时经 utils.resolve_dtype() 解析
+  max_audio_duration: 30.0        # 超过直接报错，不做分块/截断（I-4）
+  output_dir: "outputs/inference" # 默认产物目录（结果数组 / 分离人声 / 可视化）
+  output_format: "npy"            # npy | bin（裸 float32）| json
+
+  # Savitzky-Golay 平滑（I-6）：逐通道平滑后 clip 到 [0,1]
+  smoothing:
+    enabled: true
+    window_length: 9              # 必须为奇数，且 > polyorder
+    polyorder: 2
+
+  # 人声分离（I-5）：默认关闭，输入已是干净人声时无需开启
+  separate_vocals:
+    enabled: false
+    model: "htdemucs"
+
+  # 可视化（I-7）：52 维曲线 PNG
+  visualization:
+    enabled: false
+    dpi: 120

@@ -1,0 +1,12 @@
+defaults:
+  - vqvae_latent_prediction
+  - _self_
+
+vqvae_predictability:
+  latent_control:
+    review_audio_dir: data/processed
+    review_input: audio_context_2
+    review_strength: 1.0
+    review_rank: 156
+    review_cases: [padding, category_gap, continuous_failure, reference_good]
+    render_review_videos: true

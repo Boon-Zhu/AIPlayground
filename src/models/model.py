@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
 import torch
 from omegaconf import DictConfig
@@ -129,6 +130,38 @@ class BlendshapeGenerator(nn.Module):
         Raises:
             ValueError: max_codes 超过音频码长度。
         """
+        return self.decode_codes(
+            self.generate_codes(
+                audio_features_1280, text, timestamps, max_codes, memory_mask
+            )
+        )
+
+    def generate_codes(
+        self,
+        audio_features_1280: torch.Tensor,
+        text: str | list[str],
+        timestamps: torch.Tensor,
+        max_codes: int,
+        memory_mask: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        """推理路径（仅离散码）：逐码 argmax 自回归生成。
+
+        与 ``generate`` 同参数、同校验；返回生成的离散码序列而非解码后的
+        Blendshape。推理 API 需要码序列做诊断与复现（第五批 I-3），
+        因此把自回归循环与解码拆开，``generate`` 复用本方法。
+
+        Args:
+            audio_features_1280: 离线 Whisper 原始特征 (B, T_feat, 1280)。
+            text: LLM 摘要文本。
+            timestamps: 词级时间戳 (B, N_words, 2)。
+            max_codes: 生成离散码数量，须 ≤ 音频码长度 T（B3-24）。
+            memory_mask: Cross-Attention K/V 的 padding 掩码 (B, 1+N_words)，
+                         True = 忽略（与 forward 对称，B3-32）。
+        Returns:
+            离散码 (B, max_codes)，值域 [0, K-1]。
+        Raises:
+            ValueError: max_codes 超过音频码长度。
+        """
         with torch.inference_mode():
             audio = self.audio_encoder.forward(audio_features_1280)  # (B, T30, d_model)
             text_emb = self.text_encoder.forward(text).to(dtype=audio.dtype)
@@ -169,7 +202,7 @@ class BlendshapeGenerator(nn.Module):
                 code_embs = torch.cat([code_embs, next_emb], dim=1)
 
             codes = torch.stack(codes_list, dim=1)  # (B, max_codes)
-            return self.decode_codes(codes)
+            return codes
 
     def decode_codes(self, codes: torch.Tensor) -> torch.Tensor:
         """离散码 → Blendshape 序列（供损失/评估复用，B3-20）。
@@ -192,6 +225,32 @@ class BlendshapeGenerator(nn.Module):
         for p in self.vqvae.parameters():
             p.requires_grad_(False)
         self.vqvae.eval()
+
+    def load_generator_checkpoint(self, path: str) -> None:
+        """加载主模型裸 state_dict（第五批 I-9）。
+
+        BERT-zh 是懒加载的冻结子模块：未物化时它的权重不在 ``state_dict()`` 里，
+        直接 ``load_state_dict(strict=True)`` 会报 199 个 unexpected（云端实测）。
+        因此先物化冻结编码器再严格加载，保证 missing = 0 / unexpected = 0。
+
+        Args:
+            path: 主模型裸 state_dict（``generator_final.pt``）路径。
+        Raises:
+            ValueError: checkpoint 文件不存在。
+        """
+        ckpt = Path(path)
+        if not ckpt.is_file():
+            raise ValueError(f"generator_checkpoint 不存在: {path}")
+        self._materialize_frozen_encoders()
+        state = torch.load(ckpt, weights_only=True, map_location="cpu")
+        self.load_state_dict(state, strict=True)
+        for p in self.vqvae.parameters():
+            p.requires_grad_(False)
+        self.vqvae.eval()
+
+    def _materialize_frozen_encoders(self) -> None:
+        """物化懒加载的 BERT-zh（未物化时其权重不在 state_dict 中）。"""
+        self.text_encoder._ensure_model_loaded()  # pyright: ignore[reportPrivateUsage]
 
     def train(self, mode: bool = True) -> BlendshapeGenerator:
         """覆写：VQ-VAE 恒为 eval()，防止量化器 EMA 在阶段 2 训练时漂移（B3-21）。"""
