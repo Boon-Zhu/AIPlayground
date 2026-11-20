@@ -1,0 +1,26 @@
+defaults:
+  - vqvae_predictability
+  - _self_
+
+vqvae_predictability:
+  root: outputs/vqvae_audio_context_round1
+  targets: [blendshape]
+  inputs: [audio, audio_context_2, audio_context_7, raw_audio, raw_audio_context_2, raw_audio_context_7]
+  cache_raw_audio: true
+  baseline_reference_root: outputs/vqvae_predictability_round1
+  ridge_control:
+    pca_dim: 128
+    strengths: [0.01, 0.1, 1.0]
+  input_specs:
+    audio: {feature: audio, radius: 0, text: false}
+    audio_context_2: {feature: audio, radius: 2, text: false}
+    audio_context_7: {feature: audio, radius: 7, text: false}
+    raw_audio: {feature: raw_audio, radius: 0, text: false}
+    raw_audio_context_2: {feature: raw_audio, radius: 2, text: false}
+    raw_audio_context_7: {feature: raw_audio, radius: 7, text: false}
+  metadata_audit:
+    raw_dir: data/raw
+    manifest: data/full/dataset_manifest.json
+    roles: data/context/cs2_video/human_role_grouping.json
+    scenes: data/context/cs2_video/human_scene_grouping.json
+    unknown_labels: ['', 未知, unknown]

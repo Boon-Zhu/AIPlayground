@@ -1,0 +1,25 @@
+defaults:
+  - vqvae_investigation
+  - _self_
+
+vqvae_predictability:
+  root: outputs/vqvae_predictability_round1
+  reference_root: outputs/vqvae_investigation_round1
+  action: run
+  groups: [B0, R1]
+  seeds: [42, 43, 44]
+  inputs: [audio, audio_text]
+  architectures: [linear, mlp]
+  targets: [blendshape, reconstructed, codes]
+  hidden_dim: 256
+  steps: 600
+  batch_size: 512
+  lr: 0.001
+  weight_decay: 0.0001
+  log_interval: 100
+  epsilon: 0.00001
+  target_std_floor: 0.01
+  prior_smoothing: 1.0
+  evaluation_batch_size: 1024
+  bootstrap_repetitions: 2000
+  bootstrap_confidence: 0.95

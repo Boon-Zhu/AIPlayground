@@ -1,0 +1,24 @@
+source_dir: data/ch-simsv2s/Raw/aqgy5_0027
+control_dir: outputs/face_tracking_probe_controls
+output_dir: outputs/face_tracks_first_probe
+clip_names: ["00003", "00004", "00005", "00010", control_cut, control_occlusion]
+upscale_factor: 2
+tile_count: 3
+tile_width_fraction: 0.5
+dedup_iou: 0.3
+association_iou: 0.25
+ambiguity_margin: 0.1
+overlap_iou: 0.1
+scene_size: [64, 36]
+scene_difference: 0.18
+min_track_frames: 10
+crop_padding: 0.25
+crop_size: 256
+identity_samples: 7
+cluster_threshold: 0.4
+review_width: 640
+review_stride: 10
+review_columns: 3
+audit_only: false
+recluster_only: false
+cluster_thresholds: [0.4, 0.3]

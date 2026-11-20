@@ -1,0 +1,24 @@
+defaults:
+  - vqvae_latent_prediction
+  - _self_
+
+# 只读审计固定 CPU：所有张量重放都来自缓存，不需要 GPU。
+device: cpu
+
+vqvae_predictability:
+  root: outputs/vqvae_ce_decoding_round1
+  ce_audit:
+    feature_root: outputs/vqvae_audio_context_round1
+    basis_root: outputs/vqvae_code_regularization_round1
+    ce_root: outputs/vqvae_code_regularization_ce_float64
+    summary_root: outputs/vqvae_code_regularization_round1
+    weights_root: checkpoints/vqvae_round1
+    latent_root: outputs/vqvae_latent_prediction_round1
+    inputs: [audio, audio_context_2, raw_audio, raw_audio_context_2]
+    strengths: [0.01, 0.1, 1.0]
+    temperature: 1.0
+    physical_input: audio_context_2
+    physical_target: codebook_vectors
+    physical_rank: 156
+    oracle_candidates: 8
+    boundary_tolerance: 0.0001

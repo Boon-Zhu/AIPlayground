@@ -27,6 +27,29 @@
 - **git 注意**：文件名以 `:` 开头会被解析为 pathspec magic，`git add -A -- :memory:.ses`
   必然报 `pathspec did not match`；要操作它必须写成 `./:memory:.ses`（或用 `:(literal)` 前缀）。
 
+## AutoDL 云端实例（2026-10-03 确认）
+
+操作流程与判读方法见 skill `autodl-cloud-run`；本节省略流程，只记会影响判断的实测事实。
+
+- **实例语义**：容器实例；关机保留系统盘与数据盘，**重置系统/更换镜像只清系统盘**，释放则全部清空；
+  连续关机 15 天自动释放。保存镜像=系统盘快照，会把 `/root/.codex`（可能含 API key）与 `/root/.ssh` 私钥一起打包，共享镜像前必须先清。
+- **计费**：数据盘按 **0.0066 元/GB/日** 计费且**关机期间仍计费**（180 GB ≈ 1.2 元/天）；数据盘默认 50 GB，
+  需要更大容量必须在**租用时选择可扩容主机**。
+- **配额**：无卡模式内存上限 **2 GiB**（`/sys/fs/cgroup/memory.max`），`HF_HUB_ENABLE_HF_TRANSFER=1` 会被 OOM kill；
+  GPU 实例实测 4090 为 120 GiB。CPU 看 `cpu.max`（实测 16 核；`nproc` 显示 128 是宿主机核数）。
+- **GPU 快照**：RTX 4090 24 GB / 驱动 580.76.05（CUDA 13.0），与 venv 内 torch 2.13.0+cu130 匹配；
+  也验证过 vGPU 32 GB（驱动 595.71.05）可用。
+- **网络加速**：`source /etc/network_turbo` 覆盖 github.com / huggingface.co；pip 镜像速度实测差异极大，
+  装大依赖前先测速再选源（见下表）。
+- **HuggingFace**：缓存命中时 transformers 仍会请求 huggingface.co，离线环境必须 `HF_HUB_OFFLINE=1`，
+  否则表现为"卡住十几分钟"；云端单线程拉 HF CDN 实测仅 0.15–0.35 MB/s，
+  大权重优先从本机 tar 流上传（本地出口实测约 13 MB/s）。
+- **系统库缺口**：精简镜像缺 `libEGL.so.1` 等会让 mediapipe 初始化直接 `OSError`，
+  需 `apt-get install -y libegl1 libgl1 libgles2 libglib2.0-0 libsm6 libxext6 libxrender1`；
+  `torchaudio.save` 在 TorchAudio ≥2.9 需要 `torchcodec`（已进 `requirements.txt`）。
+- **不在 git 的资产**：`/data/*` 与 `/models/*` 被 `.gitignore` 排除（见 `.gitignore` 注释），
+  新实例必须重新上传：数据集产物 5.4 GB（tar 流约 8 分钟）、`models/` 三个权重资产 29 MB、HF 缓存 3.5 GB。
+
 ## 网络默认与代理策略
 
 - 当前默认：中国大陆网络直连，**未配置**代理环境变量、pip 镜像、git insteadOf（2026-09-05 确认）。官方源（GitHub / HuggingFace / PyPI 等）可能慢或不可达，属预期，不要无限重试。
@@ -44,5 +67,6 @@
 | 用途 | 地址/命令 | 验证日期 | 验证方式与备注 |
 |------|-----------|---------|----------------|
 | HuggingFace 模型/数据集下载镜像 | `https://hf-mirror.com`（通过 `HF_ENDPOINT` 使用） | 2026-09-04 | 下载 EmotionTalk 数据集实测成功 |
+| PyPI 镜像（AutoDL 实例内） | `https://mirrors.bfsu.edu.cn/pypi/web/simple` | 2026-10-03 | 实例内实测 16.9 MB/s（大包）；清华 3.66 / 中科大 2.02 / 阿里云 0.85 MB/s，阿里云在实例上明显限速 |
 
 候选池（**未验证**，实测成功后才移入上表）：常见候选如 PyPI 清华镜像、GitHub 加速类服务，均需实测后登记。

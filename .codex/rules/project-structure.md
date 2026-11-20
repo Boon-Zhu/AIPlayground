@@ -28,7 +28,7 @@ transformer_demo/
 │   ├── config.yaml              # Hydra 入口
 │   ├── model/default.yaml       # 模型架构超参数
 │   ├── data/default.yaml        # 数据参数
-│   ├── pipeline/default.yaml    # 管线参数（五节）
+│   ├── pipeline/default.yaml    # 管线参数（各管线模块节 + inference 推理参数）
 │   └── training/default.yaml    # 训练超参数
 ├── tests/                       # pytest 测试（镜像 src/ 结构，165 项）
 ├── scripts/                     # 工具脚本

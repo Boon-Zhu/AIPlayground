@@ -168,10 +168,13 @@ class _VQVAEQuantizer(nn.Module):
         self._ema_embed_avg: torch.Tensor
         self.register_buffer("_ema_embed_avg", self.codebook.clone())
 
-    def forward(self, z: torch.Tensor) -> dict[str, torch.Tensor]:
+    def forward(
+        self, z: torch.Tensor, valid_codes: torch.Tensor | None = None
+    ) -> dict[str, torch.Tensor]:
         """
         Args:
             z: 潜变量 (B, T_latent, D)。
+            valid_codes: 可选有效码数 (B,)，无效位置不计 commitment 或 EMA。
         Returns:
             dict: {
                 "latent_q": 量化后潜变量 (B, T_latent, D),
@@ -192,15 +195,26 @@ class _VQVAEQuantizer(nn.Module):
         z_q_flat = self.codebook[indices_flat]  # (B*T, D)
 
         # Commitment loss: MSE(z, z_q.detach())（决议 #18）
-        commitment_loss = F.mse_loss(z_flat, z_q_flat.detach())
+        valid = torch.ones(B * T, device=z.device, dtype=torch.bool)
+        if valid_codes is not None:
+            if valid_codes.shape != (B,) or bool(
+                ((valid_codes < 0) | (valid_codes > T)).any()
+            ):
+                raise ValueError("valid_codes 必须为 (B,) 且位于 [0,T_latent]")
+            valid = (
+                torch.arange(T, device=z.device)[None, :]
+                < valid_codes.to(z.device)[:, None]
+            ).reshape(-1)
+        errors = (z_flat - z_q_flat.detach()).square().mean(dim=-1)
+        commitment_loss = (errors * valid).sum() / valid.sum().clamp(min=1)
 
         # 直通估计器（Straight-through estimator）
         z_q_st_flat = z_flat + (z_q_flat - z_flat).detach()
 
         # EMA 更新（仅训练时）
-        if self.training:
-            one_hot = F.one_hot(indices_flat, num_classes=self.K).float()  # (B*T, K)
-            self._ema_update(z_flat, one_hot)
+        if self.training and bool(valid.any()):
+            one_hot = F.one_hot(indices_flat[valid], num_classes=self.K).float()
+            self._ema_update(z_flat[valid], one_hot)
 
         # 恢复形状
         z_q_st = z_q_st_flat.reshape(B, T, D)
@@ -223,25 +237,33 @@ class _VQVAEQuantizer(nn.Module):
         return self.codebook[indices]
 
     def _ema_update(self, z_flat: torch.Tensor, one_hot: torch.Tensor) -> None:
-        """EMA 更新码本权重（仅训练时调用）。"""
-        # cluster_size: 每个码被分配的样本数
-        cluster_size = one_hot.sum(dim=0)  # (K,)
-        self._ema_cluster_size.mul_(self.ema_decay).add_(
-            cluster_size, alpha=1 - self.ema_decay
-        )
+        """EMA 更新码本权重（仅训练时调用）。
 
-        # embed_sum: 分配到每个码的潜变量之和
-        embed_sum = one_hot.T @ z_flat  # (K, D)
-        self._ema_embed_avg.mul_(self.ema_decay).add_(
-            embed_sum, alpha=1 - self.ema_decay
-        )
+        整个更新必须在 ``torch.no_grad()`` 下执行：EMA 只写缓冲区、不参与反向传播，
+        而 ``_ema_cluster_size`` / ``_ema_embed_avg`` 是**持久 buffer**。若在其上做
+        涉及 ``z_flat``（需要梯度）的 in-place 运算，buffer 会被挂上 grad_fn，autograd
+        图随训练步数累积——实测每步泄漏一张 (B*T, K) 的 one-hot（batch 32 / T_latent 30 /
+        K 512 ≈ 2 MiB/step），约 1 万步即撑爆 24GB 显存。
+        """
+        with torch.no_grad():
+            # cluster_size: 每个码被分配的样本数
+            cluster_size = one_hot.sum(dim=0)  # (K,)
+            self._ema_cluster_size.mul_(self.ema_decay).add_(
+                cluster_size, alpha=1 - self.ema_decay
+            )
 
-        # Laplace 平滑
-        n = cluster_size.sum()
-        smoothed_size = self._ema_cluster_size + self.ema_epsilon * n
+            # embed_sum: 分配到每个码的潜变量之和
+            embed_sum = one_hot.T @ z_flat  # (K, D)
+            self._ema_embed_avg.mul_(self.ema_decay).add_(
+                embed_sum, alpha=1 - self.ema_decay
+            )
 
-        # 更新码本
-        self.codebook.data = self._ema_embed_avg / smoothed_size.unsqueeze(1)
+            # Laplace 平滑
+            n = cluster_size.sum()
+            smoothed_size = self._ema_cluster_size + self.ema_epsilon * n
+
+            # 就地更新码本 buffer（保持同一张量对象，避免 .data 替换写法）
+            self.codebook.copy_(self._ema_embed_avg / smoothed_size.unsqueeze(1))
 
 
 class _VQVAEDecoder(nn.Module):
@@ -334,11 +356,14 @@ class VQVAE(nn.Module):
             activation=cfg.activation,
         )
 
-    def forward(self, x: torch.Tensor) -> dict[str, torch.Tensor]:
+    def forward(
+        self, x: torch.Tensor, valid_frames: torch.Tensor | None = None
+    ) -> dict[str, torch.Tensor]:
         """完整自编码前向传播。
 
         Args:
             x: Blendshape 序列 (B, T, 52)，T 必须能被 3 整除。
+            valid_frames: 可选有效帧数 (B,)，只有完整的 3 帧分组计入码本统计。
         Returns:
             dict: {
                 "reconstructed":   重建 Blendshape (B, T, 52),
@@ -349,7 +374,13 @@ class VQVAE(nn.Module):
             }
         """
         z = self.encoder(x)
-        quant_result = self.quantizer(z)
+        if valid_frames is not None and (
+            valid_frames.shape != (x.shape[0],)
+            or bool(((valid_frames < 0) | (valid_frames > x.shape[1])).any())
+        ):
+            raise ValueError("valid_frames 必须为 (B,) 且位于 [0,T]")
+        valid_codes = None if valid_frames is None else valid_frames // 3
+        quant_result = self.quantizer(z, valid_codes=valid_codes)
         reconstructed = self.decoder(quant_result["latent_q"])
 
         return {

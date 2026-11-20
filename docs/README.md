@@ -11,6 +11,7 @@ docs/
 ├── standards/         # 代码规范
 ├── plans/             # 各模块实现计划（含已完成）
 ├── reports/           # 调研、评估与盘点
+├── cooperate/         # 跨智能体调查任务与交接
 └── archive/           # 已被取代的历史草稿
 ```
 
@@ -33,11 +34,27 @@ docs/
 | 修改 Fusion Transformer / 主模型 | [plans/fusion-model-plan.md](plans/fusion-model-plan.md) |
 | 修改多模态 Dataset | [plans/multimodal-dataset-plan.md](plans/multimodal-dataset-plan.md) |
 | 修改训练脚本 | [plans/training-scripts-plan.md](plans/training-scripts-plan.md) |
+| 开发 / 调用推理 API（库 / CLI / 常驻服务） | [plans/inference-api-plan.md](plans/inference-api-plan.md) |
 | 修改数据集导入（CH-SIMS / EmotionTalk / CN-CVS） | [plans/ch-sims-import-plan.md](plans/ch-sims-import-plan.md)、[plans/emotiontalk-import-plan.md](plans/emotiontalk-import-plan.md)、[plans/cn-cvs-import-plan.md](plans/cn-cvs-import-plan.md) |
 | 选型训练数据集 | [reports/datasets-survey.md](reports/datasets-survey.md) |
 | 评估真实数据就绪度 | [reports/real-data-training-eval.md](reports/real-data-training-eval.md) |
 | 做训练脚本冒烟验证 / 查需排除的片段名单 | [reports/training-smoke-validation.md](reports/training-smoke-validation.md) |
+| 查云端全量训练结果 / GPU 利用率与过拟合诊断 | [reports/cloud-full-training-run.md](reports/cloud-full-training-run.md) |
+| 查 VQ-VAE 首轮实验结论与后续验证重点 | [reports/vqvae-round1-summary.md](reports/vqvae-round1-summary.md) |
+| 查 VQ-VAE 10 Hz 首轮实验定义与运行情况 | [plans/vqvae-10hz-experiment-plan.md](plans/vqvae-10hz-experiment-plan.md)、[reports/vqvae-10hz-round1.md](reports/vqvae-10hz-round1.md) |
+| 查 B0/R1 位置编码、音频掩码与真值历史依赖对照 | [reports/vqvae-controls-round1.md](reports/vqvae-controls-round1.md) |
+| 查历史基线、训练拐点、编码窗口及媒体契约顺序排查 | [reports/vqvae-investigation-round1.md](reports/vqvae-investigation-round1.md) |
+| 比较相同条件下连续 Blendshape 与离散码的可预测性 | [reports/vqvae-predictability-round1.md](reports/vqvae-predictability-round1.md) |
+| 查音频投影/上下文、容量正则与文本摘要覆盖的后续对照 | [reports/vqvae-audio-context-round1.md](reports/vqvae-audio-context-round1.md) |
+| 查同等回归系数、正则下的离散码对照与交叉熵收敛复核 | [reports/vqvae-code-regularization-round1.md](reports/vqvae-code-regularization-round1.md) |
+| 查连续潜变量/码本向量预测及实际训练损失梯度 | [reports/vqvae-latent-gradient-round1.md](reports/vqvae-latent-gradient-round1.md) |
+| 找首轮需要人工复核的口型片段与视频 | [reports/vqvae-manual-review-round1.md](reports/vqvae-manual-review-round1.md) |
+| 手动交给 DeepSeek 继续排查阶段 2 代码 | [cooperate/vqvae-code-investigation-handoff.md](cooperate/vqvae-code-investigation-handoff.md) |
+| 查训练准入范围审计与动态损失分解实验设计 | [cooperate/vqvae-next-investigation-findings.md](cooperate/vqvae-next-investigation-findings.md) |
 | 查 cs2_video 来源识别 A/B 实验结论 | [reports/cs2-context-ab-experiment.md](reports/cs2-context-ab-experiment.md) |
+| 查影片扩容方向、实现验收、OCR/ASR、切片修复与人脸求证 | [reports/film-expansion/README.md](reports/film-expansion/README.md) |
+| 规划剧本辅助的影片数据扩容 | [plans/film-expansion-plan.md](plans/film-expansion-plan.md) |
+| 查影片扩容实现阶段、接口、复核与验收 | [plans/film-expansion-implementation-plan.md](plans/film-expansion-implementation-plan.md) |
 | 给网页端 AI 做来源识别取提示词 | [reports/cs2-source-identify-prompts.md](reports/cs2-source-identify-prompts.md) |
 
 ## 文档清单
@@ -54,14 +71,19 @@ docs/
 | 文档 | 内容 |
 |------|------|
 | [CodeStandards.md](standards/CodeStandards.md) | 项目代码规范 v1.0 |
+| [RawDataContract.md](standards/RawDataContract.md) | 原始片段共享契约、历史兼容与影片严格交付 |
+| [FilmExpansionOCR.md](standards/FilmExpansionOCR.md) | 影片 OCR 默认入口、并行采样、清理与下游产物契约 |
 
 ### plans/
 
 | 文档 | 范围 | 状态 |
 |------|------|------|
 | [vq-vae-plan.md](plans/vq-vae-plan.md) | 第一批：VQ-VAE | ✅ 完成 |
+| [vqvae-10hz-experiment-plan.md](plans/vqvae-10hz-experiment-plan.md) | 保留 10 Hz 的五组阶段 1 与阶段 2 对照 | 自动实验完成；R1 未改善整片段生成 |
 | [mediapipe-plan.md](plans/mediapipe-plan.md) | 第二批：数据管线 | ✅ 完成 |
 | [video-splitter-plan.md](plans/video-splitter-plan.md) | 第二批：视频切分 | ✅ 完成 |
+| [film-expansion-plan.md](plans/film-expansion-plan.md) | 剧本辅助影片扩容：切片、上下文、质量门与训练整合 | 宏观方向已确认；首批实现未通过验收，暂停批量生产 |
+| [film-expansion-implementation-plan.md](plans/film-expansion-implementation-plan.md) | 影片扩容实现与 I-1～I-39 决议 | 首版已实现；18 条验收未通过后完成两轮隔离修复试跑，整片与批量仍暂停 |
 | [preprocess-plan.md](plans/preprocess-plan.md) | 第二批：preprocess 编排器 | ✅ 完成 |
 | [preprocess-production-run-plan.md](plans/preprocess-production-run-plan.md) | 生产跑批方案（etk + cs2 video） | 进行中 |
 | [preprocess-stage-parallel-plan.md](plans/preprocess-stage-parallel-plan.md) | Preprocess 阶段级并行编排器（双角色并发池，`--mode split`） | ✅ 已实现（标定待接电） |
@@ -70,6 +92,8 @@ docs/
 | [fusion-model-plan.md](plans/fusion-model-plan.md) | 第三批后半：Fusion Transformer + 主模型 | ✅ 完成 |
 | [multimodal-dataset-plan.md](plans/multimodal-dataset-plan.md) | 第三批收尾：多模态 Dataset | ✅ 完成 |
 | [training-scripts-plan.md](plans/training-scripts-plan.md) | 第四批：训练脚本 | ✅ 完成 |
+| [inference-api-plan.md](plans/inference-api-plan.md) | 第五批：推理 API + 后处理（库 / CLI / 常驻服务、Savitzky-Golay、可视化） | ✅ 完成（2026-10-05） |
+| [inference-visualization-plan.md](plans/inference-visualization-plan.md) | 第六批：推理验收可视化（分层抽样、指标阶梯、复核视频内核） | ✅ 完成（2026-10-08） |
 | [ch-sims-import-plan.md](plans/ch-sims-import-plan.md) | CH-SIMS v2 导入 | ✅ 完成 |
 | [emotiontalk-import-plan.md](plans/emotiontalk-import-plan.md) | EmotionTalk 导入 | ✅ 完成 |
 | [cn-cvs-import-plan.md](plans/cn-cvs-import-plan.md) | CN-CVS/Speech 导入（选人规则 + raw 整理） | ✅ 完成（2026-09-14） |
@@ -78,12 +102,36 @@ docs/
 
 | 文档 | 内容 |
 |------|------|
+| [film-expansion/](reports/film-expansion/README.md) | 影片扩容系列（17 篇）：方向与实现、验收缺陷、OCR/ASR 探针、LLM 试跑、切片修复及人脸求证 |
 | [datasets-survey.md](reports/datasets-survey.md) | v0.1 训练数据候选调研与建议组合 |
 | [real-data-training-eval.md](reports/real-data-training-eval.md) | data/raw 全量盘点与训练就绪度评估 |
 | [training-smoke-validation.md](reports/training-smoke-validation.md) | 本地训练脚本冒烟验证（L0–L3）：抽样、耗时、排除名单、训练注意事项与全量存储估算 |
+| [cloud-full-training-run.md](reports/cloud-full-training-run.md) | AutoDL 4090 全量训练（四阶段）：VQ-VAE EMA 显存泄漏修复、GPU 利用率/过拟合瓶颈诊断、码序列近乎随机的基线分析、交付权重选择 |
+| [vqvae-round1-summary.md](reports/vqvae-round1-summary.md) | 10 Hz 首轮实验与顺序排查小结：证据强弱、训练规模前提校正及下一步验证 |
+| [model-architecture-capacity-review.md](reports/model-architecture-capacity-review.md) | 当前架构、参数量与 27.64 小时训练数据的容量证据边界 |
+| [vqvae-10hz-round1.md](reports/vqvae-10hz-round1.md) | 五组阶段 1、B0/R1 阶段 2 结果复核、过拟合与补零边界问题及后续建议 |
+| [vqvae-controls-round1.md](reports/vqvae-controls-round1.md) | 冻结权重对照：位置编码长度敏感性、音频掩码、教师强制历史依赖与时间坐标 |
+| [vqvae-investigation-round1.md](reports/vqvae-investigation-round1.md) | 高与中高优先级排查：历史基线与线性探针、拐点与条件过拟合、窗口/精度、媒体契约与提取复跑 |
+| [vqvae-predictability-round1.md](reports/vqvae-predictability-round1.md) | 72 个配对预测器：原始/重建 Blendshape 与离散码、动态泛化、条件错配和片段区间 |
+| [vqvae-audio-context-round1.md](reports/vqvae-audio-context-round1.md) | 投影前后与时间上下文对照、容量正则控制、有限动态收益及文本摘要/人物划分审计 |
+| [vqvae-code-regularization-round1.md](reports/vqvae-code-regularization-round1.md) | 连续/离散目标同系数与正则对照、交叉熵收敛复核及离散码动态泛化差距 |
+| [vqvae-latent-gradient-round1.md](reports/vqvae-latent-gradient-round1.md) | 潜变量/码本向量回归与最近码解码、辅助梯度强度及短片段补零影响 |
+| [vqvae-manual-review-round1.md](reports/vqvae-manual-review-round1.md) | 三来源 12 段人工口型/标签复核视频、路径及记录表 |
 | [cncvs-yield-timing-eval.md](reports/cncvs-yield-timing-eval.md) | CN-CVS yield / 计时冒烟（含 MediaPipe 固定开销定位与全语料 30h 目标更新） |
 | [cs2-context-ab-experiment.md](reports/cs2-context-ab-experiment.md) | cs2_video 来源识别 + 剧情上下文生成：策略 A/B 对照实验 |
 | [cs2-source-identify-prompts.md](reports/cs2-source-identify-prompts.md) | cs2_video 来源识别：网页端 AI（带联网搜索）提示词，供跨模型对照实验 |
+
+### cooperate/
+
+| 文档 | 内容 |
+|------|------|
+| [vqvae-code-investigation-handoff.md](cooperate/vqvae-code-investigation-handoff.md) | DeepSeek 手动调查任务：分类解码、错误物理代价、补零及辅助梯度覆盖范围 |
+| [vqvae-code-investigation-findings.md](cooperate/vqvae-code-investigation-findings.md) | 首批交付：CE 三分支解码、上下文单点替换及全量补零窗口统计 |
+| [vqvae-code-investigation-review.md](cooperate/vqvae-code-investigation-review.md) | Codex 复核、cs2_video 准入范围偏离与动态幅度衰减定位 |
+| [vqvae-next-investigation-overview.md](cooperate/vqvae-next-investigation-overview.md) | 下一轮调查顺序：训练准入、动态损失分解、动态监督及方差/频谱约束 |
+| [vqvae-next-investigation-findings.md](cooperate/vqvae-next-investigation-findings.md) | 下一轮首批交付：准入清单、两阶段消费链、诊断样本及动态分解设计 |
+| [vqvae-next-investigation-review.md](cooperate/vqvae-next-investigation-review.md) | 准入清单独立复核与汇总、上下文覆盖率校正及下一步设计修订 |
+| [vqvae-next-investigation-findings.md](cooperate/vqvae-next-investigation-findings.md) | 批次一交付：准入规则与独立清单、消费链入口审计与对账、② 动态损失分解设计 |
 
 ### archive/
 
@@ -95,6 +143,7 @@ docs/
 
 - **新增实现计划**放 `plans/`，命名 `<主题>-plan.md`（kebab-case）；状态用文档头部的「状态：」标注，已完成的不删除。
 - **新增调研/评估**放 `reports/`，命名 `<主题>.md`。
+- **跨智能体任务与交接**放 `cooperate/`；正式实验结论仍归档到 `reports/`。
 - **架构决策**追加到 `architecture/ADR.md`，不新建零散文件。
 - **文档内链接**统一使用相对路径（如 `../architecture/ModelConstruction.md`），不要写 `docs/xxx.md`。
 - **代码/配置中的引用**统一使用仓库根相对路径（如 `docs/plans/training-scripts-plan.md`）。

@@ -1,0 +1,22 @@
+defaults:
+  - vqvae_latent_prediction
+  - _self_
+
+# 只读审计固定 CPU：仅扫描文件头与冻结 Decoder 依赖，不需要 GPU。
+device: cpu
+
+vqvae_predictability:
+  root: outputs/vqvae_window_contract_round1
+  window_audit:
+    codes_root: data/vqvae_round1_codes
+    splits_file: data/full/splits.json
+    groups: [B0, R1]
+    scan_group: B0
+    scan_splits: [train, val]
+    scan_workers: 16
+    verification_samples_per_source: 5
+    audio_samples_per_source: 4
+    audit_clips:
+      - cncvs_s00076_001_00017
+      - cs2_video_0054_0064
+      - etk_G00012_15_13_010

@@ -46,6 +46,10 @@ CLAUDE.local.md
 !/data/context/cs2_video/source_provenance/
 /data/context/cs2_video/source_provenance/*
 !/data/context/cs2_video/source_provenance/*.md
+# 数据质量排除清单（跨来源的复核队列，供 make_dataset_splits.py --exclude-file 使用）
+!/data/quality/
+/data/quality/*
+!/data/quality/*.json
 # models/ 只把「模型来源与许可登记」纳入版本管理，权重文件本身忽略（见 models/README.md）
 /models/*
 !/models/README.md

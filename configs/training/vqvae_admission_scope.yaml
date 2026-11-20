@@ -1,0 +1,42 @@
+defaults:
+  - vqvae_round1
+  - _self_
+
+# ① 训练准入范围审计（vqvae-next-investigation 第一批）：只读生成独立清单与对账。
+vqvae_admission_scope:
+  root: outputs/vqvae_admission_scope_round1
+  splits_file: data/full/splits.json
+  classification_file: data/context/cs2_video/family_classification.json
+  clip_overrides_file: data/context/cs2_video/clip_overrides.json
+  manifest_file: data/full/dataset_manifest.json
+  data_root: data/full
+  production_manifest: data/raw_shards/batches_manifest.json
+  production_batch_ids: data/raw_shards/B4/clip_ids.json
+  codes_root: data/vqvae_round1_codes
+  round1_root: outputs/vqvae_round1
+  controls_root: outputs/vqvae_controls_round1
+  investigation_root: outputs/vqvae_investigation_round1
+  latent_root: outputs/vqvae_latent_prediction_round1
+  course_root: outputs/vqvae_code_regularization_round1
+  # 人工复核 05/06 补充候选使用的固定对照口径（沿用 vqvae_latent_summary 的预设）。
+  review:
+    input: audio_context_2
+    strength: 1.0
+    rank: 156
+    cases: [padding, category_gap, continuous_failure, reference_good]
+    used_cs2_clips: [cs2_video_0036_0027, cs2_video_0005_0014]
+    extra_short_per_source: 3
+  # 与首批复核报告一致的期望计数（对账用；不一致即报错）。
+  expected:
+    splits_sha256: a235ae2e0f4b74903729b671233a3743bb2fc5f086a02718abb54e79b874e0cc
+    train_deferred_clips: 421
+    val_deferred_clips: 129
+    test_deferred_clips: 149
+    train_deferred_windows_stage2: 831
+    val_deferred_windows_stage2: 252
+    train_windows_stage2: 57822
+    val_windows_stage2: 7686
+    diagnostic_train_probe: 900
+    diagnostic_val_clips: 45
+    diagnostic_train_probe_deferred: 85
+    diagnostic_val_deferred: 4

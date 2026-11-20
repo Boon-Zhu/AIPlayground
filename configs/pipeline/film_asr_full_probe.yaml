@@ -1,0 +1,12 @@
+defaults:
+  - film_asr_probe
+  - _self_
+
+input_audio: outputs/film_expansion/lierizhuoxin_pilot/audio/source.wav
+output_dir: outputs/film_asr_full_probe/${selected_model}
+max_new_tokens: 16384
+warmup_seconds: 14.0
+seed: 42
+comparison_terms: [张所, 协警, 警长, 铜, 铁, 同伙, 一人, 同性恋]
+excerpt_padding: 60
+excerpt_limit: 8

@@ -1,0 +1,260 @@
+"""推理验收脚本测试（第六批，tmp_path 合成产物）。
+
+覆盖：来源判定、分层抽样确定性、排除规则（失败清单 / 越界清单 / 缺件 / 时长）、
+``--dry-run`` 不加载模型、门禁三条件。
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+import soundfile as sf
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = REPO_ROOT / "scripts" / "verify_inference.py"
+
+
+def _load_module() -> Any:
+    spec = importlib.util.spec_from_file_location("verify_inference", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture(scope="module")
+def mod() -> Any:
+    return _load_module()
+
+
+def _make_clip(root: Path, batch: str, clip_id: str, seconds: float) -> Path:
+    """构造一个六件套齐备的假片段。"""
+    clip_dir = root / batch / clip_id
+    clip_dir.mkdir(parents=True)
+    np.save(
+        clip_dir / f"{clip_id}_blendshape.npy", np.zeros((30, 52), dtype=np.float32)
+    )
+    sf.write(
+        str(clip_dir / f"{clip_id}_vocals.wav"),
+        np.zeros(int(seconds * 16000), dtype=np.float32),
+        16000,
+    )
+    for suffix, payload in (
+        ("_alignment.json", [{"text": "你", "start": 0.0, "end": 0.1, "score": 1.0}]),
+        ("_summary.json", {"emotion": "未知", "traits": ["未知"], "context": "你"}),
+        ("_video_status.json", {"status": "ok"}),
+        ("_audio_status.json", {"status": "ok", "word_count": 1}),
+    ):
+        (clip_dir / f"{clip_id}{suffix}").write_text(
+            json.dumps(payload, ensure_ascii=False), encoding="utf-8"
+        )
+    return clip_dir
+
+
+def _make_roots(tmp_path: Path) -> tuple[Path, Path, Path]:
+    """构造假 processed / raw / quality 三处输入。"""
+    processed = tmp_path / "processed"
+    raw = tmp_path / "raw"
+    _make_clip(processed, "B1", "etk_G00001_01_01_001", 2.0)
+    _make_clip(processed, "B1", "etk_G00001_01_01_002", 2.0)  # 失败清单
+    _make_clip(processed, "B5", "cncvs_s00001_001_00001", 2.0)  # 越界清单
+    _make_clip(processed, "B5", "cncvs_s00001_001_00002", 0.2)  # 时长过短
+    _make_clip(processed, "B4", "cs2_video_0001_0001", 2.0)
+    # 缺件片段：删掉 alignment
+    broken = _make_clip(processed, "B4", "cs2_video_0001_0002", 2.0)
+    (broken / "cs2_video_0001_0002_alignment.json").unlink()
+    for batch in ("B1", "B4", "B5"):
+        (raw / batch).mkdir(parents=True, exist_ok=True)
+    (processed / "B1" / "preprocess_failures.json").write_text(
+        json.dumps(
+            {
+                "total": 1,
+                "av_failures": [{"clip_id": "etk_G00001_01_01_002"}],
+                "llm_failures": [],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    quality = tmp_path / "quality.json"
+    quality.write_text(
+        json.dumps(
+            {"count": 1, "clip_ids": ["cncvs_s00001_001_00001"]}, ensure_ascii=False
+        ),
+        encoding="utf-8",
+    )
+    return processed, raw, quality
+
+
+def test_source_of_prefixes(mod: Any) -> None:
+    assert mod.source_of("etk_G00002_01_01_001") == "etk"
+    assert mod.source_of("cncvs_s00001_001_00001") == "cncvs"
+    assert mod.source_of("cs2_video_0001_0001") == "cs2_video"
+    assert mod.source_of("unknown_0001") == "other"
+
+
+def test_collect_clips_applies_exclusions(mod: Any, tmp_path: Path) -> None:
+    processed, raw, quality = _make_roots(tmp_path)
+    result = mod.collect_clips(
+        processed,
+        batches=("B1", "B4", "B5"),
+        raw_root=raw,
+        overrun_ids=mod.load_overrun_ids(quality),
+    )
+    selected = {clip.clip_id for clip in result.selected}
+    assert selected == {
+        "etk_G00001_01_01_001",
+        "cs2_video_0001_0001",
+    }
+    assert result.excluded["已登记失败"] == 1
+    assert result.excluded["alignment 越界清单"] == 1
+    assert result.excluded["时长越界"] == 1
+    assert result.excluded["六件套缺失"] == 1
+    assert result.candidates["etk"] == 1
+
+
+def test_sample_clips_is_deterministic_and_stratified(mod: Any, tmp_path: Path) -> None:
+    processed, raw, _quality = _make_roots(tmp_path)
+    result = mod.collect_clips(
+        processed, batches=("B1", "B4", "B5"), raw_root=raw, overrun_ids=set()
+    )
+    first = mod.sample_clips(result.selected, 2, seed=7)
+    second = mod.sample_clips(result.selected, 2, seed=7)
+    assert [c.clip_id for c in first] == [c.clip_id for c in second]
+    # 每个来源最多抽 --per-source 条
+    counts = {}
+    for clip in first:
+        counts[clip.source] = counts.get(clip.source, 0) + 1
+    assert all(count <= 2 for count in counts.values())
+    # 大池子抽 1 条时，逐来源各 1 条
+    third = mod.sample_clips(result.selected, 1, seed=7)
+    assert {c.source for c in third} == {c.source for c in result.selected}
+
+
+def test_dry_run_writes_sampling_without_models(
+    mod: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    processed, raw, quality = _make_roots(tmp_path)
+    out = tmp_path / "out"
+
+    def _fail(*_args: Any, **_kwargs: Any) -> Any:  # pragma: no cover - 不应被调用
+        raise AssertionError("--dry-run 不应加载模型")
+
+    monkeypatch.setattr(mod, "BlendshapeInference", _fail)
+    code = mod.main(
+        [
+            "--dry-run",
+            "--per-source",
+            "1",
+            "--processed-root",
+            str(processed),
+            "--raw-root",
+            str(raw),
+            "--quality",
+            str(quality),
+            "--out",
+            str(out),
+        ]
+    )
+    assert code == 0
+    sampling = json.loads((out / "sampling.json").read_text(encoding="utf-8"))
+    assert len(sampling["selected"]) == 2
+    assert sampling["excluded"]["已登记失败"] == 1
+
+
+def _outcome(mod: Any, *, mae: float = 0.05, errors=(), violations=()) -> Any:
+    return mod.ClipOutcome(
+        clip_id="clip",
+        source="etk",
+        duration_s=1.0,
+        frames_gt=30,
+        frames_pred=30,
+        metrics={"isolated": {"mae": mae}},
+        violations=list(violations),
+        errors=list(errors),
+    )
+
+
+def test_gate_passes_when_metrics_beat_baseline(mod: Any) -> None:
+    outcomes = [_outcome(mod)]
+    ladder = {"isolated": {"mae_mean": 0.05}, "copy_last": {"mae_mean": 0.08}}
+    assert mod.gate_reasons(outcomes, ladder) == []
+
+
+def test_gate_flags_baseline_loss_and_violations(mod: Any) -> None:
+    outcomes = [_outcome(mod, mae=0.2, violations=["值域越界"])]
+    ladder = {"isolated": {"mae_mean": 0.2}, "copy_last": {"mae_mean": 0.1}}
+    reasons = mod.gate_reasons(outcomes, ladder)
+    assert any("契约违规" in r for r in reasons)
+    assert any("copy-last" in r for r in reasons)
+
+
+def test_gate_flags_inference_errors(mod: Any) -> None:
+    outcomes = [_outcome(mod, errors=["isolated: RuntimeError: boom"])]
+    ladder = {"isolated": {"mae_mean": 0.01}, "copy_last": {"mae_mean": 0.5}}
+    assert any("推理失败" in r for r in mod.gate_reasons(outcomes, ladder))
+
+
+def test_report_only_rebuilds_from_metrics(mod: Any, tmp_path: Path) -> None:
+    """``--report-only`` 只读 metrics.json/sampling.json，不加载模型。"""
+    out = tmp_path / "run"
+    out.mkdir()
+    (out / "metrics.json").write_text(
+        json.dumps(
+            {
+                "meta": {
+                    "date": "2026-10-08",
+                    "commit": "abc1234",
+                    "device": "cpu",
+                    "dtype": "float32",
+                    "seed": 1,
+                    "per_source": 1,
+                    "vqvae_sha1": "v",
+                    "generator_sha1": "g",
+                },
+                "ladder": {
+                    "copy_last": {"clips": 1, "mae_mean": 0.5},
+                    "isolated": {"clips": 1, "mae_mean": 0.4},
+                },
+                "channel_ranking": [{"channel": "jawOpen", "mae": 0.3}],
+                "gate": {"passed": True, "reasons": []},
+                "clips": [
+                    {
+                        "clip_id": "etk_X",
+                        "source": "etk",
+                        "duration_s": 1.5,
+                        "frames_ground_truth": 45,
+                        "frames_prediction": 45,
+                        "metrics": {"isolated": {"mae": 0.4, "mse": 0.2}},
+                        "violations": [],
+                        "errors": [],
+                        "warnings": [],
+                        "codes_sha1": "x",
+                        "timings_ms": {},
+                        "worst_channels": [{"channel": "jawOpen", "mae": 0.3}],
+                        "video": None,
+                    }
+                ],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    (out / "sampling.json").write_text(
+        json.dumps({"excluded": {"已登记失败": 2}}), encoding="utf-8"
+    )
+    dest = tmp_path / "docs" / "report.md"
+    code = mod.rebuild_report(out, dest)
+    assert code == 0
+    text = dest.read_text(encoding="utf-8")
+    assert "推理验收报告" in text
+    assert "etk_X" in text
+    assert "jawOpen" in text
+    assert "已登记失败 2" in text

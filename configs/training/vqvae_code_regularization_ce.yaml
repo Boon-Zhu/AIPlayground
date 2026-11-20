@@ -1,0 +1,12 @@
+defaults:
+  - vqvae_code_regularization
+  - _self_
+
+vqvae_predictability:
+  root: outputs/vqvae_code_regularization_ce_float64
+  code_control:
+    targets: [codes_ce]
+    ce_dtype: float64
+    ce_max_iter: 300
+    ce_tolerance_change: 0.000000000001
+    continuous_reference_root: outputs/vqvae_code_regularization_round1

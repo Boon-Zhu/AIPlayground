@@ -33,6 +33,7 @@
 | [docs/plans/mediapipe-plan.md](docs/plans/mediapipe-plan.md) | 数据管线计划 + 33 项 Grilling 决议 | 修改数据管线时 |
 | [docs/plans/video-splitter-plan.md](docs/plans/video-splitter-plan.md) | 视频切分计划 + 13 项 Grilling 决议 | 修改 video_splitter 时 |
 | [docs/plans/multimodal-dataset-plan.md](docs/plans/multimodal-dataset-plan.md) | 多模态 Dataset 计划 + 12 项决议（B3-25…B3-36） | 修改多模态 Dataset / 数据产物时 |
+| [docs/plans/inference-api-plan.md](docs/plans/inference-api-plan.md) | 第五批：推理 API + 后处理（I-1…I-13） | 修改或调用推理 API 时 |
 | [docs/plans/emotiontalk-import-plan.md](docs/plans/emotiontalk-import-plan.md) | EmotionTalk 导入计划 + Grilling 决议（E-1…） | 修改 EmotionTalk 导入或 data/raw 契约时 |
 | [.codex/rules/project-structure.md](.codex/rules/project-structure.md) | 目录结构 | 定位文件/模块时 |
 | [.codex/rules/development-commands.md](.codex/rules/development-commands.md) | 开发命令（lint / test / CLI / 训练） | 执行任何命令前 |
@@ -58,11 +59,12 @@ CONTEXT.md 定义本项目**标准术语映射**。所有变量名、类名、�
 - **命名**：涉及领域术语前先读 CONTEXT.md；术语有歧义时按 domain-modeling 技能处理
 - **设计压力测试**：方案/计划需要推敲时使用 `grilling` 或 `grill-with-docs` 技能（逐个提问、给出推荐答案）
 - **领域建模**：维护 CONTEXT.md 与 docs/adr/ 时使用 `domain-modeling` 技能
+- **云端跑批**：在 AutoDL 实例上验环境、传数据、跑训练或推理、收尾（取回产物/保存镜像/关机释放）时使用 `autodl-cloud-run` 技能；版本、速度、费用等实测事实见 [.codex/rules/development-environment.md](.codex/rules/development-environment.md)
 - **权限**：执行策略见 [.codex/execpolicy.rules](.codex/execpolicy.rules)，审批与沙箱设置见 [.codex/config.toml](.codex/config.toml)
 - **Claude 侧维护（暂缓）**：2026-09-05 起暂停维护 `CLAUDE.md` 与 `.claude/`，CLAUDE.md指向当前文件，规范以本文件与 `.codex/rules/` 为唯一权威；恢复使用 Claude Code 时再一次性全量同步，并恢复双向维护约定
 
 ## 实现状态
 
-**第一批（VQ-VAE + Dataset）✅** 2026-07-17 ｜ **第二批（数据管线）✅** 2026-07-28 ｜ **第三批前半（Whisper 音频编码器 + BERT-zh 文本编码器 + 时间对齐嵌入层）✅** 2026-08-15 ｜ **第三批后半（Fusion Transformer + 主模型组装）✅** 2026-08-22 ｜ **第三批收尾（多模态 Dataset）✅** 2026-08-26｜ **真实数据冒烟测试✅** 2026-08-28 ｜ **第四批（训练脚本）✅** 2026-08-31 ｜ **EmotionTalk 导入（data/raw）✅** 2026-09-05 ｜ **CN-CVS/Speech 导入（data/raw，10.02h）✅** 2026-09-14
+**第一批（VQ-VAE + Dataset）✅** 2026-07-17 ｜ **第二批（数据管线）✅** 2026-07-28 ｜ **第三批前半（Whisper 音频编码器 + BERT-zh 文本编码器 + 时间对齐嵌入层）✅** 2026-08-15 ｜ **第三批后半（Fusion Transformer + 主模型组装）✅** 2026-08-22 ｜ **第三批收尾（多模态 Dataset）✅** 2026-08-26｜ **真实数据冒烟测试✅** 2026-08-28 ｜ **第四批（训练脚本）✅** 2026-08-31 ｜ **EmotionTalk 导入（data/raw）✅** 2026-09-05 ｜ **CN-CVS/Speech 导入（data/raw，10.02h）✅** 2026-09-14 ｜ **第五批（推理 API + 后处理）✅** 2026-10-05
 
-待实现：推理 API。测试总计 404 项。详细清单见 [.codex/rules/implementation-status.md](.codex/rules/implementation-status.md)。
+v0.1 五批全部完成，**第六批（推理验收可视化）✅ 2026-10-08**。测试总计 747 项（746 默认通过 + 1 项需真实权重的 opt-in 集成测试）。详细清单见 [.codex/rules/implementation-status.md](.codex/rules/implementation-status.md)。

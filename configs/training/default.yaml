@@ -58,5 +58,6 @@ transformer:
   softmax_temperature: 1.0
   vqvae_checkpoint: models/vqvae.pt
   splits_file: null         # JSON {"train": [...], "val": [...], "test": [...]}
+  build_test_dataset: true  # 对照筛选阶段可关闭，避免预读测试集；默认行为不变
   generate_smoke_interval: 5  # 自回归冒烟频率（epoch，T-3）
   generate_smoke_samples: 8   # 自回归冒烟验证集样本数（取前 N 个，T-3）

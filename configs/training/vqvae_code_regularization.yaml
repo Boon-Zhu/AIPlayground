@@ -1,0 +1,17 @@
+defaults:
+  - vqvae_audio_context
+  - _self_
+
+vqvae_predictability:
+  root: outputs/vqvae_code_regularization_round1
+  inputs: [audio, audio_context_2, raw_audio, raw_audio_context_2]
+  code_control:
+    reference_root: outputs/vqvae_audio_context_round1
+    output_dim: 156
+    targets: [blendshape, reconstructed, codes_full, codes_matched, codes_ce]
+    ce_max_iter: 100
+    ce_dtype: float32
+    ce_history_size: 10
+    ce_tolerance_grad: 0.000001
+    ce_tolerance_change: 0.000000001
+    prior_floor: 0.000001

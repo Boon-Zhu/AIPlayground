@@ -270,7 +270,7 @@ def test_validate_context_rejects_missing_and_wrong_types() -> None:
     assert any("嵌套对象" in e for e in cg.validate_context(stringified))
 
     extra = _valid_payload()
-    extra["character_overview"]["notes"] = "x"
+    extra["character_overview"]["unsupported_field"] = "x"
     assert any("多余字段" in e for e in cg.validate_context(extra))
 
     assert any(

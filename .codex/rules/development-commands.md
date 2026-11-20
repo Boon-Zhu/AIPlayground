@@ -27,6 +27,27 @@ python -m src.data.feature_extract data/processed/ --vqvae-checkpoint models/vqv
 python -m src.data.video_splitter segments.json -o data/raw/  # 视频切分（源在 manifest 内指定，Q13）
 ```
 
+## 推理 API CLI（第五批）
+
+```bash
+# 单次推理（库核心 + CLI；--format npy|bin|json，bin 为裸 float32 供 UE 侧读取）
+python -m src.inference.cli infer --audio line.wav --text "台词" \
+  --dialogue-context "前后文" --character-overview '{"name":"甲"}' \
+  --out results/line.npy [--plot results/line.png] [--device cuda] [--no-smooth]
+
+# 批量（JSONL 请求清单，每行一个请求，与 serve 共用 schema）
+python -m src.inference.cli batch --requests requests.jsonl --output-dir results/
+
+# 常驻服务（模型只加载一次；stdout 仅响应 JSON，日志走 stderr）
+python -m src.inference.cli serve --weights-dir checkpoints/full
+
+# 真实权重端到端集成测试（opt-in，默认 skip）
+RUN_INFERENCE_INTEGRATION=1 pytest tests/test_inference_integration.py -v
+```
+
+请求/响应 schema 与三种入口的关系见
+[docs/plans/inference-api-plan.md](../../docs/plans/inference-api-plan.md)。
+
 ## 训练（Hydra 驱动）
 
 ```bash

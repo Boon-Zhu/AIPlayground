@@ -1,0 +1,19 @@
+defaults:
+  - subtitle_full_probe
+  - _self_
+mode: benchmark
+output_dir: outputs/subtitle_parallel_probe/benchmark_20261015
+input_dir: outputs/subtitle_full_probe/lierizhuoxin_20261015
+benchmark_samples: 240
+benchmark_repeats: 2
+benchmark_cases:
+  - {workers: 1, threads: 2}
+  - {workers: 2, threads: 1}
+  - {workers: 4, threads: 1}
+  - {workers: 8, threads: 1}
+  - {workers: 4, threads: 2}
+workers: 4
+ocr_threads: 2
+queue_per_worker: 2
+start: 0.0
+duration: 0.0
