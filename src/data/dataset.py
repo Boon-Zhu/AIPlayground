@@ -14,7 +14,10 @@ import json
 import os
 from collections import OrderedDict
 from pathlib import Path
-from typing import Any, NotRequired, TypedDict
+from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
+
+if TYPE_CHECKING:
+    from src.data.stage2_dataset import Stage2Sources
 
 import numpy as np
 import torch
@@ -637,6 +640,7 @@ class MultimodalDataset(Dataset[MultimodalSample]):
             else BlinkReferenceConsumerSettings(enabled=False)
         )
 
+        self.stage2_sources: "Stage2Sources | None" = None
         self._clip_T: dict[str, int] = {}
         self._cache: OrderedDict[str, dict[str, Any]] = OrderedDict()
         self._clip_evidence: dict[str, EvidenceRecord] = {}

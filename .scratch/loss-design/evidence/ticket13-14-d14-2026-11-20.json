@@ -1,0 +1,18 @@
+{
+  "host": {
+    "Name": "E",
+    "Free": 160736587776,
+    "Used": 839258542080,
+    "MeasuredAt": "2026-11-20T10:22:02.5850100+08:00"
+  },
+  "memory_available_kib": 11745244,
+  "budget": {
+    "disk_bytes": 2147483648,
+    "memory_bytes": 2147483648,
+    "parallel_test_workers": 1,
+    "disk_safety_margin_bytes": 1073741824,
+    "reason": "Include retained pytest fixture directories and complete tiny-model checkpoint/resume plus existing training regression tests. Initial 256 MiB did not include all retained sessions."
+  },
+  "historical_artifacts_removed": false,
+  "scope": "D14 fixture validation only"
+}

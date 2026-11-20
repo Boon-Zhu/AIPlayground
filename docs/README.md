@@ -29,10 +29,11 @@ docs/
 | 讨论表情生成 loss、口型与眨眼监督设计 | [plans/loss-design-discussion.md](plans/loss-design-discussion.md) |
 | 查眨眼 v2 候选公式、尺度与验证契约 | [plans/blink-candidate-v2-design.md](plans/blink-candidate-v2-design.md)、[独立核对](reports/blink-candidate-v2-review.md)、[统一验收：不可采用](reports/blink-candidate-v2-validation.md) |
 | 查原时间眨眼 v3 对照候选 | [plans/blink-candidate-v3-design.md](plans/blink-candidate-v3-design.md)、[独立核对](reports/blink-candidate-v3-review.md)、[统一验收与曲线对照](reports/blink-candidate-v3-validation.md) |
-| 查保留事件项、一般位置改为全可靠帧的眨眼 v4 | [冻结验收与曲线对照](reports/blink-candidate-v4-validation.md)（25例完成，仍无可采用候选） |
+| 查保留事件项、一般位置改为全可靠帧的眨眼 v4 | [旧 hard 验收](reports/blink-candidate-v4-validation.md)（历史不可采用）；[方案 B 全量重新优化验收](reports/blink-candidate-v4-penalty-b-validation.md)、[独立审查](reports/blink-candidate-v4-penalty-b-review.md)（25例合成候选可采用；未接阶段2） |
 | 讨论眨眼 penalty 的微扰稳定性与新评价语义 | [逐项决议](reports/blink-penalty-algorithm-options.md)、[方案 B 规格](plans/blink-penalty-b-design.md)、[独立审查](reports/blink-penalty-b-review.md)、[首次冻结实验](reports/blink-penalty-b-validation.md)（已实施；暂定项待实验后复核） |
 | 复用历史眨眼语义，核对方案 B 剩余问题 | [历史语义复用与问题映射](reports/blink-penalty-semantics-reconciliation.md)（R1 暂不新增次数训练约束；R2 整个事件时长暂定转实验，容差候选未标定） |
 | 比较眨眼 v3 原时间核与一般监督在其他通道的优化 | [实验协议](plans/supervision-transfer-experiment.md)、[49 通道曲线对照与推广边界](reports/supervision-transfer-comparison.md) |
+| 查阶段 2 动作/眨眼/CE 接入及准入边界 | [Ticket 13/14 接入验证](reports/stage2-supervision-integration-validation.md)（309 项 CPU fixture 回归通过；15/16 未执行） |
 | 查当前阶段 1 全帧原时间监督与新训练入口 | [已接入实现、证据边界与历史复现](reports/dense-original-time-integration.md) |
 | 审阅表情生成 loss 语义规格与待标定边界 | [plans/loss-design-spec.md](plans/loss-design-spec.md) |
 | 修改数据管线（MediaPipe / preprocess） | [plans/mediapipe-plan.md](plans/mediapipe-plan.md)、[plans/preprocess-plan.md](plans/preprocess-plan.md) |
@@ -129,6 +130,8 @@ docs/
 |------|------|
 | [blink-penalty-b-validation.md](reports/blink-penalty-b-validation.md) | 方案 B 实现、25 例重评、16 项反例检查、时长敏感性与 4 条逐步轨迹；暂定方案仍待复核 |
 | [blink-penalty-b-review.md](reports/blink-penalty-b-review.md) | 固定域、证据缺口、联合平移与数值契约的独立审查及冻结后结果核对 |
+| [blink-candidate-v4-penalty-b-validation.md](reports/blink-candidate-v4-penalty-b-validation.md) | ticket 12 全部25例重新优化，沿 v4 监督按 B 验收；仅合成候选可采用，预测复现旧结果 |
+| [blink-candidate-v4-penalty-b-review.md](reports/blink-candidate-v4-penalty-b-review.md) | 新验收的独立反例检查、3025状态审计、50端点评价重算及候选边界 |
 | [film-expansion-discussion.md](reports/film-expansion-discussion.md) | 影片扩容 Q1–Q12 已确认方向与边界 |
 | [face-identity-probe.md](reports/face-identity-probe.md) | 多人同框非最大人脸身份识别求证 |
 | [face-tracking-probe.md](reports/face-tracking-probe.md) | 身份引导连续定位、人工遮挡与硬切对照 |

@@ -1,0 +1,62 @@
+{
+  "date": "2026-11-20",
+  "status": {
+    "ticket13": "complete_cpu_fixture_integration",
+    "ticket14": "complete_cpu_fixture_integration",
+    "ticket15": "not_executed"
+  },
+  "baseline": "6d26cae4a919396c07d595ebcd61f403b0093204",
+  "git_commit_created": false,
+  "tests": {
+    "passed": 309,
+    "new": 92,
+    "junit": "outputs/ticket13_14_validation_20261120/pytest.xml",
+    "sha256": "06ef2f136bf3188d2d2e43f2796c4f5452fe47067396ff54b9002aca269290b1"
+  },
+  "checks": {
+    "ruff": "pass",
+    "format": "pass",
+    "pyright": "0 errors, 0 warnings",
+    "standards_review": "no_remaining_blocker",
+    "spec_review": "no_remaining_blocker"
+  },
+  "sources_sha256": {
+    "src/training/blink/candidate.py": "5c9e68d985897d209866391d5ff4eafb06c21c89fac50a59c6ccc4027a7938f7",
+    "src/training/blink/windows.py": "fb3697586ba9e36113465a89380c6588c0fc65060076ed28cbc78327df5302ea",
+    "src/training/blink/window_types.py": "74efc03708715f36408bc465b5d9c46ea3584e007ffc5587b5810eb9af99ab63",
+    "src/training/blink/__init__.py": "7b49ca261ab7163127167220b6b823ae8c9d0bf44eda806e2c50f83be3854f5a",
+    "src/training/blink/geometry.py": "3e158aade233f020dea11602a7cc4b573f5c22e1653dc4483dce150012a461d8",
+    "src/training/stage2_supervision.py": "ba83878f5f8645eeb84aaaa8ee891f1dc27b316d7536dd5ef3fc0fa6fbec8271",
+    "src/training/stage2_admission.py": "35b48a68f29e33a63d0413f35eb337a471ff22228b90c3ba26d238a9c85bea06",
+    "src/data/stage2_dataset.py": "c26a055a7d282e69e7a279698969d446145287e34410ef4129b12d4f767da8e3",
+    "src/training/train_transformer.py": "c51ce8e3e06466baeb9b57658193a7c72afec185421e9bb8c8492031de7e967c",
+    "src/data/dataset.py": "1bf4c4daae150dbc5deae07f3ca77b7098ca4ff3d6d951c1d8f8ba0ab89b071e",
+    "tests/test_stage2_blink.py": "b05892fec19fbb8a0bc527f4057f5d78afedecc7a0971aaf94c2c6c134c76df2",
+    "tests/test_stage2_supervision.py": "5186296753efc9c1fe509395aba01f22cca80d9738cc51ccc81668d475a82439",
+    "configs/training/stage2_action.yaml": "8cfb5f51fe3056b2f41ae554697f9257f90864d9d7b94505ae776c4e605941ab",
+    ".scratch/loss-design/PROTOCOL-13-14-2026-11-20.md": "cfc229d3a1a1a4cc7ba9205185e8e18c536f469a594d528ae82eadb13421212d",
+    "docs/reports/stage2-supervision-integration-validation.md": "61ea0f5f548427b53f0f3a14c7ccb5e762532fc5b9d6818b0ca28edca6ac072e",
+    ".scratch/loss-design/issues/13-stage2-blink-event-supervision-integration.md": "6fdde99fff47f36c4c1fe24a94fe9c1e8b7a947ca58cd46e0eb3842ee51e1a37",
+    ".scratch/loss-design/issues/14-stage2-action-supervision-ce-and-admission-end-to-end.md": "5bae5e1dbed0c66f6451f66011fe4d4aa502f8accf4b8b2a6da4fbad9e4ee550",
+    ".scratch/loss-design/README.md": "81cfe4708a4f1f7e798a19ecd81066ccedcc0fcb2caff727227cfa52a40df34e",
+    "docs/README.md": "bf797ea645e978826942812f0e5c976b0b3e5c2471d8571004f451b25af5c40c"
+  },
+  "artifacts_sha256": {
+    "outputs/ticket13_14_validation_20261120/ruff.log": "f89b5905d1ee7ee5fa75e6f76b46c3aebd944a531bb138a53c505a8f711e2fcd",
+    "outputs/ticket13_14_validation_20261120/pytest.log": "11e165943ae4a7423273ccea2cf66cfec80f02a654fbb00a1d5d167cd897e390",
+    "outputs/ticket13_14_validation_20261120/resources.txt": "d9545db6c964d45800816b74947ab95cf78f83bd2c4b798159d14bdeeae12c08",
+    "outputs/ticket13_14_validation_20261120/results.json": "954369523690f16d8aed3c517e1a0c27c5e27912f6f4ee3e65984e8eb0ea117c",
+    "outputs/ticket13_14_validation_20261120/pyright.log": "6d88a1b220adb7a3d62092b6e38431f0b3fe8babe9864fab90e5849766260332",
+    "outputs/ticket13_14_validation_20261120/pytest.xml": "06ef2f136bf3188d2d2e43f2796c4f5452fe47067396ff54b9002aca269290b1",
+    "outputs/ticket13_14_validation_20261120/startup_fixture/stage2_source_plans.json": "cde1e1f25e5345098a34164cef6567c663323d27ecbd91e71971dbc9e587d152",
+    "outputs/ticket13_14_validation_20261120/startup_fixture/vqvae_admission.json": "a02fd06620878955e3d62e718fb040011cf15f0185f2051a66469eec15ada601",
+    "outputs/ticket13_14_validation_20261120/startup_fixture/train_transformer.log": "981efbea00f54ba13ea075f91f0aafc5f894c247d0f9a58966edac71adcaf254"
+  },
+  "boundaries": [
+    "CPU synthetic fixtures and tiny random model only",
+    "GPU and production calibration not validated",
+    "Non-multiple-of-three source lengths fail closed",
+    "No real model quality claim",
+    "Ticket12 frozen source and artifacts preserved"
+  ]
+}
