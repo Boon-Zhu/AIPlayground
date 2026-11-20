@@ -1,0 +1,14 @@
+defaults:
+  - film_asr_full_probe
+  - _self_
+
+window_source_audio: outputs/film_expansion/lierizhuoxin_pilot/audio/source.wav
+window_start: 0
+window_duration: 600
+input_audio: outputs/film_asr_memory_probe/audio/window_${window_start}_${window_duration}.wav
+output_dir: outputs/film_asr_memory_probe/${selected_model}/window_${window_start}_${window_duration}
+monitor_windows_memory: true
+memory_sample_interval: 1.0
+memory_query_timeout: 15.0
+repeat_stop_count: 128
+generation_progress_interval: 256

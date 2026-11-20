@@ -1,0 +1,20 @@
+source: data/film_expansion/烈日灼心.mp4
+output_dir: outputs/film_asr_probe
+models:
+  small: models/qwen3_asr_0.6b
+  large: models/qwen3_asr_1.7b
+selected_model: small
+samples:
+  - {id: dialogue_600, start: 598, duration: 14}
+  - {id: dialogue_1200, start: 1198, duration: 14}
+  - {id: dialogue_1800, start: 1798, duration: 14}
+  - {id: dialogue_2400, start: 2398, duration: 14}
+sample_rate: 16000
+language: Chinese
+device: cuda
+dtype: bfloat16
+max_new_tokens: 256
+batch_size: 1
+attention: sdpa
+prepare_only: false
+refresh_audio: false

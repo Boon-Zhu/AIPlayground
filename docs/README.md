@@ -76,11 +76,9 @@ docs/
 | 手动交给 DeepSeek 继续排查阶段 2 代码 | [cooperate/vqvae-code-investigation-handoff.md](cooperate/vqvae-code-investigation-handoff.md) |
 | 查训练准入范围审计与动态损失分解实验设计 | [cooperate/vqvae-next-investigation-findings.md](cooperate/vqvae-next-investigation-findings.md) |
 | 查 cs2_video 来源识别 A/B 实验结论 | [reports/cs2-context-ab-experiment.md](reports/cs2-context-ab-experiment.md) |
-| 查多人同框非最大人脸身份识别求证 | [reports/face-identity-probe.md](reports/face-identity-probe.md) |
-| 查多人同框连续定位、遮挡与硬切跟踪求证 | [reports/face-tracking-probe.md](reports/face-tracking-probe.md) |
-| 查先逐脸切片后身份聚类的实验与遮挡漏切 | [reports/face-tracks-first-probe.md](reports/face-tracks-first-probe.md) |
-| 查影片数据扩容方向讨论与已确认原则 | [reports/film-expansion-discussion.md](reports/film-expansion-discussion.md) |
+| 查影片扩容方向、实现验收、OCR/ASR、切片修复与人脸求证 | [reports/film-expansion/README.md](reports/film-expansion/README.md) |
 | 规划剧本辅助的影片数据扩容 | [plans/film-expansion-plan.md](plans/film-expansion-plan.md) |
+| 查影片扩容实现阶段、接口、复核与验收 | [plans/film-expansion-implementation-plan.md](plans/film-expansion-implementation-plan.md) |
 | 给网页端 AI 做来源识别取提示词 | [reports/cs2-source-identify-prompts.md](reports/cs2-source-identify-prompts.md) |
 
 ## 文档清单
@@ -97,6 +95,8 @@ docs/
 | 文档 | 内容 |
 |------|------|
 | [CodeStandards.md](standards/CodeStandards.md) | 项目代码规范 v1.0 |
+| [RawDataContract.md](standards/RawDataContract.md) | 原始片段共享契约、历史兼容与影片严格交付 |
+| [FilmExpansionOCR.md](standards/FilmExpansionOCR.md) | 影片 OCR 默认入口、并行采样、清理与下游产物契约 |
 
 ### plans/
 
@@ -106,7 +106,8 @@ docs/
 | [vqvae-10hz-experiment-plan.md](plans/vqvae-10hz-experiment-plan.md) | 保留 10 Hz 的五组阶段 1 与阶段 2 对照 | 自动实验完成；R1 未改善整片段生成 |
 | [mediapipe-plan.md](plans/mediapipe-plan.md) | 第二批：数据管线 | ✅ 完成 |
 | [video-splitter-plan.md](plans/video-splitter-plan.md) | 第二批：视频切分 | ✅ 完成 |
-| [film-expansion-plan.md](plans/film-expansion-plan.md) | 剧本辅助影片扩容：切片、上下文、质量门与训练整合 | 宏观方向已确认，实现计划待讨论 |
+| [film-expansion-plan.md](plans/film-expansion-plan.md) | 剧本辅助影片扩容：切片、上下文、质量门与训练整合 | 宏观方向已确认；首批实现未通过验收，暂停批量生产 |
+| [film-expansion-implementation-plan.md](plans/film-expansion-implementation-plan.md) | 影片扩容实现与 I-1～I-39 决议 | 首版已实现；18 条验收未通过后完成两轮隔离修复试跑，整片与批量仍暂停 |
 | [preprocess-plan.md](plans/preprocess-plan.md) | 第二批：preprocess 编排器 | ✅ 完成 |
 | [preprocess-production-run-plan.md](plans/preprocess-production-run-plan.md) | 生产跑批方案（etk + cs2 video） | 进行中 |
 | [preprocess-stage-parallel-plan.md](plans/preprocess-stage-parallel-plan.md) | Preprocess 阶段级并行编排器（双角色并发池，`--mode split`） | ✅ 已实现（标定待接电） |
@@ -132,15 +133,13 @@ docs/
 | [blink-penalty-b-review.md](reports/blink-penalty-b-review.md) | 固定域、证据缺口、联合平移与数值契约的独立审查及冻结后结果核对 |
 | [blink-candidate-v4-penalty-b-validation.md](reports/blink-candidate-v4-penalty-b-validation.md) | ticket 12 全部25例重新优化，沿 v4 监督按 B 验收；仅合成候选可采用，预测复现旧结果 |
 | [blink-candidate-v4-penalty-b-review.md](reports/blink-candidate-v4-penalty-b-review.md) | 新验收的独立反例检查、3025状态审计、50端点评价重算及候选边界 |
-| [film-expansion-discussion.md](reports/film-expansion-discussion.md) | 影片扩容 Q1–Q12 已确认方向与边界 |
-| [face-identity-probe.md](reports/face-identity-probe.md) | 多人同框非最大人脸身份识别求证 |
-| [face-tracking-probe.md](reports/face-tracking-probe.md) | 身份引导连续定位、人工遮挡与硬切对照 |
-| [face-tracks-first-probe.md](reports/face-tracks-first-probe.md) | 匿名逐脸切片后身份聚类、遮挡观察及 0.3 阈值对照 |
+| [film-expansion/](reports/film-expansion/README.md) | 影片扩容系列（17 篇）：方向与实现、验收缺陷、OCR/ASR 探针、LLM 试跑、切片修复及人脸求证 |
 | [datasets-survey.md](reports/datasets-survey.md) | v0.1 训练数据候选调研与建议组合 |
 | [real-data-training-eval.md](reports/real-data-training-eval.md) | data/raw 全量盘点与训练就绪度评估 |
 | [training-smoke-validation.md](reports/training-smoke-validation.md) | 本地训练脚本冒烟验证（L0–L3）：抽样、耗时、排除名单、训练注意事项与全量存储估算 |
 | [cloud-full-training-run.md](reports/cloud-full-training-run.md) | AutoDL 4090 全量训练（四阶段）：VQ-VAE EMA 显存泄漏修复、GPU 利用率/过拟合瓶颈诊断、码序列近乎随机的基线分析、交付权重选择 |
 | [vqvae-round1-summary.md](reports/vqvae-round1-summary.md) | 10 Hz 首轮实验与顺序排查小结：证据强弱、训练规模前提校正及下一步验证 |
+| [model-architecture-capacity-review.md](reports/model-architecture-capacity-review.md) | 当前架构、参数量与 27.64 小时训练数据的容量证据边界 |
 | [vqvae-10hz-round1.md](reports/vqvae-10hz-round1.md) | 五组阶段 1、B0/R1 阶段 2 结果复核、过拟合与补零边界问题及后续建议 |
 | [vqvae-controls-round1.md](reports/vqvae-controls-round1.md) | 冻结权重对照：位置编码长度敏感性、音频掩码、教师强制历史依赖与时间坐标 |
 | [temporal-architecture-investigation.md](reports/temporal-architecture-investigation.md) | 位置干预原始结果复算、固定窗口反证、时间坐标与局部对齐设计边界 |

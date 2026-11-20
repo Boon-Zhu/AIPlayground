@@ -1,0 +1,11 @@
+source: data/film_expansion/烈日灼心.mp4
+output_dir: outputs/subtitle_full_probe/lierizhuoxin_20261015
+roi: [0.12, 0.80, 0.88, 0.96]
+fixed_interval: 0.5
+ocr_limit_side_len: 960
+ocr_threads: 2
+event_match_ratio: 0.85
+event_gap: 2.1
+save_crops: true
+jpeg_quality: 85
+progress_interval: 30.0

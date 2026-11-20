@@ -1,0 +1,13 @@
+defaults:
+  - film_expansion
+  - default@pipeline
+  - _self_
+output_dir: outputs/film_script_llm_probe/lierizhuoxin_20261015
+script: data/context/cs2_video/transcripts/烈日灼心.txt
+ocr_root: outputs/film_expansion/ocr_integration_20261015/work/lierizhuoxin_ocr_integration
+clip_root: outputs/film_expansion/to_i_20261014/lierizhuoxin_pilot
+clip_id: clip_000004
+prepare_only: false
+semantic_max_tokens: 2048
+semantic_scene_count: 3
+semantic_prompt_version: film-script-match-probe-v2

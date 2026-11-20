@@ -205,6 +205,9 @@ scipy>=1.10
 av
 torchcodec==0.16.0
 onnxruntime>=1.20
+jieba==0.42.1
+silero-vad>=6.2,<7
+rapidocr-onnxruntime==1.4.4
 tensorboard
 matplotlib>=3.8
 ```

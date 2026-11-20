@@ -1,6 +1,6 @@
 # 影片数据扩容方向讨论
 
-状态：宏观方向讨论已完成，已形成[宏观方案](../plans/film-expansion-plan.md)；具体实现计划尚待讨论。本文件保留已确认原则。
+状态：宏观方向讨论已完成，已形成[宏观方案](../../plans/film-expansion-plan.md)与[实现计划](../../plans/film-expansion-implementation-plan.md)；首批实现未通过验收，暂停整片试跑与批量生产。本文件保留已确认原则。
 
 ## 范围
 
