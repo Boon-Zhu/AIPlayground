@@ -1,0 +1,43 @@
+# 隔离曲线优化；不改变正式训练 loss 或眨眼 v3 冻结候选。
+supervision_transfer:
+  output_dir: outputs/supervision_transfer_20261111
+  source_chain: outputs/truth_motion_statistics_review_20261025/source_chain.json
+  video_status: outputs/truth_motion_statistics_review_20261025/video_status.json
+  ordinary_config: configs/training/loss_round1.yaml
+  v3_config: configs/training/blink_candidate_v3.yaml
+  calibration: outputs/loss_round1_20261107/calibration.json
+  real_clips_per_source: 3
+  excluded_channels: [_neutral, eyeBlinkLeft, eyeBlinkRight]
+  methods: [ordinary, ordinary_dense, v3_ordinary, v3_dense, v3_event_oracle]
+  perturbations: [exact, missing, low_amplitude, shifted, incomplete, extra, noisy]
+  learning_rates: [0.003, 0.01, 0.03]
+  primary_learning_rate: 0.01
+  checkpoints: [120, 600]
+  tail_learning_rate_factor: 0.01
+  seed: 42
+  threads: 1
+  shift_frames: 3
+  low_amplitude_factor: 0.25
+  incomplete_start_fraction: 0.5
+  extra_center_fraction: 0.8
+  extra_width_fraction: 0.12
+  extra_amplitude: 0.3
+  noise_amplitude: 0.03
+  metric_spans: [1, 8, 32]
+  metric_amplitude_floor: 0.02
+  comparison_tolerance: 0.0000000001
+  oracle_tolerance: 0.00000000001
+  synthetic:
+    frames: 180
+    baseline: 0.1
+    amplitude: 0.6
+    margin: 2
+    # 已知支持是实验构造信息，不是其他通道事件检测器。
+    cases:
+      short: {knots: [[0, 0], [30, 0], [36, 1], [42, 0], [179, 0]], supports: [[28, 45]]}
+      sustained: {knots: [[0, 0], [20, 0], [40, 1], [130, 1], [150, 0], [179, 0]], supports: [[18, 153]]}
+      slow: {knots: [[0, 0], [15, 0], [90, 1], [165, 0], [179, 0]], supports: [[13, 168]]}
+      repeated: {knots: [[0, 0], [20, 0], [28, 1], [36, 0], [65, 0], [73, 1], [81, 0], [110, 0], [118, 1], [126, 0], [179, 0]], supports: [[18, 39], [63, 84], [108, 129]]}
+      unequal_duration: {knots: [[0, 0], [20, 0], [26, 1], [32, 0], [60, 0], [80, 1], [130, 1], [150, 0], [179, 0]], supports: [[18, 35], [58, 153]]}
+      overlapping: {knots: [[0, 0], [25, 0], [45, 1], [65, 0.4], [85, 1], [105, 0], [179, 0]], supports: [[23, 108]]}
+      static: {knots: [[0, 0], [179, 0]], supports: []}

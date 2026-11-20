@@ -107,6 +107,8 @@ class ClipInfo:
     dialogue_context: str  # 对话上下文（来自 context.json）
     character_overview: str  # 角色概述 JSON 字符串（来自 context.json）
     audio_path: Path | None = None  # 可选 audio.wav（ADR-0006，E-9）
+    transcript_path: Path | None = None
+    context_path: Path | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -500,6 +502,8 @@ class ClipPreprocessor:
                     dialogue_context=dialogue_context,
                     character_overview=character_overview,
                     audio_path=audio_path if audio_path.is_file() else None,
+                    transcript_path=transcript_path,
+                    context_path=context_path if context_path.is_file() else None,
                 )
             )
 
@@ -748,14 +752,57 @@ class ClipPreprocessor:
             {emotion, traits, context} 摘要结果。
         """
         from src.data.text_summarize import build_summarizer
+        from src.data.text_provenance import (
+            summary_is_current,
+            summary_provenance_payload,
+            summary_source_fingerprint,
+            write_json_atomic,
+        )
 
-        # B2-13: 跳过已存在
         summary_out = output_dir / clip.clip_id / f"{clip.clip_id}_summary.json"
-        if summary_out.is_file() and not force:
-            logger.info(f"文本摘要已存在，跳过: {summary_out}")
-            return json.loads(summary_out.read_text(encoding="utf-8"))
-
+        provenance_out = (
+            output_dir / clip.clip_id / f"{clip.clip_id}_summary_provenance.json"
+        )
         summarize_cfg = self._get_pipeline_cfg().text_summarize
+        provenance_enabled = bool(summarize_cfg.get("provenance_enabled", False))
+        source_fingerprint: str | None = None
+        source_files: dict[str, Path] = {}
+        if provenance_enabled:
+            summarize_payload = cast(
+                dict[str, Any],
+                OmegaConf.to_container(summarize_cfg, resolve=True),
+            )
+            source_files = {
+                label: path
+                for label, path in (
+                    ("transcript", clip.transcript_path),
+                    ("context", clip.context_path),
+                )
+                if path is not None
+            }
+            source_fingerprint = summary_source_fingerprint(
+                current_line=clip.transcript,
+                dialogue_context=clip.dialogue_context,
+                character_overview=clip.character_overview,
+                summarizer_config=summarize_payload,
+                source_files=source_files,
+            )
+
+        # B2-13: 未启用版本闭环时保持既有跳过语义；启用后只复用仍匹配的摘要。
+        if summary_out.is_file() and not force:
+            if not provenance_enabled:
+                logger.info(f"文本摘要已存在，跳过: {summary_out}")
+                return json.loads(summary_out.read_text(encoding="utf-8"))
+            assert source_fingerprint is not None
+            if summary_is_current(
+                summary_path=summary_out,
+                provenance_path=provenance_out,
+                expected_source_fingerprint=source_fingerprint,
+            ):
+                logger.info(f"文本摘要及来源版本仍有效，跳过: {summary_out}")
+                return json.loads(summary_out.read_text(encoding="utf-8"))
+            logger.warning(f"文本摘要来源或派生版本已失效，将重建: {summary_out}")
+
         summary_mode = str(summarize_cfg.get("summary_mode", "llm"))
 
         # 限速仅对真实 LLM 调用生效（deterministic 模式无 API 调用）
@@ -778,10 +825,17 @@ class ClipPreprocessor:
 
         # 保存
         summary_out.parent.mkdir(parents=True, exist_ok=True)
-        summary_out.write_text(
-            json.dumps(result, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
+        summary_bytes = json.dumps(result, ensure_ascii=False, indent=2).encode("utf-8")
+        summary_out.write_bytes(summary_bytes)
+        if provenance_enabled:
+            assert source_fingerprint is not None
+            provenance = summary_provenance_payload(
+                summary=result,
+                source_fingerprint=source_fingerprint,
+                summary_bytes=summary_bytes,
+                source_files=source_files,
+            )
+            write_json_atomic(provenance_out, provenance)
 
         return result
 
@@ -835,6 +889,82 @@ class ClipPreprocessor:
             encoding="utf-8",
         )
         logger.info(f"处理报告已保存: {report_path}")
+
+    def _write_refresh_report(
+        self, output_dir: Path, reports: list[dict[str, Any]]
+    ) -> None:
+        """写入已完成片段的派生文本刷新审计。"""
+        if not reports:
+            return
+        report_path = output_dir / "context_version_refresh.json"
+        report_path.write_text(
+            json.dumps(
+                {
+                    "total": len(reports),
+                    "succeeded": sum(
+                        1 for report in reports if report.get("status") == "ok"
+                    ),
+                    "failed": sum(
+                        1 for report in reports if report.get("status") == "error"
+                    ),
+                    "clips": reports,
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        logger.info(f"Context 派生版本刷新报告已保存: {report_path}")
+
+    def _refresh_completed_summaries(
+        self, clips: list[ClipInfo], output_dir: Path
+    ) -> list[dict[str, Any]]:
+        """对已完成音视频片段复核摘要来源版本；只重建失效派生文本。"""
+        reports: list[dict[str, Any]] = []
+        for clip in clips:
+            summary_path = output_dir / clip.clip_id / f"{clip.clip_id}_summary.json"
+            provenance_path = (
+                output_dir / clip.clip_id / f"{clip.clip_id}_summary_provenance.json"
+            )
+            before = (
+                summary_path.read_bytes() if summary_path.is_file() else None,
+                provenance_path.read_bytes() if provenance_path.is_file() else None,
+            )
+            try:
+                self._call_summarize(clip, output_dir, force=False)
+            except Exception as exc:
+                logger.exception(f"{clip.clip_id}: Context 派生版本刷新失败")
+                reports.append(
+                    {
+                        "clip_id": clip.clip_id,
+                        "status": "error",
+                        "step": "summary",
+                        "category": LLM_FAILURE_CATEGORY,
+                        "error": f"Context 派生版本刷新失败: {exc}",
+                    }
+                )
+                continue
+            after = (
+                summary_path.read_bytes() if summary_path.is_file() else None,
+                provenance_path.read_bytes() if provenance_path.is_file() else None,
+            )
+            if after == before:
+                continue
+            provenance = (
+                json.loads(provenance_path.read_text(encoding="utf-8"))
+                if provenance_path.is_file()
+                else {}
+            )
+            reports.append(
+                {
+                    "clip_id": clip.clip_id,
+                    "status": "ok",
+                    "steps": {"summary": str(summary_path)},
+                    "summary_refreshed": True,
+                    "derived_version": provenance.get("derived_version"),
+                }
+            )
+        return reports
 
     def _write_failures(
         self,
@@ -891,10 +1021,18 @@ class ClipPreprocessor:
         # 断点续跑
         completed = self._checkpoint_load(out_dir)
         pending = [c for c in clips if c.clip_id not in completed]
+        completed_clips = [c for c in clips if c.clip_id in completed]
+        refresh_reports = self._refresh_completed_summaries(completed_clips, out_dir)
 
         if not pending:
-            logger.info("所有片段已完成，无需处理")
-            return []
+            self._write_refresh_report(out_dir, refresh_reports)
+            if refresh_reports:
+                logger.info(
+                    f"所有片段已完成；刷新 {len(refresh_reports)} 个派生文本版本"
+                )
+            else:
+                logger.info("所有片段已完成，无需处理")
+            return refresh_reports
 
         logger.info(f"待处理: {len(pending)}/{len(clips)} 个片段")
 
@@ -1011,12 +1149,13 @@ class ClipPreprocessor:
         # 统一写入报告
         self._write_report(out_dir, phase1_reports)
         self._write_failures(out_dir, av_failures, llm_failures)
+        self._write_refresh_report(out_dir, refresh_reports)
 
         succeeded = sum(1 for r in phase1_reports if r.get("status") == "ok")
         failed = len(phase1_reports) - succeeded
         logger.info(f"处理完成: {succeeded} 成功, {failed} 失败")
 
-        return phase1_reports
+        return [*phase1_reports, *refresh_reports]
 
 
 # ---------------------------------------------------------------------------

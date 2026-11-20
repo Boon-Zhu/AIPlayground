@@ -21,8 +21,8 @@ from omegaconf import DictConfig, OmegaConf
 from torch.utils.data import DataLoader, Dataset
 from torch.utils.tensorboard import SummaryWriter
 
+from src.blendshape import BLENDSHAPE_NAMES
 from src.data.dataset import BlendshapeDataset
-from src.inference.visualize import BLENDSHAPE_NAMES
 from src.models.vq_vae import VQVAE
 from src.training.losses import vqvae_loss
 from src.training.metrics import compute_blendshape_metrics
@@ -37,6 +37,7 @@ logger = logging.getLogger(__name__)
 MOUTH_CHANNELS = [
     i for i, name in enumerate(BLENDSHAPE_NAMES) if name.startswith(("mouth", "jaw"))
 ]
+MOUTH_CHANNEL_NAMES = tuple(BLENDSHAPE_NAMES[index] for index in MOUTH_CHANNELS)
 
 
 def load_experiment_splits(path: Path) -> dict[str, list[str]]:
@@ -164,6 +165,7 @@ def _evaluate(
                 out["reconstructed"][:, :, MOUTH_CHANNELS],
                 x[:, :, MOUTH_CHANNELS],
                 valid,
+                channel_names=MOUTH_CHANNEL_NAMES,
             )
             metrics.update({f"mouth_{k}": v for k, v in mouth.items()})
             losses = vqvae_loss(out, x, cfg.training.loss_weights, valid_frames=valid)

@@ -15,7 +15,7 @@ docs/
 └── archive/           # 已被取代的历史草稿
 ```
 
-领域术语表在仓库根目录 [CONTEXT.md](../CONTEXT.md)，是命名唯一权威来源。
+领域术语表在仓库根目录 [GLOSSARY.md](../GLOSSARY.md)，是命名唯一权威来源。
 
 ## 按任务查找
 
@@ -24,8 +24,18 @@ docs/
 | 了解项目需求与整体架构 | [architecture/ModelConstruction.md](architecture/ModelConstruction.md) |
 | 查架构选型理由 | [architecture/ADR.md](architecture/ADR.md) |
 | 写代码前查规范 | [standards/CodeStandards.md](standards/CodeStandards.md) |
-| 确认领域术语 | [CONTEXT.md](../CONTEXT.md) |
+| 确认领域术语 | [GLOSSARY.md](../GLOSSARY.md) |
 | 修改 VQ-VAE | [plans/vq-vae-plan.md](plans/vq-vae-plan.md) |
+| 讨论表情生成 loss、口型与眨眼监督设计 | [plans/loss-design-discussion.md](plans/loss-design-discussion.md) |
+| 查眨眼 v2 候选公式、尺度与验证契约 | [plans/blink-candidate-v2-design.md](plans/blink-candidate-v2-design.md)、[独立核对](reports/blink-candidate-v2-review.md)、[统一验收：不可采用](reports/blink-candidate-v2-validation.md) |
+| 查原时间眨眼 v3 对照候选 | [plans/blink-candidate-v3-design.md](plans/blink-candidate-v3-design.md)、[独立核对](reports/blink-candidate-v3-review.md)、[统一验收与曲线对照](reports/blink-candidate-v3-validation.md) |
+| 查保留事件项、一般位置改为全可靠帧的眨眼 v4 | [旧 hard 验收](reports/blink-candidate-v4-validation.md)（历史不可采用）；[方案 B 全量重新优化验收](reports/blink-candidate-v4-penalty-b-validation.md)、[独立审查](reports/blink-candidate-v4-penalty-b-review.md)（25例合成候选可采用；未接阶段2） |
+| 讨论眨眼 penalty 的微扰稳定性与新评价语义 | [逐项决议](reports/blink-penalty-algorithm-options.md)、[方案 B 规格](plans/blink-penalty-b-design.md)、[独立审查](reports/blink-penalty-b-review.md)、[首次冻结实验](reports/blink-penalty-b-validation.md)（已实施；暂定项待实验后复核） |
+| 复用历史眨眼语义，核对方案 B 剩余问题 | [历史语义复用与问题映射](reports/blink-penalty-semantics-reconciliation.md)（R1 暂不新增次数训练约束；R2 整个事件时长暂定转实验，容差候选未标定） |
+| 比较眨眼 v3 原时间核与一般监督在其他通道的优化 | [实验协议](plans/supervision-transfer-experiment.md)、[49 通道曲线对照与推广边界](reports/supervision-transfer-comparison.md) |
+| 查阶段 2 动作/眨眼/CE 接入及准入边界 | [Ticket 13/14 接入验证](reports/stage2-supervision-integration-validation.md)（309 项 CPU fixture 回归通过；15/16 未执行） |
+| 查当前阶段 1 全帧原时间监督与新训练入口 | [已接入实现、证据边界与历史复现](reports/dense-original-time-integration.md) |
+| 审阅表情生成 loss 语义规格与待标定边界 | [plans/loss-design-spec.md](plans/loss-design-spec.md) |
 | 修改数据管线（MediaPipe / preprocess） | [plans/mediapipe-plan.md](plans/mediapipe-plan.md)、[plans/preprocess-plan.md](plans/preprocess-plan.md) |
 | 修改 video_splitter | [plans/video-splitter-plan.md](plans/video-splitter-plan.md) |
 | 跑 preprocess 生产批次 | [plans/preprocess-production-run-plan.md](plans/preprocess-production-run-plan.md) |
@@ -43,6 +53,20 @@ docs/
 | 查 VQ-VAE 首轮实验结论与后续验证重点 | [reports/vqvae-round1-summary.md](reports/vqvae-round1-summary.md) |
 | 查 VQ-VAE 10 Hz 首轮实验定义与运行情况 | [plans/vqvae-10hz-experiment-plan.md](plans/vqvae-10hz-experiment-plan.md)、[reports/vqvae-10hz-round1.md](reports/vqvae-10hz-round1.md) |
 | 查 B0/R1 位置编码、音频掩码与真值历史依赖对照 | [reports/vqvae-controls-round1.md](reports/vqvae-controls-round1.md) |
+| 查时间坐标、码块位置与局部对齐的架构调查 | [reports/temporal-architecture-investigation.md](reports/temporal-architecture-investigation.md) |
+| 查 CE、码本向量监督与末端解码的证据复核 | [reports/target-supervision-investigation.md](reports/target-supervision-investigation.md) |
+| 查冻结主模型同历史三分支解码的实测与复核 | [reports/main-model-decoding-investigation.md](reports/main-model-decoding-investigation.md)、[独立复核](reports/main-model-decoding-review.md) |
+| 查固定历史的音频收益与真值前缀续写退化 | [reports/audio-history-investigation.md](reports/audio-history-investigation.md)、[复核记录](reports/audio-history-review.md) |
+| 查单个历史离散码错误的持续影响与反馈累积 | [reports/history-perturbation-investigation.md](reports/history-perturbation-investigation.md)、[独立复核](reports/history-perturbation-review.md) |
+| 查训练片段是否同样自主生成退化 | [reports/train-val-history-investigation.md](reports/train-val-history-investigation.md)、[独立复核](reports/train-val-history-review.md) |
+| 查自回归实现契约与验证 batch 聚合缺陷 | [reports/autoregressive-contract-investigation.md](reports/autoregressive-contract-investigation.md)、[独立复核](reports/autoregressive-contract-review.md) |
+| 查 Q2 自身预测历史训练的相关团队研究 | [reports/self-history-training-research.md](reports/self-history-training-research.md)（文献调研完成；Q2 候选方向已确认，具体方法与训练对照待验证；未批准或启动实验） |
+| 查固定验收片段 52 维真值 Blendshape 的幅度与时间尺度 | [reports/truth-motion-statistics-investigation.md](reports/truth-motion-statistics-investigation.md) |
+| 查真实训练片段能否支持简单眨眼／恢复阈值 | [reports/blink-threshold-investigation.md](reports/blink-threshold-investigation.md) |
+| 查验证聚合修复、BERT 懒加载与 resume 生命周期复核 | [验证聚合修复](reports/validation-aggregation-fix.md)、[生命周期调查](reports/text-encoder-lifecycle-investigation.md)、[独立复核](reports/aggregation-fix-and-lifecycle-review.md) |
+| 查 BERT train/eval 生命周期修复与固定候选 loss/物理排序复核 | [BERT 修复](reports/text-encoder-lifecycle-fix.md)、[loss 排序](reports/loss-ranking-investigation.md)、[独立复核](reports/bert-fix-and-loss-ranking-review.md) |
+| 判断扩容后二次训练的入口与对照条件 | [reports/training-expansion-readiness.md](reports/training-expansion-readiness.md) |
+| 查冻结 VQ-VAE 表示上限、可训练参数量与窗口重复率 | [reports/architecture-capacity-investigation.md](reports/architecture-capacity-investigation.md) |
 | 查历史基线、训练拐点、编码窗口及媒体契约顺序排查 | [reports/vqvae-investigation-round1.md](reports/vqvae-investigation-round1.md) |
 | 比较相同条件下连续 Blendshape 与离散码的可预测性 | [reports/vqvae-predictability-round1.md](reports/vqvae-predictability-round1.md) |
 | 查音频投影/上下文、容量正则与文本摘要覆盖的后续对照 | [reports/vqvae-audio-context-round1.md](reports/vqvae-audio-context-round1.md) |
@@ -92,6 +116,9 @@ docs/
 | [fusion-model-plan.md](plans/fusion-model-plan.md) | 第三批后半：Fusion Transformer + 主模型 | ✅ 完成 |
 | [multimodal-dataset-plan.md](plans/multimodal-dataset-plan.md) | 第三批收尾：多模态 Dataset | ✅ 完成 |
 | [training-scripts-plan.md](plans/training-scripts-plan.md) | 第四批：训练脚本 | ✅ 完成 |
+| [loss-design-discussion.md](plans/loss-design-discussion.md) | 表情生成 loss 的口型约束、眨眼事件匹配与未决问题 | 讨论中；未实施、未实验 |
+| [loss-design-spec.md](plans/loss-design-spec.md) | 两阶段 loss 的语义、验收边界与暂定参数清单 | 本地语义规格；未实现；参数待标定 |
+| [blink-penalty-b-design.md](plans/blink-penalty-b-design.md) | 方案 B 固定 GT 连续质量、独立结构与计数／时长验证 | 隔离实现与首次验证完成；Q5.3／R2 暂定，不改训练目标 |
 | [inference-api-plan.md](plans/inference-api-plan.md) | 第五批：推理 API + 后处理（库 / CLI / 常驻服务、Savitzky-Golay、可视化） | ✅ 完成（2026-10-05） |
 | [inference-visualization-plan.md](plans/inference-visualization-plan.md) | 第六批：推理验收可视化（分层抽样、指标阶梯、复核视频内核） | ✅ 完成（2026-10-08） |
 | [ch-sims-import-plan.md](plans/ch-sims-import-plan.md) | CH-SIMS v2 导入 | ✅ 完成 |
@@ -102,6 +129,10 @@ docs/
 
 | 文档 | 内容 |
 |------|------|
+| [blink-penalty-b-validation.md](reports/blink-penalty-b-validation.md) | 方案 B 实现、25 例重评、16 项反例检查、时长敏感性与 4 条逐步轨迹；暂定方案仍待复核 |
+| [blink-penalty-b-review.md](reports/blink-penalty-b-review.md) | 固定域、证据缺口、联合平移与数值契约的独立审查及冻结后结果核对 |
+| [blink-candidate-v4-penalty-b-validation.md](reports/blink-candidate-v4-penalty-b-validation.md) | ticket 12 全部25例重新优化，沿 v4 监督按 B 验收；仅合成候选可采用，预测复现旧结果 |
+| [blink-candidate-v4-penalty-b-review.md](reports/blink-candidate-v4-penalty-b-review.md) | 新验收的独立反例检查、3025状态审计、50端点评价重算及候选边界 |
 | [film-expansion/](reports/film-expansion/README.md) | 影片扩容系列（17 篇）：方向与实现、验收缺陷、OCR/ASR 探针、LLM 试跑、切片修复及人脸求证 |
 | [datasets-survey.md](reports/datasets-survey.md) | v0.1 训练数据候选调研与建议组合 |
 | [real-data-training-eval.md](reports/real-data-training-eval.md) | data/raw 全量盘点与训练就绪度评估 |
@@ -111,6 +142,29 @@ docs/
 | [model-architecture-capacity-review.md](reports/model-architecture-capacity-review.md) | 当前架构、参数量与 27.64 小时训练数据的容量证据边界 |
 | [vqvae-10hz-round1.md](reports/vqvae-10hz-round1.md) | 五组阶段 1、B0/R1 阶段 2 结果复核、过拟合与补零边界问题及后续建议 |
 | [vqvae-controls-round1.md](reports/vqvae-controls-round1.md) | 冻结权重对照：位置编码长度敏感性、音频掩码、教师强制历史依赖与时间坐标 |
+| [temporal-architecture-investigation.md](reports/temporal-architecture-investigation.md) | 位置干预原始结果复算、固定窗口反证、时间坐标与局部对齐设计边界 |
+| [target-supervision-investigation.md](reports/target-supervision-investigation.md) | 同 CE 三分支反证、连续向量收益边界、实际梯度与 CodeTalker 监督接口对照 |
+| [main-model-decoding-investigation.md](reports/main-model-decoding-investigation.md) | 冻结 B0/R1 主模型，同历史三分支末端解码的 45/41 段实测与动态边界 |
+| [main-model-decoding-review.md](reports/main-model-decoding-review.md) | 主模型解码实验的独立实现审查、指标复算与轨迹对账 |
+| [audio-history-investigation.md](reports/audio-history-investigation.md) | 冻结主模型的音频错配与真值前缀续写：条件收益、历史退化及证据边界 |
+| [audio-history-review.md](reports/audio-history-review.md) | 音频与历史诊断的设计/实现独立审查及最终产物核算 |
+| [history-perturbation-investigation.md](reports/history-perturbation-investigation.md) | 冻结主模型单个历史离散码替换：真值反馈与自主反馈的配对诊断 |
+| [history-perturbation-review.md](reports/history-perturbation-review.md) | 单个历史离散码替换的独立设计、实现与产物复核 |
+| [train-val-history-investigation.md](reports/train-val-history-investigation.md) | 冻结主模型在来源及长度匹配的训练/验证片段上的教师强制与自主生成对照 |
+| [train-val-history-review.md](reports/train-val-history-review.md) | 训练/验证历史对照的独立设计、实现与产物复核 |
+| [self-history-training-research.md](reports/self-history-training-research.md) | Q2 自身预测历史训练的团队文献调研与候选边界；方向已决，具体方法与训练对照待验证 |
+| [truth-motion-statistics-investigation.md](reports/truth-motion-statistics-investigation.md) | 固定验收片段 45 片的 52 维真值幅度、时间尺度、眼部/其他组及来源差异；不设定 loss 数值 |
+| [blink-threshold-investigation.md](reports/blink-threshold-investigation.md) | 21,352 个零缺失训练片段的眼部系数分布与时序阈值敏感性；未找到可直接采用的统一阈值 |
+| [autoregressive-contract-investigation.md](reports/autoregressive-contract-investigation.md) | 自回归契约差分、验证聚合反例与扩容对照的影响边界 |
+| [autoregressive-contract-review.md](reports/autoregressive-contract-review.md) | 自回归及验证聚合排查的独立实现与证据复核 |
+| [validation-aggregation-fix.md](reports/validation-aggregation-fix.md) | 阶段 2 验证全局有效位置聚合修复、独立分母回归、resume 与阶段 1 风险边界 |
+| [text-encoder-lifecycle-investigation.md](reports/text-encoder-lifecycle-investigation.md) | 冻结 BERT 懒加载、首轮 eval、后续 train、resume 与 checkpoint 权重遗漏调查 |
+| [aggregation-fix-and-lifecycle-review.md](reports/aggregation-fix-and-lifecycle-review.md) | 验证全局聚合修复、混合长度 oracle 与 BERT train/eval/resume 生命周期复核 |
+| [text-encoder-lifecycle-fix.md](reports/text-encoder-lifecycle-fix.md) | BERT 懒加载后同步父模型 train/eval 模式、真实本地 loader 与 resume 回归 |
+| [loss-ranking-investigation.md](reports/loss-ranking-investigation.md) | 固定 TF/free logits 的 CE+STE velocity、全 52/口部物理指标与候选排序 |
+| [bert-fix-and-loss-ranking-review.md](reports/bert-fix-and-loss-ranking-review.md) | BERT 修复与 loss 候选排序的独立回归、复算、边界及最终放行复核 |
+| [training-expansion-readiness.md](reports/training-expansion-readiness.md) | feature/training 扩容交付到训练入口的消费链审查与受控重训建议 |
+| [architecture-capacity-investigation.md](reports/architecture-capacity-investigation.md) | 冻结 VQ-VAE 动态上限、主模型可训练参数量、窗口重叠与验证分布审计 |
 | [vqvae-investigation-round1.md](reports/vqvae-investigation-round1.md) | 高与中高优先级排查：历史基线与线性探针、拐点与条件过拟合、窗口/精度、媒体契约与提取复跑 |
 | [vqvae-predictability-round1.md](reports/vqvae-predictability-round1.md) | 72 个配对预测器：原始/重建 Blendshape 与离散码、动态泛化、条件错配和片段区间 |
 | [vqvae-audio-context-round1.md](reports/vqvae-audio-context-round1.md) | 投影前后与时间上下文对照、容量正则控制、有限动态收益及文本摘要/人物划分审计 |

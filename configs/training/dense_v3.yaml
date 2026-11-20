@@ -1,0 +1,25 @@
+# 新 Stage 1 默认仍使用 data/default 的合成数据，不自动启动真实数据实验。
+defaults:
+  - default
+  - _self_
+checkpoint_dir: checkpoints/dense_v3
+output_dir: outputs/dense_v3
+resume: null
+loss_weights:
+  l1: 0.0
+  velocity: 0.0
+  anchors: 0.0
+  multi_span_change: 0.0
+  commitment: 0.25
+position_supervision:
+  objective: dense_original_time_v3
+change_supervision:
+  objective: dense_original_time_v3
+  penalty: epsilon_squared
+dense_original_time:
+  objective: dense_original_time_v3
+  residual_epsilon: 0.0000001
+  amplitude_scale: 1.0
+  position_weight: 1.0
+  change_weight: 0.25
+data_scope: null

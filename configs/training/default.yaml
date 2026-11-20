@@ -36,7 +36,37 @@ lr_scheduler:
 loss_weights:
   l1: 1.0
   velocity: 10.0
+  anchors: null  # 有限锚点位置项；未标定
+  multi_span_change: null  # 票 05 新目标权重；正式消费前须显式标定并冻结
   commitment: 0.25
+
+# 有限锚点仅可消费显式冻结的实验参数；默认保留旧位置基线。
+position_supervision:
+  objective: dense_l1
+  frozen: false
+  grid_spacing: null
+  max_per_channel: null
+  prominence: null
+  min_separation: null
+  channel_weights: null
+
+# 阶段 1 动态目标互斥选择。默认保留旧相邻 velocity；启用多跨度时，
+# change_spans 从 training.loss_calibration.spans 读取，span_weights 必须逐项给出。
+change_supervision:
+  objective: adjacent_velocity  # adjacent_velocity | multi_span_directional_change
+  penalty: l1                   # l1 | huber
+  span_weights: {}              # 仅多跨度模式使用；null/空值不提供生产参数
+  huber_delta: null             # 仅 Huber 对照使用
+
+# 阶段 1 训练尺度标定资产消费（loss-design 04）。默认关闭；只有显式冻结的
+# 资产、split、跨度和分位数才能进入训练。
+loss_calibration:
+  enabled: false
+  asset_path: null
+  splits_file: null
+  spans: []
+  quantile: 0.95
+  allow_partial_evidence: false
 
 # 阶段 2：Transformer 训练（第四批新增，T-6 默认沿用阶段 1 值）
 transformer:
@@ -58,6 +88,18 @@ transformer:
   softmax_temperature: 1.0
   vqvae_checkpoint: models/vqvae.pt
   splits_file: null         # JSON {"train": [...], "val": [...], "test": [...]}
+  context_gate:
+    enabled: true
+    manifest: null           # scripts/freeze_context_admission.py 产出的冻结清单
   build_test_dataset: true  # 对照筛选阶段可关闭，避免预读测试集；默认行为不变
   generate_smoke_interval: 5  # 自回归冒烟频率（epoch，T-3）
   generate_smoke_samples: 8   # 自回归冒烟验证集样本数（取前 N 个，T-3）
+
+# 活动范围使用 04 资产的独立统计与下限；所有数值等待标定冻结。
+activity_supervision:
+  enabled: false
+  quantile: null
+  alpha: null
+  beta: null
+  state_weights: null
+  group_weights: null

@@ -1,0 +1,19 @@
+defaults:
+  - vqvae_round1
+  - _self_
+
+main_model_decoding:
+  groups: [B0, R1]
+  root: outputs/main_model_decoding_round1
+  per_source: 15
+  reference_root: outputs/vqvae_controls_round1
+  evaluation_root: outputs/vqvae_round1
+  features_root: outputs/vqvae_audio_context_round1
+  admission_root: outputs/vqvae_admission_scope_round1
+  codes_root: data/vqvae_round1_codes
+  weights_root: checkpoints/vqvae_round1
+  temperature: 1.0
+  atol: 0.0001
+  rtol: 0.0001
+  correlation_std_floor: 0.00000001
+  original_duration_boundaries_seconds: [3.0, 10.0]

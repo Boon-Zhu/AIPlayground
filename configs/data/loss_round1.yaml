@@ -1,0 +1,11 @@
+defaults:
+  - default
+  - _self_
+synthetic:
+  enabled: false
+missing_evidence:
+  enabled: true
+  unknown_policy: fail
+  interpolated_endpoint_weight: 0.25
+  pair_weight_floor: 0.25
+  long_gap_frames: 6

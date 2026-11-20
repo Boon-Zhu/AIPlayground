@@ -12,14 +12,24 @@ import numpy as np
 import pytest
 import torch
 
+from src.blendshape import BLENDSHAPE_NAMES
+from src.data.blink_references import (
+    BlinkDetectionSettings,
+    BlinkReferenceConsumerSettings,
+    build_blink_source_reference,
+    write_blink_source_reference,
+)
 from src.data.dataset import (
     BlendshapeDataset,
+    BlendshapeSample,
     MultimodalSample,
     MultimodalDataset,
     SyntheticBlendshapeDataset,
     SyntheticMultimodalDataset,
+    blendshape_collate,
     multimodal_collate,
 )
+from src.data.missing_evidence import EvidenceStatus, write_blendshape_evidence
 
 
 def _make_clip(
@@ -208,6 +218,57 @@ class TestWindowSlicing:
         assert win.shape == (150, 1280)
         assert torch.equal(win[100:], torch.zeros(50, 1280))
 
+    def test_real_dataset_consumes_source_blink_reference(self, tmp_path: Path) -> None:
+        """完整源片段参照经 Dataset 映射到窗口并由 collate 保留。"""
+        clip_id = "clip_blink"
+        clip_dir = _make_clip(tmp_path, clip_id, 90)
+        blend_path = clip_dir / f"{clip_id}_blendshape.npy"
+        sequence = np.zeros((90, 52), dtype=np.float32)
+        right = BLENDSHAPE_NAMES.index("eyeBlinkRight")
+        sequence[50, right] = 0.9
+        np.save(blend_path, sequence)
+        statuses = [EvidenceStatus.RELIABLE] * 90
+        write_blendshape_evidence(
+            blend_path,
+            statuses=statuses,
+            reasons=["ok"] * 90,
+            metadata={"fixture": "TEST ONLY dataset-blink-v1"},
+        )
+        source = build_blink_source_reference(
+            clip_id=clip_id,
+            sequence=sequence,
+            evidence_statuses=statuses,
+            fps=30,
+            settings=BlinkDetectionSettings(
+                close_threshold=0.8,
+                pair_tolerance_frames=1,
+                plateau_atol=1e-6,
+                source_start_known=True,
+                source_end_known=True,
+            ),
+            rule_version="TEST ONLY dataset-blink-v1",
+        )
+        write_blink_source_reference(blend_path, source)
+
+        ds = MultimodalDataset(
+            str(tmp_path),
+            [clip_id],
+            seq_len=90,
+            stride=45,
+            blink_references=BlinkReferenceConsumerSettings(required=True),
+        )
+        sample = ds[0]
+        batch = multimodal_collate([sample])
+        blink_reference = sample.get("blink_reference")
+        assert blink_reference is not None
+
+        assert blink_reference["right"]["event_ids"] == [source.events[0].event_id]
+        assert blink_reference["right"]["state"] == "complete"
+        assert blink_reference["events"][0]["event_id"] == source.events[0].event_id
+        assert blink_reference["events"][0]["representative_frame"] == 50.0
+        assert blink_reference["events"][0]["match_end_frame"] == 90.0
+        assert batch["blink_reference"] == [blink_reference]
+
 
 class TestValidation:
     def test_duplicate_clip_ids_raise(self, tmp_path: Path) -> None:
@@ -224,6 +285,18 @@ class TestValidation:
         (clip_dir / "clip_012_summary.json").unlink()
         with pytest.raises(FileNotFoundError, match="summary"):
             MultimodalDataset(str(tmp_path), ["clip_012"])
+
+    def test_required_blink_reference_sidecar_missing_fails(
+        self, tmp_path: Path
+    ) -> None:
+        """正式要求参照时，缺 sidecar 不得静默降级。"""
+        _make_clip(tmp_path, "clip_blink_missing", 90)
+        with pytest.raises(FileNotFoundError, match="眨眼参照"):
+            MultimodalDataset(
+                str(tmp_path),
+                ["clip_blink_missing"],
+                blink_references=BlinkReferenceConsumerSettings(required=True),
+            )
 
     def test_unknown_clip_id_raises(self, tmp_path: Path) -> None:
         _make_clip(tmp_path, "clip_013", 90)
@@ -264,6 +337,35 @@ class TestLRU:
 
 
 class TestCollate:
+    def test_zero_valid_frames_produce_unknown_empty_blink_references(self) -> None:
+        """两阶段保留源坐标和零有效帧，不把空窗口当作明确无事件。"""
+        multimodal = SyntheticMultimodalDataset(num_samples=1)[0]
+        multimodal["valid_frames"] = 0
+        multimodal["valid_codes"] = 0
+        multimodal["start_frame"] = 12
+        blendshape: BlendshapeSample = {
+            "blendshape": torch.zeros(90, 52),
+            "valid_frames": 0,
+            "clip_id": "empty_stage1",
+            "start_frame": 12,
+            "evidence_status": torch.zeros(90, dtype=torch.int8),
+            "direct_frame_mask": torch.zeros(90, dtype=torch.bool),
+            "change_endpoint_weights": torch.zeros(90),
+        }
+        for batch in (
+            multimodal_collate([multimodal]),
+            blendshape_collate([blendshape]),
+        ):
+            assert batch["valid_frames"].tolist() == [0]
+            reference = batch["blink_reference"][0]
+            assert reference["clip_id"] == batch["clip_id"][0]
+            assert (reference["start_frame"], reference["end_frame"]) == (12, 12)
+            assert reference["events"] == []
+            for eye in ("left", "right"):
+                assert reference[eye]["state"] == "incomplete_or_uncertain"
+                assert reference[eye]["reliable_ranges"] == []
+                assert reference[eye]["unknown_attributes"] == ["event_presence"]
+
     def test_shapes_and_memory_mask(self) -> None:
         """collate：张量 stack、文本列表、时间戳补零 + memory_mask（B3-32）。"""
         batch: list[MultimodalSample] = [

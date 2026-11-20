@@ -58,6 +58,11 @@ CLAUDE.local.md
 /outputs/
 /checkpoints/
 
+# 本地实验恢复快照与调查中间产物；保留原路径以维持代码指纹和复算入口。
+# 最终报告、ticket、实验实现及配置仍纳入版本管理范围，不忽略整个 .scratch。
+/.scratch/loss-design/stage1-runtime-20261107/
+/.scratch/loss-design/evidence/blink-threshold-20261107/
+
 # FaceIssue汇报相关素材
 FaceIssue/
 

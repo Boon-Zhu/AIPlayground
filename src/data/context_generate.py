@@ -69,7 +69,7 @@ REVIEW_QUEUE_FILENAME = "review_queue.json"
 RETRIEVAL_REPORT_FILENAME = "retrieval_report.json"
 USAGE_VERIFY_FILENAME = "usage_verify.json"
 
-# CONTEXT.md 术语：当前台词 / 对话上下文 / 角色概述
+# GLOSSARY.md 术语：当前台词 / 对话上下文 / 角色概述
 CONTEXT_FIELDS = ("current_line", "dialogue_context", "character_overview")
 
 CATEGORY_FILM_OR_TV = "film_or_tv"

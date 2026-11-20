@@ -5,7 +5,7 @@
 > 依据：A/B 对照实验（[reports/cs2-context-ab-experiment.md](../reports/cs2-context-ab-experiment.md)）+
 > [preprocess-production-run-plan.md](preprocess-production-run-plan.md) §六.5
 > 术语：本计划中的「背景上下文」= `context.json`（`current_line` + `dialogue_context` + `character_overview`），
-> 以 [CONTEXT.md](../../CONTEXT.md) 为准。
+> 以 [GLOSSARY.md](../../GLOSSARY.md) 为准。
 > **§十二 起是逐日实验日志**（含被否决路线「文本推断说话人」的全部推理、事故与教训）；
 > 本头部只保留**当前有效**的内容，历史细节一律从日志追溯。
 

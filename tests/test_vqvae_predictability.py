@@ -40,7 +40,10 @@ def test_donor_mapping_preserves_source_and_excludes_self() -> None:
 
 def test_constant_offset_does_not_appear_as_dynamic_improvement() -> None:
     truth = torch.arange(6).float()[:, None].expand(-1, 52).reshape(2, -1)
-    result = physical_metrics(truth + 1, truth, ["cncvs_a"], [2])["aggregate"]
+    prediction = truth + 1
+    prediction[:, 0] = 999
+    result = physical_metrics(prediction, truth, ["cncvs_a"], [2])["aggregate"]
+    assert result["mae"] == 1
     assert result["mouth_mae"] == 1
     assert result["mouth_centered_mse"] == pytest.approx(0)
     assert result["mouth_velocity_mae"] == pytest.approx(0)

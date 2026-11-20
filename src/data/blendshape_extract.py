@@ -32,6 +32,12 @@ from typing import TYPE_CHECKING, Any, cast
 import numpy as np
 from omegaconf import DictConfig, OmegaConf
 
+from src.data.missing_evidence import (
+    EvidenceStatus,
+    classify_detection_evidence,
+    write_blendshape_evidence,
+)
+
 if TYPE_CHECKING:
     import mediapipe as mp
 
@@ -70,7 +76,10 @@ class _LazyImageLandmarker:
         """IMAGE 模式检测；首次调用时创建底层 landmarker。"""
         if self._landmarker is None:
             self._landmarker = self._extractor._create_landmarker("IMAGE")
-        return self._landmarker.detect(image)
+        landmarker = self._landmarker
+        if landmarker is None:
+            raise RuntimeError("IMAGE landmarker 创建失败")
+        return landmarker.detect(image)
 
     def close(self) -> None:
         """关闭已创建的 landmarker；未创建时不做任何事。"""
@@ -299,6 +308,8 @@ class BlendshapeExtractor:
             )
         # 最近一次 extract() 的逐帧统计；extract_to_file 命中已存在文件时为 None。
         self._last_frame_stats: BlendshapeFrameStats | None = None
+        self._last_evidence_statuses: tuple[EvidenceStatus, ...] | None = None
+        self._last_evidence_reasons: tuple[str, ...] | None = None
 
         if self._missing_frame_strategy not in ("interpolate", "copy_last", "drop"):
             raise ValueError(
@@ -310,6 +321,16 @@ class BlendshapeExtractor:
     def last_frame_stats(self) -> BlendshapeFrameStats | None:
         """最近一次 extract() 的逐帧人脸统计（未提取或跳过时为 None）。"""
         return self._last_frame_stats
+
+    @property
+    def last_evidence_statuses(self) -> tuple[EvidenceStatus, ...] | None:
+        """最近一次 extract() 的逐帧证据状态。"""
+        return self._last_evidence_statuses
+
+    @property
+    def last_evidence_reasons(self) -> tuple[str, ...] | None:
+        """最近一次 extract() 的逐帧证据原因。"""
+        return self._last_evidence_reasons
 
     def _close_landmarker(self, landmarker: Any) -> None:
         """关闭 landmarker：按配置同步执行或提交到后台关闭线程池。"""
@@ -594,6 +615,8 @@ class BlendshapeExtractor:
         video_path = str(video_path)
         logger.info(f"开始提取 Blendshape: {video_path}")
         self._last_frame_stats = None
+        self._last_evidence_statuses = None
+        self._last_evidence_reasons = None
 
         cap, fps, total_frames = self._open_video(video_path)
         logger.info(f"视频: {total_frames} 帧, {fps:.2f} FPS")
@@ -607,6 +630,7 @@ class BlendshapeExtractor:
 
         try:
             raw: list[np.ndarray | None] = []
+            evidence_reasons: list[str] = []
             frames_with_faces = 0  # N1: 分母 = 至少检测到一张脸的帧数
             frames_with_multi_face = 0
             frames_with_no_face = 0
@@ -633,16 +657,19 @@ class BlendshapeExtractor:
 
                 if face_count == 0:
                     frames_with_no_face += 1
+                    evidence_reasons.append("no_face")
                     logger.warning(
                         f"帧 {frame_idx}: 未检测到人脸，按 {self._missing_frame_strategy} 处理"
                     )
                 elif face_count >= 2:
                     frames_with_multi_face += 1
+                    evidence_reasons.append("multi_face")
                     logger.error(
                         f"帧 {frame_idx}: 检测到 {face_count} 张人脸（G11），视为缺失帧"
                     )
                 else:
                     frames_with_faces += 1
+                    evidence_reasons.append("ok")
 
                 raw.append(blendshape)
 
@@ -668,6 +695,13 @@ class BlendshapeExtractor:
                     )
 
             result = self._fill_missing_frames(raw)
+            statuses, reasons = classify_detection_evidence(
+                [value is not None for value in raw],
+                strategy=self._missing_frame_strategy,
+                reasons=evidence_reasons,
+            )
+            self._last_evidence_statuses = statuses
+            self._last_evidence_reasons = reasons
             logger.info(
                 f"提取完成: {result.shape}, "
                 f"无脸: {frames_with_no_face}, "
@@ -713,6 +747,25 @@ class BlendshapeExtractor:
         with open(tmp_path, "wb") as f:
             np.save(f, result)
         os.replace(tmp_path, output_path)
+        if (
+            self._last_evidence_statuses is not None
+            and self._last_evidence_reasons is not None
+        ):
+            write_blendshape_evidence(
+                output_path,
+                statuses=self._last_evidence_statuses,
+                reasons=self._last_evidence_reasons,
+                metadata={
+                    "source": str(video_path),
+                    "missing_frame_strategy": self._missing_frame_strategy,
+                    "max_interpolation_gap": self._max_interpolation_gap,
+                },
+            )
+        else:
+            logger.warning(
+                "extract() 未返回逐帧证据（仅可能出现在测试替身），"
+                f"不写证据 sidecar: {output_path}"
+            )
         logger.info(f"已保存: {output_path}")
         return result
 

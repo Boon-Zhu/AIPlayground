@@ -1,0 +1,43 @@
+defaults:
+  - audio_history
+  - _self_
+
+# 冻结主模型的单个历史离散码替换诊断。
+history_perturbation:
+  groups: [B0, R1]
+  root: outputs/history_perturbation_round1
+  baseline_root: outputs/audio_history_round1
+  controls_root: outputs/vqvae_controls_round1
+  admission_root: outputs/vqvae_admission_scope_round1
+  codes_root: data/vqvae_round1_codes
+  weights_root: checkpoints/vqvae_round1
+  per_source: 15
+  prefix_codes: [5, 10]
+  scoring_codes: 10
+  window_codes: 30
+  atol: 0.0001
+  rtol: 0.0001
+  expected_counts_per_source: 15
+  expected_counts:
+    B0:
+      "5":
+        all: 43
+        admitted: 39
+        original_argmax_wrong: 37
+        admitted_original_argmax_wrong: 34
+      "10":
+        all: 37
+        admitted: 36
+        original_argmax_wrong: 31
+        admitted_original_argmax_wrong: 30
+    R1:
+      "5":
+        all: 43
+        admitted: 39
+        original_argmax_wrong: 39
+        admitted_original_argmax_wrong: 35
+      "10":
+        all: 37
+        admitted: 36
+        original_argmax_wrong: 33
+        admitted_original_argmax_wrong: 32

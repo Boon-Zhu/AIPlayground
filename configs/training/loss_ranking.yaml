@@ -1,0 +1,37 @@
+defaults:
+  - train_val_history
+  - _self_
+
+loss_ranking:
+  mode: smoke
+  groups: [B0, R1]
+  root: outputs/loss_ranking_round1
+  source_root: outputs/train_val_history_round1
+  vqvae_root: outputs/vqvae_round1
+  controls_root: outputs/vqvae_controls_round1
+  weights_root: checkpoints/vqvae_round1
+  device: cpu
+  cpu_threads: 4
+  expected_admitted: 41
+  expected_common_30: 28
+  common_valid_codes: 30
+  candidates: [original, cyclic_shift_1, cyclic_shift_3, mean_broadcast]
+  window_codes: 30
+  temperature: 1.0
+  bootstrap_replicates: 10000
+  bootstrap_seed: 20261021
+  confidence_level: 0.95
+  loss_manual_atol: 0.000001
+  velocity_physical_atol: 0.000001
+  # 旧物理分支由 CUDA 生成；本轮固定 CPU smoke 只用此宽松容差核对解码 provenance。
+  original_prediction_atol: 0.0005
+  pearson_std_floor: 0.00000001
+  smoke_sample_ids:
+    B0: cncvs_s00138_001_00082
+    R1: cncvs_s00138_001_00082
+  input_files:
+    - src/training/losses.py
+    - src/models/vq_vae.py
+    - src/training/vqvae_experiment.py
+    - scripts/audit_loss_ranking.py
+    - configs/training/loss_ranking.yaml

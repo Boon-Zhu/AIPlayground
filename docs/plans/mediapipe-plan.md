@@ -210,7 +210,7 @@ main() → None                          ← CLI (argparse)
   ```
 - **输入**：16kHz 单声道 WAV
 - **输出**：`[{text: str, start_time: float, end_time: float}, ...]`，start/end 单位为秒
-- **映射**：`ASRAligner.align()` 内部将 qwen-asr 的 `start_time`/`end_time` 映射为 CONTEXT.md 标准格式 `start`/`end`，同时保留 `score` 字段不做过滤（G12 + N7）
+- **映射**：`ASRAligner.align()` 内部将 qwen-asr 的 `start_time`/`end_time` 映射为 GLOSSARY.md 标准格式 `start`/`end`，同时保留 `score` 字段不做过滤（G12 + N7）
 
 ### 5.3 错误处理
 
@@ -269,7 +269,7 @@ class TestCLI:
 ### 6.1 模块结构
 
 ```
-LLMTextSummarizer (class)              ← G10: 加 LLM 前缀对齐 CONTEXT.md
+LLMTextSummarizer (class)              ← G10: 加 LLM 前缀对齐 GLOSSARY.md
 ├── __init__(cfg: DictConfig)          ← 存储配置，不建立 HTTP 连接
 ├── _ensure_client() → httpx.Client    ← 同步客户端（G18: 无需 asyncio）
 ├── _call_api(client, user_message) → dict  ← 带指数退避重试
@@ -517,7 +517,7 @@ python -m src.data.text_summarize --help
 | G7 | 输出文件覆盖行为 | 跳过已存在文件，提供 `--force` 覆盖（B2-13） | 三个 CLI 的 `-o` 行为 |
 | G8 | MediaPipe 帧间追踪状态污染 | 每次 `extract()` 新建 FaceLandmarker 实例，隔离帧间追踪状态 | blendshape_extract §4.1 |
 | G9 | CLI ↔ YAML 桥接 | argparse `default=None` + dict.update 三层优先级（CLI > YAML > 代码默认值） | 三个 CLI 的 argparse 定义 |
-| G10 | CONTEXT.md 命名合规 | `ASRAligner` 保留；`TextSummarizer` → `LLMTextSummarizer` | asr_align §5.1 / text_summarize §6.1 |
+| G10 | GLOSSARY.md 命名合规 | `ASRAligner` 保留；`TextSummarizer` → `LLMTextSummarizer` | asr_align §5.1 / text_summarize §6.1 |
 | G11 | 多人脸场景处理 | `max_num_faces=1`；≥2 人脸 → ERROR 日志 + 视为缺失帧；占比 >50% → `ValueError` | blendshape_extract §4.4 |
 | G12 | Qwen3 API 字段命名 | 输出 JSON 使用 `start`/`end`/`text`，映射自 qwen-asr 的 `start_time`/`end_time` | asr_align §5.2 输出格式 |
 | G13 | text_summarize 输入截断 | （已由 N3+N4 修正）改为 `MAX_INPUT_CHARS=4000` 上限校验 + 超限 `ValueError`，不做截断 | text_summarize §6.5 |

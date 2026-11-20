@@ -4,7 +4,7 @@
 > 关联：[cloud-full-training-run.md](../reports/cloud-full-training-run.md)（交付权重与质量现状）、
 > [fusion-model-plan.md](fusion-model-plan.md)（B3-20/B3-24 generate 契约）、
 > [training-scripts-plan.md](training-scripts-plan.md)（checkpoint 导出契约）、
-> [CONTEXT.md](../../CONTEXT.md)（术语权威）
+> [GLOSSARY.md](../../GLOSSARY.md)（术语权威）
 
 ## 一、目的与结论
 
@@ -37,7 +37,7 @@ CLI 与常驻 stdio 服务只是同一 schema 的薄壳。
 | I-9 | `BlendshapeGenerator.load_generator_checkpoint()`：先物化冻结编码器再 `load_state_dict(strict=True)`；VQ-VAE 保持冻结 + eval | 未物化 BERT 时会报 199 个 unexpected |
 | I-10 | 常驻服务：stdin/stdout 每行一个 JSON，日志走 stderr，串行；单条失败返回 `status=error` 且进程存活 | 无端口、无额外依赖，生命周期由调用方管理 |
 | I-11 | 批量入口 `--requests <jsonl> --output-dir <dir>`，与 serve 共用 schema | 离线跑批无需起服务 |
-| I-12 | CONTEXT.md 补录「推理 API / 推理请求 / 推理结果 / Blendshape 平滑」标准术语 | 命名唯一权威 |
+| I-12 | GLOSSARY.md 补录「推理 API / 推理请求 / 推理结果 / Blendshape 平滑」标准术语 | 命名唯一权威 |
 | I-13 | 不做：ONNX/TorchScript 导出、HTTP 服务、>30s 分块、多说话人、实时流式 | v0.1 范围控制 |
 
 ## 三、公开接口

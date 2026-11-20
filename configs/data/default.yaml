@@ -10,6 +10,22 @@ audio_feature_dim: 1280   # Whisper large-v3 特征维度（ADR 0001）
 audio_feature_fps: 50.0   # Whisper 特征帧率，与 WhisperAudioEncoder.FEATURE_FPS 一致
 max_cached_clips: 32      # Dataset 有界 LRU 缓存容量
 
+# 逐帧缺失证据（ACK-MISSING-SUPERVISION-1029）
+# sidecar 由 blendshape_extract 生成；历史缺字段规范化为 unknown。
+missing_evidence:
+  enabled: true
+  unknown_policy: "fail"       # 正式训练不得把缺失证据静默当成可靠帧
+  # 以下三项必须在真实训练消费前由证据标定并显式填写，不能由代码默认。
+  interpolated_endpoint_weight: null
+  pair_weight_floor: null
+  long_gap_frames: null
+
+# 眨眼源片段参照消费（票 08）
+# sidecar 由显式检测判据生成；消费端不再使用检测阈值。
+blink_reference:
+  enabled: true
+  required: false         # 参照资产成为正式启用前提后再置 true，不在此冻结生产值
+
 # 合成数据配置（测试/开发阶段使用）
 # TODO(第四批): 训练脚本中读取 synthetic.seed 传入 SyntheticBlendshapeDataset，
 #   完成 YAML → 构造函数的桥接。当前构造函数使用 Python 默认值 seed=42。

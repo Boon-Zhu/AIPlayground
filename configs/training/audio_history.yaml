@@ -1,0 +1,20 @@
+defaults:
+  - main_model_decoding
+  - _self_
+
+audio_history:
+  groups: [B0, R1]
+  root: outputs/audio_history_round1
+  baseline_root: outputs/main_model_decoding_round1
+  controls_root: outputs/vqvae_controls_round1
+  admission_root: outputs/vqvae_admission_scope_round1
+  codes_root: data/vqvae_round1_codes
+  weights_root: checkpoints/vqvae_round1
+  per_source: 15
+  temperature: 1.0
+  prefix_codes: [5, 10]
+  continuation_codes: 10
+  atol: 0.0001
+  rtol: 0.0001
+  metric_atol: 0.0000001
+  correlation_std_floor: 0.00000001

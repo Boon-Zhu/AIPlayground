@@ -1,0 +1,38 @@
+# 独立评价实验；未标定，不接入训练 loss 或生产验收。
+blink_penalty_b:
+  version: blink-penalty-b-experiment-20261118
+  mode: development
+  output_dir: outputs/blink_penalty_b_development_20261118
+  protocol_path: .scratch/loss-design/PROTOCOL-penalty-b-2026-11-18.md
+  reference_dir: outputs/blink_candidate_v4_frozen_20261115
+  reference_frozen_sha256: 2ab5d65ad1599c4cbf03f10cab9bdcd5f6cd66eb7153ee2b9911401f53cfef3c
+  fps: 30
+  threads: 1
+  settings:
+    close_threshold: 0.35
+    pair_tolerance_frames: 2
+    plateau_atol: 0.000001
+    source_start_known: true
+    source_end_known: true
+    huber_delta: 0.1
+    event_weight: 1.0
+    background_weight: 1.0
+    background_block_frames: 15
+    count_shift_radius: 0.05
+    max_joint_states: 100000
+    count_base: 2.0
+    miss_severity: 1.0
+    duration_absolute_frames: 2.0
+    duration_relative: 0.25
+  sensitivity:
+    duration_absolute_frames: [1.0, 2.0, 3.0]
+    duration_relative: [0.1, 0.25, 0.5]
+    huber_delta: [0.05, 0.1, 0.2]
+  trajectories:
+    cases: [missing, extra_one, all_closed, long_closure]
+    steps: 120
+    learning_rate: 0.01
+    seed: 42
+  verification:
+    absolute_tolerance: 0.000000000001
+    maximum_output_bytes: 104857600

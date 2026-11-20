@@ -66,7 +66,7 @@
 3. **域差**：EmotionTalk 为专业演员表演式录制、CMLR 为播音风格，与影视剧写实风格存在域差；混入主训练集时建议按源加权或分层采样。
 4. **训练集划分**：沿用 80/10/10 且同一角色/场景不跨 split 的约定。CH-SIMS 自带 split（其测试集说话人与训练集不重叠），接入时以本项目划分约定为准重新切分。
 5. **3D 数据转换成本**：FLAME/网格格式进主训练需先做 FLAME→ARKit 52 维 Blendshape 映射并验证一致性（目标 MSE < 0.01），成本较高；v0.1 建议只作预训练/验证用途。
-6. **文档口径同步**：docs/architecture/ModelConstruction.md §四 中 CN-CVS「~100h」表述建议更正为「~300h」；CONTEXT.md 待决议事项 2（数据源获取）的 A+B 策略可补充本调研结论。
+6. **文档口径同步**：docs/architecture/ModelConstruction.md §四 中 CN-CVS「~100h」表述建议更正为「~300h」；GLOSSARY.md 待决议事项 2（数据源获取）的 A+B 策略可补充本调研结论。
 
 ## 五、已淘汰清单
 

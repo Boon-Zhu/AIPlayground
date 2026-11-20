@@ -363,7 +363,8 @@ class VQVAE(nn.Module):
 
         Args:
             x: Blendshape 序列 (B, T, 52)，T 必须能被 3 整除。
-            valid_frames: 可选有效帧数 (B,)，只有完整的 3 帧分组计入码本统计。
+            valid_frames: 可选有效帧数 (B,)，向下取整到 3 的倍数后，
+                仅在有效区间编码、量化和解码；监督须使用同一有效范围。
         Returns:
             dict: {
                 "reconstructed":   重建 Blendshape (B, T, 52),
@@ -373,12 +374,20 @@ class VQVAE(nn.Module):
                 "latent_q":        量化后潜变量 (B, T//3, latent_dim),
             }
         """
-        z = self.encoder(x)
+        if x.shape[1] % 3 != 0:
+            raise ValueError("输入时间步数必须能被 3 整除")
         if valid_frames is not None and (
             valid_frames.shape != (x.shape[0],)
             or bool(((valid_frames < 0) | (valid_frames > x.shape[1])).any())
         ):
             raise ValueError("valid_frames 必须为 (B,) 且位于 [0,T]")
+        if valid_frames is not None:
+            lengths = valid_frames.to(device=x.device, dtype=torch.long) // 3 * 3
+            if bool((lengths < 3).any()):
+                raise ValueError("有效长度向下取整后必须至少包含 3 帧")
+            if bool((lengths != x.shape[1]).any()):
+                return self._forward_valid_lengths(x, lengths)
+        z = self.encoder(x)
         valid_codes = None if valid_frames is None else valid_frames // 3
         quant_result = self.quantizer(z, valid_codes=valid_codes)
         reconstructed = self.decoder(quant_result["latent_q"])
@@ -389,6 +398,62 @@ class VQVAE(nn.Module):
             "commitment_loss": quant_result["commitment_loss"],
             "latent": z,
             "latent_q": quant_result["latent_q"],
+        }
+
+    def _forward_valid_lengths(
+        self, x: torch.Tensor, lengths: torch.Tensor
+    ) -> dict[str, torch.Tensor]:
+        """按有效长度编码/解码；整批有效潜变量仅进行一次量化与 EMA 更新。
+
+        输出补齐仅用于批次形状，不再进入卷积。末尾不足 3 帧的真实数据
+        不参与此路径；调用方的监督与指标必须使用同一取整后的有效长度。
+        """
+        batch_size, frames, _ = x.shape
+        groups: list[tuple[torch.Tensor, int, torch.Tensor]] = []
+        for length in lengths.unique(sorted=True).tolist():
+            n = int(length)
+            rows = (lengths == n).nonzero(as_tuple=True)[0]
+            latent = self.encoder(x.index_select(0, rows)[:, :n])
+            groups.append((rows, n, latent))
+        packed = torch.cat([z.reshape(-1, self.latent_dim) for _, _, z in groups])
+        quantized = self.quantizer(packed.unsqueeze(0))
+        reconstructed = x.new_zeros(batch_size, frames, self.n_blendshape)
+        latent_out = x.new_zeros(batch_size, frames // 3, self.latent_dim)
+        latent_q_out = torch.zeros_like(latent_out)
+        indices = torch.zeros(
+            batch_size, frames // 3, dtype=torch.long, device=x.device
+        )
+        offset = 0
+        for rows, n, latent in groups:
+            codes = n // 3
+            count = rows.numel() * codes
+            z_q = quantized["latent_q"][:, offset : offset + count].reshape(
+                rows.numel(), codes, self.latent_dim
+            )
+            group_indices = quantized["code_indices"][:, offset : offset + count]
+            reconstructed = reconstructed.index_copy(
+                0, rows, F.pad(self.decoder(z_q), (0, 0, 0, frames - n))
+            )
+            latent_out = latent_out.index_copy(
+                0, rows, F.pad(latent, (0, 0, 0, frames // 3 - codes))
+            )
+            latent_q_out = latent_q_out.index_copy(
+                0, rows, F.pad(z_q, (0, 0, 0, frames // 3 - codes))
+            )
+            indices = indices.index_copy(
+                0,
+                rows,
+                F.pad(
+                    group_indices.reshape(rows.numel(), codes), (0, frames // 3 - codes)
+                ),
+            )
+            offset += count
+        return {
+            "reconstructed": reconstructed,
+            "code_indices": indices,
+            "commitment_loss": quantized["commitment_loss"],
+            "latent": latent_out,
+            "latent_q": latent_q_out,
         }
 
     def encode(self, x: torch.Tensor) -> torch.Tensor:

@@ -1,0 +1,31 @@
+# Ticket 13/14 接入入口。生产参数与资产未冻结，空值必须拒绝启动。
+defaults:
+  - default
+  - _self_
+
+transformer:
+  loss_weights:
+    velocity_consistency: 0.0  # 由多跨度动作项替代，避免叠加历史整脸 velocity
+  vq_gate:
+    manifest: null
+    sha256: null
+  action_supervision:
+    enabled: true
+    version: stage2-original-time-v1
+    weights: {change: null, anchors: null, blink: null, ce: null}
+    span_weights: null
+    state_weights: null
+    group_weights: null
+    anchor_settings: null
+    anchor_channel_weights: null
+    activity_quantile: null
+    activity_alpha: null
+    activity_beta: null
+    blink:
+      enabled: true
+      candidate_config: configs/training/blink_candidate_v4.yaml
+      candidate_config_sha256: 3ebc95027b799d555378d22794b2123a328fa162012cfae522c26b1017b1231e
+      acceptance: outputs/blink_candidate_v4_penalty_b_frozen_20261118/acceptance.json
+      acceptance_sha256: 90c54a6a749e15ca5cb8082ff7a253025bc1b5956ae038ef554fae1e00bb8697
+      frozen: outputs/blink_candidate_v4_penalty_b_frozen_20261118/frozen.json
+      frozen_sha256: 2961a118b8d90ae76782514e978ed462dfe1989b4fed3188191c5819c19a49f3

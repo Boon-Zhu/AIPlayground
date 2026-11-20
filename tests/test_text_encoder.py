@@ -36,8 +36,11 @@ class _FakeBert(nn.Module):
         super().__init__()
         self.param = nn.Parameter(torch.randn(768))
 
-    def forward(self, **kwargs):
-        input_ids = kwargs["input_ids"]
+    def forward(
+        self,
+        input_ids: torch.Tensor,
+        attention_mask: torch.Tensor,
+    ) -> SimpleNamespace:
         B, seq = input_ids.shape
         last_hidden_state = torch.zeros(B, seq, 768)
         last_hidden_state[:, 0] = 1.0  # [CLS] 可辨识值
@@ -131,6 +134,39 @@ class TestBertTextEncoder:
         for p in encoder._bert.parameters():
             assert p.requires_grad is False
         assert encoder.proj.weight.requires_grad is True
+
+    def test_loader_eval_is_synchronized_to_train_parent(
+        self, fake_bert, fake_tokenizer
+    ):
+        """真实 loader 常见返回 eval；父模块 train 时加载后须同步为 train。"""
+        fake_bert.eval()
+        enc = BertTextEncoder(CFG)
+        with _patch_pretrained(fake_bert, fake_tokenizer):
+            enc._ensure_model_loaded()
+
+        assert enc._bert is not None
+        assert enc.training is True
+        assert enc._bert.training is True
+        assert enc.proj.weight.requires_grad is True
+        assert all(not parameter.requires_grad for parameter in enc._bert.parameters())
+
+    def test_loader_train_is_synchronized_to_eval_parent(
+        self, fake_bert, fake_tokenizer
+    ):
+        """父模块 eval 时首次加载不得把 BERT 留在 loader 的 train 模式。"""
+        fake_bert.train()
+        enc = BertTextEncoder(CFG).eval()
+        with _patch_pretrained(fake_bert, fake_tokenizer):
+            enc._ensure_model_loaded()
+
+        assert enc._bert is not None
+        assert enc.training is False
+        assert enc._bert.training is False
+
+        enc.train()
+        assert enc._bert.training is True
+        enc.eval()
+        assert enc._bert.training is False
 
     def test_max_length_passed_to_tokenizer(self):
         """max_length 截断与 truncation 应传给 tokenizer（B3-13）。"""

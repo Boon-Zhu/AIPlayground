@@ -1,0 +1,27 @@
+# Ticket 12 的新冻结比较：优化目标仍为 v4，评价采用已实现方案 B。
+blink_candidate_v4_penalty_b:
+  version: blink-dense-original-time-v4-penalty-b-20261118
+  mode: development
+  output_dir: outputs/blink_candidate_v4_penalty_b_development_20261118
+  protocol_path: .scratch/loss-design/PROTOCOL-12-penalty-b-2026-11-18.md
+  resource_evidence_path: .scratch/loss-design/evidence/ticket12-penalty-b-d12-2026-11-18.json
+  candidate_config_path: configs/training/blink_candidate_v4.yaml
+  evaluation_config_path: configs/training/blink_penalty_b.yaml
+  candidate_reference_dir: outputs/blink_candidate_v4_frozen_20261115
+  candidate_reference_sha256: 2ab5d65ad1599c4cbf03f10cab9bdcd5f6cd66eb7153ee2b9911401f53cfef3c
+  evaluation_reference_dir: outputs/blink_penalty_b_frozen_20261118
+  evaluation_reference_sha256: f0e0859d57f09b4277b0094b15c9eba3754489ffdc4bca800d2f802944d8b26b
+  threads: 1
+  fixture_names: [exact, shifted, low_amplitude, missing, extra_one, extra_two, missing_eye, long_closure, no_recovery, merged_events, explicit_none, unknown_boundary, all_closed, outside_window, closing_short, holding_short, recovery_short, swapped_events, wavy, combined_low_incomplete, subthreshold_truth, subthreshold_extra, bilateral_offset_missing, changed_baseline_exact, all_unknown]
+  acceptance:
+    quality_numerical_tolerance: 0.000000000001
+  resources:
+    observed_date: '2026-11-18'
+    windows_drive: 'E:'
+    host_free_bytes: 160738263040
+    host_check_command: 'powershell.exe -NoProfile -NonInteractive -Command Get-PSDrive -Name E'
+    observed_mem_available_kib: 10779400
+    prior_peak_rss_kib: 795836
+    minimum_mem_available_bytes: 2147483648
+    disk_budget_bytes: 104857600
+    memory_budget_bytes: 1610612736

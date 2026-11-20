@@ -22,7 +22,7 @@ import multiprocessing
 import os
 import time
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, cast
 
 from omegaconf import DictConfig, OmegaConf
 from tqdm import tqdm
@@ -104,12 +104,20 @@ def _clip_payload(clip: ClipInfo) -> dict[str, Any]:
         "dialogue_context": clip.dialogue_context,
         "character_overview": clip.character_overview,
         "audio_path": str(clip.audio_path) if clip.audio_path is not None else None,
+        "transcript_path": (
+            str(clip.transcript_path) if clip.transcript_path is not None else None
+        ),
+        "context_path": (
+            str(clip.context_path) if clip.context_path is not None else None
+        ),
     }
 
 
 def _clip_from_payload(payload: dict[str, Any]) -> ClipInfo:
     """dict → ClipInfo。"""
     audio_path = payload.get("audio_path")
+    transcript_path = payload.get("transcript_path")
+    context_path = payload.get("context_path")
     return ClipInfo(
         clip_id=str(payload["clip_id"]),
         video_path=Path(str(payload["video_path"])),
@@ -117,6 +125,8 @@ def _clip_from_payload(payload: dict[str, Any]) -> ClipInfo:
         dialogue_context=str(payload.get("dialogue_context", "")),
         character_overview=str(payload.get("character_overview", "")),
         audio_path=Path(str(audio_path)) if audio_path else None,
+        transcript_path=Path(str(transcript_path)) if transcript_path else None,
+        context_path=Path(str(context_path)) if context_path else None,
     )
 
 
@@ -597,8 +607,7 @@ def run_split(
     wall_start = time.monotonic()
     clip_ids = [c.clip_id for c in pending]
     payloads = {c.clip_id: _clip_payload(c) for c in pending}
-    cfg_dict = OmegaConf.to_container(cfg, resolve=True)
-    assert isinstance(cfg_dict, dict)
+    cfg_dict = cast(dict[str, Any], OmegaConf.to_container(cfg, resolve=True))
 
     video_lists = partition(clip_ids, n_video)
     audio_lists = partition(clip_ids, n_audio)

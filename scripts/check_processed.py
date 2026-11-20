@@ -54,7 +54,7 @@ REQUIRED_SUFFIXES = (
 SUMMARY_KEYS = frozenset({"emotion", "traits", "context"})
 #: 时间对齐信号必需字段
 ALIGNMENT_KEYS = frozenset({"text", "start", "end", "score"})
-#: VQ-VAE 码本大小（CONTEXT.md：K=512）
+#: VQ-VAE 码本大小（GLOSSARY.md：K=512）
 CODEBOOK_SIZE = 512
 
 

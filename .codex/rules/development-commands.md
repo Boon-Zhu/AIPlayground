@@ -11,8 +11,18 @@ pyright src/ tests/                      # 类型检查
 ## 测试
 
 ```bash
-pytest tests/ -v                         # 全量测试（201 项）
+pytest tests/ -v                         # 全量测试
 ```
+
+项目根 `conftest.py` 将 pytest 的 `tmp_path` / `tmpdir` 默认放在磁盘目录
+`outputs/pytest-tmp/pytest-of-<user>/pytest-<编号>/`，统一覆盖默认临时根目录，
+避免大检查点写入 WSL 的 `/tmp` 内存盘。pytest 自行分配带锁的编号目录，
+支持并发运行，并保留默认的最近 3 次会话清理策略；`outputs/` 已被 Git 忽略。
+
+需要独立指定位置时可以使用 `--basetemp=outputs/<独立运行目录>/pytest-tmp`。
+**该参数会清空目标目录**，只能指向专用测试目录，不能指向训练产物、归档或
+其他测试进程正在使用的目录。不要为模型检查点测试指定 `/tmp`。
+此设置仅管理 pytest 临时 fixture，不修改系统 TMPDIR 或训练输出目录。
 
 冒烟测试（VQ-VAE 端到端，无需真实数据）见 [smoke-test.md](smoke-test.md)。
 
@@ -51,7 +61,7 @@ RUN_INFERENCE_INTEGRATION=1 pytest tests/test_inference_integration.py -v
 ## 训练（Hydra 驱动）
 
 ```bash
-python -m src.training.train_vqvae       # 阶段1：VQ-VAE 预训练（合成数据默认）
+python -m src.training.train_vqvae       # 阶段1：全帧原时间监督（仍默认合成数据）
 python -m src.training.train_transformer # 阶段2：Transformer 训练（需 models/vqvae.pt）
 
 # 常用覆盖（Hydra 组合后键位于 training 组下）
@@ -61,3 +71,8 @@ python -m src.training.train_vqvae training.resume=checkpoints/vqvae/checkpoint_
 ```
 
 训练默认配置与 GPU 选型建议见 [docs/plans/training-scripts-plan.md](../../docs/plans/training-scripts-plan.md)（T-13：推荐 RTX 4090/24GB）。
+
+2026-11-11 起，阶段 1 CLI 默认通过 `stage1_v3.yaml` 选择 `training=dense_v3`；
+当前真实数据新 recipe 为 `training=loss_dense_v3 data=loss_round1`，独立目录且不续跑旧 loss。
+可先加 `--cfg job` 只检查解析结果。历史实验仍可显式选择 `training=default/loss_round1/loss_round2`。
+范围、证据与恢复契约见 [全帧原时间监督实施记录](../../docs/reports/dense-original-time-integration.md)。

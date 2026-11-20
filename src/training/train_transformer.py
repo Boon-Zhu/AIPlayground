@@ -7,6 +7,16 @@
 
 from __future__ import annotations
 
+from src.training.compact_checkpoint import (
+    capture_rng,
+    restore_rng,
+    restore_best,
+    check_metrics,
+    enabled,
+    prepare,
+    record_failure,
+)
+
 import json
 import logging
 import random
@@ -16,11 +26,13 @@ from typing import Any, cast
 import hydra
 import numpy as np
 import torch
-from omegaconf import DictConfig
+from omegaconf import DictConfig, OmegaConf
 from torch import nn
 from torch.utils.data import DataLoader, Subset
 from torch.utils.tensorboard import SummaryWriter
 
+from src.blendshape import N_ACTION_CHANNELS
+from src.data.blink_references import BlinkReferenceConsumerSettings
 from src.data.dataset import (
     MultimodalBatch,
     MultimodalDataset,
@@ -28,10 +40,27 @@ from src.data.dataset import (
     SyntheticMultimodalDataset,
     multimodal_collate,
 )
+from src.data.missing_evidence import (
+    EvidenceStatusCode,
+    LongGapRecord,
+    MissingEvidenceSettings,
+    write_isolation_report,
+)
 from src.data.utils import resolve_device
 from src.models.model import BlendshapeGenerator
 from src.models.vq_vae import VQVAE
+from src.training.context_admission import (
+    ContextAdmissionError,
+    apply_context_admission,
+)
 from src.training.losses import cross_entropy_loss, velocity_consistency_loss
+from src.training.stage2_admission import (
+    require_vq_admission,
+    require_cache_binding,
+    require_resume_vq_binding,
+)
+from src.data.stage2_dataset import prepare_stage2_dataset
+from src.training.stage2_supervision import Stage2Objective
 from src.training.metrics import code_accuracy, compute_blendshape_metrics
 from src.training.train_vqvae import (
     _cleanup_old_checkpoints,
@@ -135,7 +164,13 @@ def build_data(
         (train_dataset, val_dataset, test_dataset)。v0.1 仅评估验证集，test 只打印规模。
     """
     seq_len = int(cfg.data.seq_len)
+    evidence_settings = MissingEvidenceSettings.from_config(cfg.data)
+    blink_reference_settings = BlinkReferenceConsumerSettings.from_config(cfg.data)
     if cfg.data.synthetic.enabled:
+        if _action_enabled(cfg):
+            raise ValueError(
+                "动作接入使用带完整源证据的 fixture 或真实数据，不能用无源合成 Dataset"
+            )
         ds = SyntheticMultimodalDataset(
             num_samples=int(cfg.data.synthetic.num_samples),
             seq_len=seq_len,
@@ -167,6 +202,26 @@ def build_data(
     else:
         train_ids, val_ids, test_ids = split_clip_ids(clip_ids, int(cfg.seed))
 
+    context_gate = cfg.training.transformer.get("context_gate")
+    if context_gate is None or not bool(context_gate.get("enabled", False)):
+        raise ContextAdmissionError("真实阶段 2 必须启用 Context 冻结准入门禁")
+    if context_gate is not None and bool(context_gate.get("enabled", False)):
+        manifest_value = context_gate.get("manifest")
+        if not isinstance(manifest_value, str) or not manifest_value:
+            raise ValueError(
+                "training.transformer.context_gate.manifest 必须提供已冻结清单"
+            )
+        admitted = apply_context_admission(
+            {"train": train_ids, "val": val_ids, "test": test_ids},
+            Path(manifest_value),
+            data_dir=Path(data_dir),
+        )
+        train_ids, val_ids, test_ids = (
+            admitted["train"],
+            admitted["val"],
+            admitted["test"],
+        )
+
     def _make(ids: list[str]) -> MultimodalDataset:
         return MultimodalDataset(
             data_dir,
@@ -178,13 +233,25 @@ def build_data(
             audio_feature_dim=int(cfg.data.audio_feature_dim),
             audio_feature_fps=float(cfg.data.audio_feature_fps),
             max_cached_clips=int(cfg.data.max_cached_clips),
+            missing_evidence=evidence_settings,
+            blink_references=blink_reference_settings,
         )
 
     train_dataset, val_dataset = _make(train_ids), _make(val_ids)
     test_dataset: TransformerSource = (
         _make(test_ids) if build_test else Subset(train_dataset, [])
     )
+    if _action_enabled(cfg):
+        for dataset in (train_dataset, val_dataset, test_dataset):
+            if isinstance(dataset, MultimodalDataset):
+                prepare_stage2_dataset(dataset, cfg)
     return train_dataset, val_dataset, test_dataset
+
+
+def _isolated_records(source: TransformerSource) -> list[LongGapRecord]:
+    """取阶段 2 数据源中的整片段长缺失隔离记录。"""
+    dataset = source.dataset if isinstance(source, Subset) else source
+    return list(getattr(dataset, "isolated_clips", []))
 
 
 def build_model(cfg: DictConfig) -> BlendshapeGenerator:
@@ -239,10 +306,29 @@ def _move_batch(batch: MultimodalBatch, device: torch.device) -> MultimodalBatch
         "valid_frames",
         "valid_codes",
         "start_frame",
+        "evidence_status",
+        "direct_frame_mask",
+        "change_endpoint_weights",
     ):
         if key in moved:
             moved[key] = moved[key].to(device)
     return cast(MultimodalBatch, moved)
+
+
+def _action_enabled(cfg: DictConfig) -> bool:
+    settings = cfg.training.transformer.get("action_supervision")
+    return settings is not None and bool(settings.get("enabled", False))
+
+
+def _objective(dataset: Any, cfg: DictConfig) -> Stage2Objective | None:
+    if not _action_enabled(cfg):
+        return None
+    sources = getattr(dataset, "stage2_sources", None)
+    if sources is None:
+        raise ValueError("阶段 2 动作参照未在 Dataset 建立")
+    if float(cfg.training.transformer.loss_weights.velocity_consistency) != 0:
+        raise ValueError("新动作主项与历史 velocity_consistency 互斥")
+    return sources.objective
 
 
 def train_epoch(
@@ -257,11 +343,21 @@ def train_epoch(
 ) -> tuple[dict[str, float], int]:
     """跑一个训练 epoch，返回损失均值与更新后的全局步数。"""
     model.train()
+    objective = _objective(loader.dataset, cfg)
     tcfg = cfg.training.transformer
     sums: dict[str, float] = {
         "total": 0.0,
         "ce": 0.0,
         "velocity_consistency": 0.0,
+    }
+    evidence_sums: dict[str, float] = {
+        "direct_frames": 0.0,
+        "interpolated_endpoints": 0.0,
+        "edge_copy_endpoints": 0.0,
+        "unknown_endpoints": 0.0,
+        "change_pairs": 0.0,
+        "pair_weight_mass": 0.0,
+        "ce_codes": 0.0,
     }
     n = 0
     log_interval = int(cfg.training.log_interval)
@@ -274,27 +370,88 @@ def train_epoch(
             batch["codes"],
             batch["memory_mask"],
         )
-        ce = cross_entropy_loss(out["logits"], batch["codes"], batch["valid_codes"])[
-            "ce"
-        ]
-        vel = velocity_consistency_loss(
-            out["logits"],
-            batch["blendshape"],
-            batch["valid_frames"],
-            model.vqvae,
-            float(tcfg.softmax_temperature),
-        )["velocity_consistency"]
-        total = tcfg.loss_weights.ce * ce + tcfg.loss_weights.velocity_consistency * vel
+        if objective is not None:
+            components, _ = objective(
+                out["logits"], batch, model.vqvae, float(tcfg.softmax_temperature)
+            )
+            ce, total = components["ce"], components["total"]
+            vel = total.new_zeros(())
+        else:
+            ce = cross_entropy_loss(
+                out["logits"], batch["codes"], batch["valid_codes"]
+            )["ce"]
+            vel = velocity_consistency_loss(
+                out["logits"],
+                batch["blendshape"],
+                batch["valid_frames"],
+                model.vqvae,
+                float(tcfg.softmax_temperature),
+                change_endpoint_weights=batch["change_endpoint_weights"],
+            )["velocity_consistency"]
+            total = (
+                tcfg.loss_weights.ce * ce + tcfg.loss_weights.velocity_consistency * vel
+            )
+            components = {"total": total, "ce": ce, "velocity_consistency": vel}
 
+        if enabled(cfg):
+            check_metrics(
+                {
+                    "total": float(total.item()),
+                    "ce": float(ce.item()),
+                    "velocity_consistency": float(vel.item()),
+                },
+                "train_batch",
+            )
         optimizer.zero_grad()
         total.backward()
-        nn.utils.clip_grad_norm_(model.parameters(), float(tcfg.grad_clip_norm))
+        nn.utils.clip_grad_norm_(
+            model.parameters(),
+            float(tcfg.grad_clip_norm),
+            error_if_nonfinite=enabled(cfg),
+        )
         optimizer.step()
         scheduler.step()
 
-        sums["total"] += float(total.item())
-        sums["ce"] += float(ce.item())
-        sums["velocity_consistency"] += float(vel.item())
+        for key, value in components.items():
+            sums[key] = sums.get(key, 0.0) + float(value.item())
+        direct_frames = float(batch["direct_frame_mask"].sum().item())
+        interpolated_endpoints = float(
+            (batch["evidence_status"] == int(EvidenceStatusCode.INTERPOLATED)).sum()
+        )
+        valid_positions = (
+            torch.arange(batch["blendshape"].shape[1], device=device)[None, :]
+            < batch["valid_frames"][:, None]
+        )
+        edge_copy_endpoints = float(
+            (
+                (batch["evidence_status"] == int(EvidenceStatusCode.EDGE_COPY))
+                & valid_positions
+            ).sum()
+        )
+        unknown_endpoints = float(
+            (
+                (batch["evidence_status"] == int(EvidenceStatusCode.UNKNOWN))
+                & valid_positions
+            ).sum()
+        )
+        pair_weights = torch.minimum(
+            batch["change_endpoint_weights"][:, 1:],
+            batch["change_endpoint_weights"][:, :-1],
+        )
+        change_pairs = float((pair_weights > 0).sum().item())
+        pair_weight_mass = float(pair_weights.sum().item())
+        ce_codes = float(batch["valid_codes"].sum().item())
+        evidence_values = {
+            "direct_frames": direct_frames,
+            "interpolated_endpoints": interpolated_endpoints,
+            "edge_copy_endpoints": edge_copy_endpoints,
+            "unknown_endpoints": unknown_endpoints,
+            "change_pairs": change_pairs,
+            "pair_weight_mass": pair_weight_mass,
+            "ce_codes": ce_codes,
+        }
+        for key, value in evidence_values.items():
+            evidence_sums[key] += value
         n += 1
         global_step += 1
 
@@ -305,8 +462,39 @@ def train_epoch(
                 f"ce={float(ce.item()):.4f} vel={float(vel.item()):.4f}"
             )
             writer.add_scalar("train/loss", float(total.item()), global_step)
+            for key, value in components.items():
+                writer.add_scalar(
+                    f"train/components/{key}", float(value.item()), global_step
+                )
             writer.add_scalar("train/lr", lr, global_step)
-    return {key: value / max(n, 1) for key, value in sums.items()}, global_step
+            writer.add_scalar(
+                "train/evidence_direct_frames", direct_frames, global_step
+            )
+            writer.add_scalar(
+                "train/evidence_interpolated_endpoints",
+                interpolated_endpoints,
+                global_step,
+            )
+            writer.add_scalar(
+                "train/evidence_edge_copy_endpoints",
+                edge_copy_endpoints,
+                global_step,
+            )
+            writer.add_scalar(
+                "train/evidence_unknown_endpoints",
+                unknown_endpoints,
+                global_step,
+            )
+            writer.add_scalar("train/evidence_change_pairs", change_pairs, global_step)
+            writer.add_scalar(
+                "train/evidence_pair_weight_mass",
+                pair_weight_mass,
+                global_step,
+            )
+            writer.add_scalar("train/evidence_ce_codes", ce_codes, global_step)
+    metrics = {key: value / max(n, 1) for key, value in sums.items()}
+    metrics.update({key: value / max(n, 1) for key, value in evidence_sums.items()})
+    return metrics, global_step
 
 
 def evaluate(
@@ -315,27 +503,53 @@ def evaluate(
     device: torch.device,
     cfg: DictConfig,
 ) -> dict[str, float]:
-    """阶段 2 验证：teacher-forced 解码 3 指标 + 码准确率 + 加权总 loss（T-3）。"""
+    """阶段 2 验证：按全局有效位置聚合 3 指标、码准确率与加权总 loss（T-3）。"""
     n = len(val_dataset)
     if n == 0:
         return {}
     model.eval()
+    objective = _objective(val_dataset, cfg)
+    objective_stats: dict[str, torch.Tensor] = {}
     tcfg = cfg.training.transformer
     batch_size = int(tcfg.batch_size)
-    sums: dict[str, float] = {
-        "loss": 0.0,
+    numerators: dict[str, float] = {
+        "ce": 0.0,
         "mse": 0.0,
         "mae": 0.0,
+        "velocity_consistency": 0.0,
         "velocity_mae": 0.0,
-        "code_acc": 0.0,
+        "correct_codes": 0.0,
     }
-    count = 0
+    denominators: dict[str, float] = {
+        "ce": 0.0,
+        "mse": 0.0,
+        "mae": 0.0,
+        "velocity_consistency": 0.0,
+        "velocity_mae": 0.0,
+        "correct_codes": 0.0,
+    }
     with torch.no_grad():
         for start in range(0, n, batch_size):
             idxs = list(range(start, min(start + batch_size, n)))
             batch = _move_batch(
                 multimodal_collate([val_dataset[j] for j in idxs]), device
             )
+
+            code_mask = (
+                torch.arange(batch["codes"].shape[1], device=device)[None, :]
+                < batch["valid_codes"].to(device)[:, None]
+            )
+            frame_mask = (
+                torch.arange(batch["blendshape"].shape[1], device=device)[None, :]
+                < batch["valid_frames"].to(device)[:, None]
+            )
+            pair_mask = frame_mask[:, 1:] & frame_mask[:, :-1]
+            code_positions = int(code_mask.sum().item())
+            frame_positions = int(frame_mask.sum().item())
+            frame_pairs = int(pair_mask.sum().item())
+            if code_positions == 0 and frame_positions == 0:
+                continue
+
             out = model.forward(
                 batch["audio_features"],
                 batch["text"],
@@ -343,32 +557,84 @@ def evaluate(
                 batch["codes"],
                 batch["memory_mask"],
             )
-            ce = cross_entropy_loss(
-                out["logits"], batch["codes"], batch["valid_codes"]
-            )["ce"]
-            vel = velocity_consistency_loss(
-                out["logits"],
-                batch["blendshape"],
-                batch["valid_frames"],
-                model.vqvae,
-                float(tcfg.softmax_temperature),
-            )["velocity_consistency"]
-            loss = (
-                tcfg.loss_weights.ce * ce + tcfg.loss_weights.velocity_consistency * vel
-            )
+            if objective is not None:
+                _, stats = objective(
+                    out["logits"], batch, model.vqvae, float(tcfg.softmax_temperature)
+                )
+                for key, value in stats.items():
+                    objective_stats[key] = (
+                        objective_stats.get(key, torch.zeros_like(value)) + value
+                    )
+            n_channels = N_ACTION_CHANNELS
 
-            pred = model.decode_codes(out["logits"].argmax(dim=-1))
-            metrics = compute_blendshape_metrics(
-                pred, batch["blendshape"], batch["valid_frames"]
+            if code_positions > 0:
+                ce = cross_entropy_loss(
+                    out["logits"], batch["codes"], batch["valid_codes"]
+                )["ce"]
+                numerators["ce"] += float(ce.item()) * code_positions
+                denominators["ce"] += code_positions
+                acc = code_accuracy(out["logits"], batch["codes"], batch["valid_codes"])
+                numerators["correct_codes"] += acc * code_positions
+                denominators["correct_codes"] += code_positions
+
+            endpoint_weights = batch["change_endpoint_weights"]
+            pair_weights = torch.minimum(
+                endpoint_weights[:, 1:], endpoint_weights[:, :-1]
             )
-            acc = code_accuracy(out["logits"], batch["codes"], batch["valid_codes"])
-            sums["loss"] += float(loss.item()) * len(idxs)
-            sums["mse"] += metrics["mse"] * len(idxs)
-            sums["mae"] += metrics["mae"] * len(idxs)
-            sums["velocity_mae"] += metrics["velocity_mae"] * len(idxs)
-            sums["code_acc"] += acc * len(idxs)
-            count += len(idxs)
-    return {key: value / max(count, 1) for key, value in sums.items()}
+            weighted_pairs = float(pair_weights.sum().item())
+            if weighted_pairs > 0 and objective is None:
+                vel = velocity_consistency_loss(
+                    out["logits"],
+                    batch["blendshape"],
+                    batch["valid_frames"],
+                    model.vqvae,
+                    float(tcfg.softmax_temperature),
+                    change_endpoint_weights=batch["change_endpoint_weights"],
+                )["velocity_consistency"]
+                velocity_positions = weighted_pairs * n_channels
+                numerators["velocity_consistency"] += (
+                    float(vel.item()) * velocity_positions
+                )
+                denominators["velocity_consistency"] += velocity_positions
+
+            if frame_positions > 0:
+                pred = model.decode_codes(out["logits"].argmax(dim=-1))
+                metrics = compute_blendshape_metrics(
+                    pred, batch["blendshape"], batch["valid_frames"]
+                )
+                frame_values = frame_positions * n_channels
+                for key in ("mse", "mae"):
+                    numerators[key] += metrics[key] * frame_values
+                    denominators[key] += frame_values
+                if frame_pairs > 0:
+                    velocity_positions = frame_pairs * n_channels
+                    numerators["velocity_mae"] += (
+                        metrics["velocity_mae"] * velocity_positions
+                    )
+                    denominators["velocity_mae"] += velocity_positions
+
+    def _global_mean(name: str) -> float:
+        denominator = denominators[name]
+        return numerators[name] / denominator if denominator > 0 else 0.0
+
+    ce = _global_mean("ce")
+    velocity = _global_mean("velocity_consistency")
+    loss = (
+        float(tcfg.loss_weights.ce) * ce
+        + float(tcfg.loss_weights.velocity_consistency) * velocity
+    )
+    result = {
+        "loss": loss,
+        "mse": _global_mean("mse"),
+        "mae": _global_mean("mae"),
+        "velocity_mae": _global_mean("velocity_mae"),
+        "code_acc": _global_mean("correct_codes"),
+    }
+    if objective is not None and objective_stats:
+        components = objective.reduce(objective_stats)
+        result.update({key: float(value) for key, value in components.items()})
+        result["loss"] = float(components["total"])
+    return result
 
 
 def generate_smoke(
@@ -395,7 +661,7 @@ def generate_smoke(
     return compute_blendshape_metrics(pred, batch["blendshape"], batch["valid_frames"])
 
 
-def run(cfg: DictConfig) -> None:
+def _run(cfg: DictConfig, provenance: dict[str, Any] | None) -> None:
     """阶段 2 训练主流程（§7.2）。"""
     torch.manual_seed(int(cfg.seed))
     np.random.seed(int(cfg.seed))
@@ -410,8 +676,50 @@ def run(cfg: DictConfig) -> None:
     _setup_logging(output_dir / "train_transformer.log")
 
     device = resolve_device(str(cfg.training.device))
+    # 在任何优化器创建前重算 VQ 准入；Context 门由 build_data 执行。
+    cache = require_vq_admission(cfg) if not cfg.data.synthetic.enabled else None
     model = build_model(cfg).to(device)
     train_ds, val_ds, test_ds = build_data(cfg)
+    if cache is not None:
+        for source in (train_ds, val_ds, test_ds):
+            if isinstance(source, MultimodalDataset):
+                require_cache_binding(cache, source.data_dir, source.clip_ids)
+    if _action_enabled(cfg):
+        plans = {
+            name: source.stage2_sources.plans
+            for name, source in (
+                ("train", train_ds),
+                ("val", val_ds),
+                ("test", test_ds),
+            )
+            if isinstance(source, MultimodalDataset)
+            and source.stage2_sources is not None
+        }
+        (output_dir / "stage2_source_plans.json").write_text(
+            json.dumps(plans, indent=2)
+        )
+    isolated = {
+        record.clip_id: record
+        for source in (train_ds, val_ds, test_ds)
+        for record in _isolated_records(source)
+    }
+    report_path = output_dir / "missing_evidence_transformer.json"
+    write_isolation_report(
+        report_path,
+        stage="stage2",
+        records=sorted(isolated.values(), key=lambda record: record.clip_id),
+        evidence_summary={"isolated_clips": len(isolated)},
+    )
+    if isolated:
+        logger.warning(
+            "缺失证据长缺失隔离: %d 个源片段，记录见 %s",
+            len(isolated),
+            report_path,
+        )
+    if len(train_ds) == 0:
+        raise ValueError(
+            f"阶段 2 训练集为空（可能全部被长缺失隔离）；记录见 {report_path}"
+        )
     train_loader = DataLoader(
         train_ds,
         batch_size=int(tcfg.batch_size),
@@ -420,85 +728,148 @@ def run(cfg: DictConfig) -> None:
         drop_last=False,
         collate_fn=multimodal_collate,
     )
+    if provenance is not None and (
+        len(val_ds) == 0 or int(cfg.training.eval_interval) != 1
+    ):
+        raise ValueError("紧凑实验要求每 epoch 有验证数据")
     optimizer = build_optimizer(cfg, model)
     scheduler = build_scheduler(cfg, optimizer, len(train_loader))
     writer = SummaryWriter(str(output_dir / "tb" / "transformer"))
 
-    start_epoch = 1
-    if cfg.training.resume:
-        resume_path = str(cfg.training.resume)
-        if not Path(resume_path).is_file():
-            raise ValueError(f"resume checkpoint 不存在: {resume_path}")
-        state = torch.load(resume_path, weights_only=True)
-        # BERT 等冻结子模块键懒加载后才有 → 非严格加载（权重冻结，不影响训练参数）
-        model.load_state_dict(state["model_state_dict"], strict=False)
-        optimizer.load_state_dict(state["optimizer_state_dict"])
-        scheduler.load_state_dict(state["scheduler_state_dict"])
-        start_epoch = int(state["epoch"]) + 1
-        logger.info(f"从 {resume_path} 恢复，epoch={state['epoch']}")
-
-    best_val: float | None = None
-    global_step = 0
-    total_epochs = int(tcfg.epochs)
-    smoke_interval = int(tcfg.generate_smoke_interval)
-    logger.info(
-        f"阶段 2 训练开始：epochs={total_epochs}, train={len(train_ds)}, "
-        f"val={len(val_ds)}, test={len(test_ds)}, device={device}"
-    )
-
-    for epoch in range(start_epoch, total_epochs + 1):
-        train_metrics, global_step = train_epoch(
-            model, train_loader, optimizer, scheduler, device, cfg, writer, global_step
-        )
-        for key, value in train_metrics.items():
-            writer.add_scalar(f"train_epoch/{key}", value, epoch)
-        logger.info(
-            f"epoch {epoch}: "
-            + ", ".join(f"{k}={v:.4f}" for k, v in train_metrics.items())
-        )
-
-        val_metrics: dict[str, float] = {}
-        if epoch % int(cfg.training.eval_interval) == 0 and len(val_ds) > 0:
-            val_metrics = evaluate(model, val_ds, device, cfg)
-            for key, value in val_metrics.items():
-                writer.add_scalar(f"val/{key}", value, epoch)
-            logger.info(
-                f"epoch {epoch} val: "
-                + ", ".join(f"{k}={v:.4f}" for k, v in val_metrics.items())
+    try:
+        start_epoch = 1
+        state: dict[str, Any] = {}
+        if cfg.training.resume:
+            resume_path = str(cfg.training.resume)
+            if not Path(resume_path).is_file():
+                raise ValueError(f"resume checkpoint 不存在: {resume_path}")
+            state = torch.load(resume_path, weights_only=True)
+            if provenance is not None:
+                # 在恢复 RNG 前物化 BERT，避免遗漏 checkpoint 权重或改变续跑随机流。
+                model._materialize_frozen_encoders()  # pyright: ignore[reportPrivateUsage]
+            if cache is not None:
+                require_resume_vq_binding(model.vqvae, state["model_state_dict"])
+            model.load_state_dict(
+                state["model_state_dict"], strict=provenance is not None
             )
-            if smoke_interval > 0 and epoch % smoke_interval == 0:
-                smoke = generate_smoke(model, val_ds, device, cfg)
-                for key, value in smoke.items():
-                    writer.add_scalar(f"val/generate_{key}", value, epoch)
-                logger.info(
-                    f"epoch {epoch} generate 冒烟: "
-                    + ", ".join(f"{k}={v:.4f}" for k, v in smoke.items())
-                )
-        elif len(val_ds) == 0:
-            logger.warning("验证集为空，跳过评估、冒烟与 best 选择（T-3）")
+            optimizer.load_state_dict(state["optimizer_state_dict"])
+            scheduler.load_state_dict(state["scheduler_state_dict"])
+            start_epoch = int(state["epoch"]) + 1
+            logger.info(f"从 {resume_path} 恢复，epoch={state['epoch']}")
 
-        state: dict[str, Any] = {
-            "epoch": epoch,
-            "model_state_dict": model.state_dict(),
-            "optimizer_state_dict": optimizer.state_dict(),
-            "scheduler_state_dict": scheduler.state_dict(),
-            "val_metrics": val_metrics,
-        }
-        _save_checkpoint(ckpt_dir / f"checkpoint_epoch_{epoch}.pt", state)
-        _cleanup_old_checkpoints(
-            ckpt_dir,
-            epoch,
-            int(cfg.training.keep_last_epochs),
-            int(cfg.training.milestone_interval),
+        best_val: float | None = None
+        global_step = 0
+        if provenance is not None and cfg.training.resume:
+            best_val = restore_best(
+                state, provenance, Path(str(cfg.training.resume)), ckpt_dir
+            )
+            restore_rng(state)
+            global_step = int(state.get("global_step", 0))
+        total_epochs = int(tcfg.epochs)
+        smoke_interval = int(tcfg.generate_smoke_interval)
+        logger.info(
+            f"阶段 2 训练开始：epochs={total_epochs}, train={len(train_ds)}, "
+            f"val={len(val_ds)}, test={len(test_ds)}, device={device}"
         )
-        if val_metrics and (best_val is None or val_metrics["loss"] < best_val):
-            best_val = val_metrics["loss"]
-            _save_checkpoint(ckpt_dir / "best.pt", state)
-            logger.info(f"epoch {epoch}: 更新 best.pt（val loss={best_val:.4f}）")
 
-    _save_checkpoint(ckpt_dir / "generator_final.pt", model.state_dict())
-    writer.close()
-    logger.info("阶段 2 训练完成，已导出 generator_final.pt")
+        for epoch in range(start_epoch, total_epochs + 1):
+            train_metrics, global_step = train_epoch(
+                model,
+                train_loader,
+                optimizer,
+                scheduler,
+                device,
+                cfg,
+                writer,
+                global_step,
+            )
+            if provenance is not None:
+                check_metrics(train_metrics, "train")
+            for key, value in train_metrics.items():
+                writer.add_scalar(f"train_epoch/{key}", value, epoch)
+            logger.info(
+                f"epoch {epoch}: "
+                + ", ".join(f"{k}={v:.4f}" for k, v in train_metrics.items())
+            )
+
+            val_metrics: dict[str, float] = {}
+            if epoch % int(cfg.training.eval_interval) == 0 and len(val_ds) > 0:
+                val_metrics = evaluate(model, val_ds, device, cfg)
+                if provenance is not None:
+                    check_metrics(val_metrics, "val")
+                for key, value in val_metrics.items():
+                    writer.add_scalar(f"val/{key}", value, epoch)
+                logger.info(
+                    f"epoch {epoch} val: "
+                    + ", ".join(f"{k}={v:.4f}" for k, v in val_metrics.items())
+                )
+                if smoke_interval > 0 and epoch % smoke_interval == 0:
+                    smoke = generate_smoke(model, val_ds, device, cfg)
+                    for key, value in smoke.items():
+                        writer.add_scalar(f"val/generate_{key}", value, epoch)
+                    logger.info(
+                        f"epoch {epoch} generate 冒烟: "
+                        + ", ".join(f"{k}={v:.4f}" for k, v in smoke.items())
+                    )
+            elif len(val_ds) == 0:
+                logger.warning("验证集为空，跳过评估、冒烟与 best 选择（T-3）")
+
+            state = {
+                "epoch": epoch,
+                "model_state_dict": model.state_dict(),
+                "optimizer_state_dict": optimizer.state_dict(),
+                "scheduler_state_dict": scheduler.state_dict(),
+                "val_metrics": val_metrics,
+            }
+            improved = bool(val_metrics) and (
+                best_val is None or val_metrics["loss"] < best_val
+            )
+            if improved:
+                best_val = val_metrics["loss"]
+            if provenance is not None:
+                state.update(
+                    rng_state=capture_rng(),
+                    best_val_loss=best_val,
+                    global_step=global_step,
+                    train_metrics=train_metrics,
+                    run_provenance=provenance,
+                    invocation_config=OmegaConf.to_container(cfg, resolve=True),
+                )
+            _save_checkpoint(ckpt_dir / f"checkpoint_epoch_{epoch}.pt", state)
+            if improved:
+                _save_checkpoint(ckpt_dir / "best.pt", state)
+                logger.info(f"epoch {epoch}: 更新 best.pt（val loss={best_val:.4f}）")
+            _cleanup_old_checkpoints(
+                ckpt_dir,
+                epoch,
+                int(cfg.training.keep_last_epochs),
+                int(cfg.training.milestone_interval),
+            )
+
+        _save_checkpoint(ckpt_dir / "generator_final.pt", model.state_dict())
+        logger.info("阶段 2 训练完成，已导出 generator_final.pt")
+    finally:
+        writer.close()
+
+
+def run(cfg: DictConfig) -> None:
+    """运行训练；紧凑实验失败时保留恢复点并记录异常。"""
+    provenance = None
+    try:
+        provenance = prepare(cfg, "transformer") if enabled(cfg) else None
+        _run(cfg, provenance)
+    except BaseException as exc:
+        pending = (
+            Path(str(cfg.training.checkpoint_dir))
+            / "transformer"
+            / "compact_preparing.json"
+        )
+        if provenance is not None or (enabled(cfg) and pending.is_file()):
+            try:
+                record_failure(cfg, "transformer", exc)
+            except BaseException:
+                logger.exception("无法写入紧凑实验失败记录")
+        raise
 
 
 @hydra.main(config_path="../../configs", config_name="config", version_base="1.3")

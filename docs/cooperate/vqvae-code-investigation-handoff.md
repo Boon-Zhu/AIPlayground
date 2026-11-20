@@ -13,7 +13,7 @@
 
 ## 开始前读取
 
-1. [AGENTS.md](../../AGENTS.md)、[CONTEXT.md](../../CONTEXT.md)：仓库约定和标准术语。
+1. [AGENTS.md](../../AGENTS.md)、[GLOSSARY.md](../../GLOSSARY.md)：仓库约定和标准术语。
 2. [首轮小结](../reports/vqvae-round1-summary.md)：完整排查背景。
 3. [类别正则化对照](../reports/vqvae-code-regularization-round1.md)与
    [潜变量/梯度审计](../reports/vqvae-latent-gradient-round1.md)：本轮直接前序证据。

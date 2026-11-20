@@ -21,6 +21,50 @@ blendshape_extract:
   async_close_workers: 8
   fps_target: null              # null = 保持原帧率；30fps 重采样由 preprocess.py 负责
 
+blink_reference:
+  # scripts/build_blink_references.py 的待冻结判据；不得为正式运行预填猜测值。
+  close_threshold: null
+  pair_tolerance_frames: null
+  plateau_atol: null
+  rule_version: null
+  source_start_known: true
+  source_end_known: true
+
+# 评价协议未标定；全量字段显式冻结后才启用。
+blink_evaluation:
+  rule_version: null
+  count_base: null
+  miss_penalty: null
+  timing_tolerance_frames: null
+  stage1_tolerance: null
+  stage1_timing_tolerance_frames: null
+  duration_tolerance_frames: null
+  natural_duration_frames: null
+  quality_weight: null
+  matched_quality_ceiling_fraction: null
+
+# 独立质量协议：所有字段均须经证据冻结，不提供生产默认值。
+quality_evaluation:
+  version: null
+  sample_manifest: null
+  sample_sha256: null
+  generation_mode: null
+  mouth_channels: null
+  mouth_min_gt_change: null
+  mouth_max_change_error: null
+  mouth_max_position_error: null
+  static_channels: null
+  static_long_span: null
+  static_max_short_change: null
+  static_max_long_change: null
+  blink_max_penalty: null
+  mouth_min_clips: null
+  mouth_min_units: null
+  blink_min_clips: null
+  blink_min_units: null
+  static_min_clips: null
+  static_min_units: null
+
 asr_align:
   model_name: "Qwen/Qwen3-ForcedAligner-0.6B"
   device: "cuda"                        # 运行时经 utils.resolve_device() 解析（G17）
@@ -33,6 +77,7 @@ text_summarize:
   # 摘要模式（2026-09-23）：deterministic = 由 context.json/台词确定性装配（v0.1 默认，
   # 无需 API）；llm = 调用 DeepSeek（保留给长上下文数据源）。
   summary_mode: "deterministic"
+  provenance_enabled: true  # 摘要侧车绑定 Context/摘要来源指纹与派生版本
   unknown_placeholder: "未知"       # 字段缺失时的占位符（含义：本次输入未提供）
   max_summary_chars: 512            # 摘要文本总长上限，与 text_encoder.max_length 对齐
   current_line_max_chars: 60        # 语境装配中当前台词的单字段上限
