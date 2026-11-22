@@ -54,14 +54,14 @@ CLAUDE.local.md
 /models/*
 !/models/README.md
 
-# Hydra 训练运行产物（run dir 配置快照与 job 日志）
+# 本地资产、归档产物与运行产物均不纳入 Git（issue #6）。
+/assets/
+/artifacts/
 /outputs/
 /checkpoints/
 
-# 本地实验恢复快照与调查中间产物；保留原路径以维持代码指纹和复算入口。
-# 最终报告、ticket、实验实现及配置仍纳入版本管理范围，不忽略整个 .scratch。
-/.scratch/loss-design/stage1-runtime-20261107/
-/.scratch/loss-design/evidence/blink-threshold-20261107/
+# 本地工作空间；保留文件及原路径，不纳入 Git。
+/.scratch/
 
 # FaceIssue汇报相关素材
 FaceIssue/
