@@ -33,12 +33,42 @@ def mod() -> Any:
     return _load_module()
 
 
+_PREPROCESS_RESULTS: dict[tuple[Path, str], str] = {}
+
+
+@pytest.fixture(autouse=True)
+def lifecycle_interface_fixture(mod, monkeypatch):
+    """划分规则单测在公开接口注入结果；真实来源映射另有端到端覆盖。"""
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from src.data.preprocess_lifecycle import BatchResult, ClipResult
+
+    _PREPROCESS_RESULTS.clear()
+
+    def query(root):
+        return BatchResult(
+            "fixture",
+            "fixture",
+            {
+                cid: ClipResult(cid, outcome, (), True, {}, {})
+                for (path, cid), outcome in _PREPROCESS_RESULTS.items()
+                if path == Path(root).resolve()
+            },
+        )
+
+    monkeypatch.setattr(mod, "read_batch", query)
+    publisher = Mock()
+    monkeypatch.setattr(mod, "register_selection", publisher)
+    return SimpleNamespace(publisher=publisher)
+
+
 def _write_clip(mod: Any, root: Path, batch: str, clip_id: str) -> Path:
     """在 {batch}/{clip_id}/ 下写出四件套占位文件。"""
     clip_dir = root / batch / clip_id
     clip_dir.mkdir(parents=True, exist_ok=True)
     for suffix in mod.REQUIRED_SUFFIXES:
         (clip_dir / f"{clip_id}{suffix}").write_bytes(b"x")
+    _PREPROCESS_RESULTS[(clip_dir.parent.resolve(), clip_id)] = "success"
     return clip_dir
 
 

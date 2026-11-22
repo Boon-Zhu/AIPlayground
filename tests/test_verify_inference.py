@@ -19,6 +19,7 @@ import soundfile as sf
 import torch
 
 from src.blendshape import BLENDSHAPE_NAMES
+from src.data.preprocess_lifecycle import ClipResult
 from src.data.blink_references import (
     BlinkDetectionSettings,
     build_blink_source_reference,
@@ -44,6 +45,27 @@ def mod() -> Any:
     return _load_module()
 
 
+# These tests exercise inference metrics and frozen manifests. Preprocessing is
+# supplied at its public read interface; real consumer integration is tested in
+# test_preprocess_lifecycle_integration.py.
+_PREPROCESS_RESULTS: dict[tuple[Path, str], str] = {}
+
+
+@pytest.fixture(autouse=True)
+def lifecycle_query_fixture(mod, monkeypatch):
+    _PREPROCESS_RESULTS.clear()
+
+    def query(root):
+        clips = {
+            cid: ClipResult(cid, outcome, (), True, {}, {})
+            for (path, cid), outcome in _PREPROCESS_RESULTS.items()
+            if path == Path(root).resolve()
+        }
+        return clips
+
+    monkeypatch.setattr(mod, "read_results", query)
+
+
 def _make_clip(root: Path, batch: str, clip_id: str, seconds: float) -> Path:
     """构造一个六件套齐备的假片段。"""
     clip_dir = root / batch / clip_id
@@ -65,6 +87,7 @@ def _make_clip(root: Path, batch: str, clip_id: str, seconds: float) -> Path:
         (clip_dir / f"{clip_id}{suffix}").write_text(
             json.dumps(payload, ensure_ascii=False), encoding="utf-8"
         )
+    _PREPROCESS_RESULTS[(clip_dir.parent.resolve(), clip_id)] = "success"
     return clip_dir
 
 
@@ -82,16 +105,8 @@ def _make_roots(tmp_path: Path) -> tuple[Path, Path, Path]:
     (broken / "cs2_video_0001_0002_alignment.json").unlink()
     for batch in ("B1", "B4", "B5"):
         (raw / batch).mkdir(parents=True, exist_ok=True)
-    (processed / "B1" / "preprocess_failures.json").write_text(
-        json.dumps(
-            {
-                "total": 1,
-                "av_failures": [{"clip_id": "etk_G00001_01_01_002"}],
-                "llm_failures": [],
-            },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
+    _PREPROCESS_RESULTS[((processed / "B1").resolve(), "etk_G00001_01_01_002")] = (
+        "av_failure"
     )
     quality = tmp_path / "quality.json"
     quality.write_text(
@@ -123,10 +138,10 @@ def test_collect_clips_applies_exclusions(mod: Any, tmp_path: Path) -> None:
         "etk_G00001_01_01_001",
         "cs2_video_0001_0001",
     }
-    assert result.excluded["已登记失败"] == 1
+    assert result.excluded["预处理未确认成功"] == 1
     assert result.excluded["alignment 越界清单"] == 1
     assert result.excluded["时长越界"] == 1
-    assert result.excluded["六件套缺失"] == 1
+    assert result.excluded["预处理产物缺失"] == 1
     assert result.candidates["etk"] == 1
 
 
@@ -220,7 +235,7 @@ def test_dry_run_writes_sampling_without_models(
     assert code == 0
     sampling = json.loads((out / "sampling.json").read_text(encoding="utf-8"))
     assert len(sampling["selected"]) == 2
-    assert sampling["excluded"]["已登记失败"] == 1
+    assert sampling["excluded"]["预处理未确认成功"] == 1
 
 
 def _outcome(mod: Any, *, mae: float = 0.05, errors=(), violations=()) -> Any:
@@ -1518,11 +1533,7 @@ def test_main_frozen_quality_on_complementary_sources(
                 (changed_out / "metrics.json").read_text(encoding="utf-8")
             )
             assert {entry["clip_id"] for entry in changed["clips"]} == set(ids)
-            failure_path = processed / "B1" / "preprocess_failures.json"
-            failure_path.write_text(
-                json.dumps({"av_failures": [{"clip_id": ids[1]}], "llm_failures": []}),
-                encoding="utf-8",
-            )
+            _PREPROCESS_RESULTS[((processed / "B1").resolve(), ids[1])] = "av_failure"
             excluded_out = tmp_path / "excluded"
             changed_args[changed_args.index("--out") + 1] = str(excluded_out)
             assert mod.main(changed_args) == 1
@@ -1530,7 +1541,7 @@ def test_main_frozen_quality_on_complementary_sources(
                 (excluded_out / "metrics.json").read_text(encoding="utf-8")
             )
             assert any(ids[1] in reason for reason in excluded["gate"]["reasons"])
-            failure_path.unlink()
+            _PREPROCESS_RESULTS[((processed / "B1").resolve(), ids[1])] = "success"
             duplicate = _make_clip(processed, "B2", ids[0], 1.0)
             duplicate_out = tmp_path / "duplicate"
             changed_args[changed_args.index("--out") + 1] = str(duplicate_out)

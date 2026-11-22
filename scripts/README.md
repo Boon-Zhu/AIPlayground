@@ -23,3 +23,11 @@
 - 影片实验：`experiments/film_expansion/probe_film_asr*.py`、`probe_film_script_llm.py`、`probe_subtitle_*.py`、`probe_windows_gpu_memory.py`。
 
 实验脚本不保证向后兼容；改动算法或输出字段时，应在对应报告的复现章节记录新的命令和产物根目录。
+
+## 预处理生命周期与历史证据
+
+2026-11-22 起，`check_processed.py` 与 `verify_inference.py` 通过预处理生命周期模块查询结果；旧批次必须显式导入，查询不会自动迁移。新批次不再输出旧 checkpoint／失败清单／片段角色 sidecar 供消费者解释状态。操作与验证见[预处理生命周期重构记录](../docs/reports/preprocess-lifecycle-refactor.md)，接口见[集中问题审阅契约](../docs/plans/failure-review-interface.md)。
+
+`prepare_loss_experiment.py` 仍用于 `training=loss_round1/loss_round2` 绑定的历史证据转换，检查冻结 splits 指纹、历史清单与原始角色 sidecar；当前 `loss_dense_v3` 直接消费已冻结的准备结果。`investigate_vqvae.py` 为 `vqvae_investigation`／`vqvae_round1` 历史诊断保留原统计读取。它们不作为新生命周期批次的通用状态或准入入口；不能仅替换输入目录便假定适用，也不为运行它们重新生成兼容 sidecar。历史文件、SHA 与准入结论保持原事实。
+
+`make_dataset_splits.py`、`make_smoke_subset.py` 只选择生命周期模块确认成功的片段，链接后登记只读来源引用，不复制旧 sidecar 或生命周期状态。派生目录通过模块查询原批次身份和结果；旧派生目录不自动补写引用。推理冻结验收清单缺少 `preprocess_contract_version` 时沿用历史 v1 必需证据；明确声明 `2` 的新清单不再要求旧角色 sidecar，仍校验媒体与其余冻结凭据。新清单由调用方显式编制，不改写已有冻结清单。

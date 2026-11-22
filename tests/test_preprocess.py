@@ -20,11 +20,10 @@ from omegaconf import DictConfig, OmegaConf
 
 from src.data.blendshape_extract import BlendshapeFrameStats
 from src.data.preprocess import (
-    ClipInfo,
     ClipPreprocessor,
-    PreprocessQualityError,
-    _categorize_av_failure,
 )
+
+from src.data.preprocess_lifecycle import PreprocessQualityError, categorize_failure
 
 # 固定随机种子避免测试波动
 _FAKE_WAV = torch.zeros(2, 1600)  # (channels, samples)
@@ -112,10 +111,10 @@ def _pipeline_mocks(
     stats: BlendshapeFrameStats | None = None,
     alignment_words: int = 5,
 ) -> tuple[ExitStack, mock.MagicMock, mock.MagicMock]:
-    """Patch 音频/视频/Blendshape/ASR 依赖，供 _process_one 质量门测试。
+    """Patch 音频/视频/Blendshape/ASR 依赖，供媒体执行步骤测试。
 
     alignment_words=0 时写出空时间对齐信号 JSON；stats 为 None 时模拟
-    BlendshapeExtractor 未暴露统计（质量门跳过）。
+    BlendshapeExtractor 未暴露统计（由生命周期模块判为证据不足）。
     """
     mock_bs = mock.MagicMock()
     mock_bs.last_frame_stats = stats
@@ -205,6 +204,90 @@ class TestConfig:
 
 
 class TestMocked:
+    def test_keep_video_true_keeps_intermediate(self, tmp_path, preprocessor):
+        in_dir = tmp_path / "clips"
+        out_dir = tmp_path / "out"
+        _make_clip_dir(in_dir, "clip_001")
+
+        clip = preprocessor._scan_clips(in_dir)[0]
+        preprocessor._keep_video = True
+
+        video_30fps = in_dir / "clip_001" / "video_30fps.mp4"
+        video_30fps.touch()
+
+        p1, p2, p3 = self._patch_audio(preprocessor)
+        p4 = mock.patch.object(
+            preprocessor, "_resample_video", return_value=video_30fps
+        )
+
+        with p1, p2, p3, p4:
+            with mock.patch(
+                "src.data.blendshape_extract.BlendshapeExtractor"
+            ) as MockBS:
+                with mock.patch("src.data.asr_align.ASRAligner") as MockASR:
+                    mock_bs = mock.MagicMock()
+                    MockBS.return_value = mock_bs
+                    mock_asr = mock.MagicMock()
+                    MockASR.return_value = mock_asr
+
+                    preprocessor.execute_stage(clip, out_dir, "video")
+
+        assert video_30fps.exists()
+
+    def test_keep_video_false_deletes_intermediate(self, tmp_path, preprocessor):
+        in_dir = tmp_path / "clips"
+        out_dir = tmp_path / "out"
+        _make_clip_dir(in_dir, "clip_001")
+
+        clip = preprocessor._scan_clips(in_dir)[0]
+        preprocessor._keep_video = False
+
+        # 创建假的重采样视频
+        video_30fps = in_dir / "clip_001" / "video_30fps.mp4"
+        video_30fps.touch()
+
+        p1, p2, p3 = self._patch_audio(preprocessor)
+        p4 = mock.patch.object(
+            preprocessor, "_resample_video", return_value=video_30fps
+        )
+
+        with p1, p2, p3, p4:
+            with mock.patch(
+                "src.data.blendshape_extract.BlendshapeExtractor"
+            ) as MockBS:
+                with mock.patch("src.data.asr_align.ASRAligner") as MockASR:
+                    mock_bs = mock.MagicMock()
+                    MockBS.return_value = mock_bs
+                    mock_asr = mock.MagicMock()
+                    MockASR.return_value = mock_asr
+
+                    preprocessor.execute_stage(clip, out_dir, "video")
+
+        # 视频中间文件应被删除
+        assert not video_30fps.exists()
+
+    def test_execute_stage_reuses_aligner_across_clips(self, tmp_path, preprocessor):
+        """多个 clip 串行处理时只构造一次 ASRAligner、align_to_file 每 clip 调用。"""
+        in_dir = tmp_path / "clips"
+        out_dir = tmp_path / "out"
+        _make_clip_dir(in_dir, "clip_001")
+        _make_clip_dir(in_dir, "clip_002")
+        clips = preprocessor._scan_clips(in_dir)
+        assert len(clips) == 2
+
+        stack, _, mock_asr = _pipeline_mocks(preprocessor, alignment_words=3)
+        with (
+            stack,
+            mock.patch(
+                "src.data.asr_align.ASRAligner", return_value=mock_asr
+            ) as mock_cls,
+        ):
+            for clip in clips:
+                preprocessor.execute_stage(clip, out_dir, "audio")
+
+        assert mock_cls.call_count == 1
+        assert mock_asr.align_to_file.call_count == 2
+
     # ---- _scan_clips -----------------------------------------------------
 
     def test_scan_clips_parses_structure(self, tmp_path, preprocessor):
@@ -265,8 +348,6 @@ class TestMocked:
         clips = preprocessor._scan_clips(tmp_path)
         assert clips[0].character_overview == '{"name":"角色B"}'
 
-    # ---- _process_one ----------------------------------------------------
-
     @staticmethod
     def _patch_audio(preprocessor):
         """Patch 音频管线：_extract_audio, _separate_vocals, _resample_audio。"""
@@ -300,196 +381,13 @@ class TestMocked:
             side_effect=lambda p: p.parent / f"{p.stem}_30fps.mp4",
         )
 
-    def test_process_one_returns_expected_keys(self, tmp_path, preprocessor):
-        in_dir = tmp_path / "clips"
-        out_dir = tmp_path / "out"
-        _make_clip_dir(in_dir, "clip_001")
-
-        clip = preprocessor._scan_clips(in_dir)[0]
-
-        p1, p2, p3 = self._patch_audio(preprocessor)
-        p4 = self._patch_video(preprocessor)
-
-        with p1, p2, p3, p4:
-            with mock.patch(
-                "src.data.blendshape_extract.BlendshapeExtractor"
-            ) as MockBS:
-                with mock.patch("src.data.asr_align.ASRAligner") as MockASR:
-                    # Mock BlendshapeExtractor
-                    mock_bs = mock.MagicMock()
-                    MockBS.return_value = mock_bs
-
-                    # Mock ASRAligner
-                    mock_asr = mock.MagicMock()
-                    MockASR.return_value = mock_asr
-
-                    report = preprocessor._process_one(clip, out_dir, force=False)
-
-        assert report["clip_id"] == "clip_001"
-        assert "steps" in report
-        assert "audio" in report["steps"]
-        assert "blendshape" in report["steps"]
-        assert "alignment" in report["steps"]
-
     # ---- B2-13 skip / force -----------------------------------------------
-
-    def test_process_skips_existing_on_no_force(self, tmp_path, preprocessor):
-        in_dir = tmp_path / "clips"
-        out_dir = tmp_path / "out"
-        _make_clip_dir(in_dir, "clip_001")
-
-        # 预创建输出文件以触发 skip 逻辑
-        clip_out = out_dir / "clip_001"
-        clip_out.mkdir(parents=True, exist_ok=True)
-        (clip_out / "clip_001_blendshape.npy").touch()
-        (clip_out / "clip_001_alignment.json").touch()
-
-        clip = preprocessor._scan_clips(in_dir)[0]
-
-        p1, p2, p3 = self._patch_audio(preprocessor)
-        p4 = self._patch_video(preprocessor)
-
-        with p1, p2, p3, p4:
-            with mock.patch(
-                "src.data.blendshape_extract.BlendshapeExtractor"
-            ) as MockBS:
-                with mock.patch("src.data.asr_align.ASRAligner") as MockASR:
-                    mock_bs = mock.MagicMock()
-                    MockBS.return_value = mock_bs
-                    mock_asr = mock.MagicMock()
-                    MockASR.return_value = mock_asr
-
-                    preprocessor._process_one(clip, out_dir, force=False)
-
-                    # extract_to_file / align_to_file 应收到 force=False
-                    assert mock_bs.extract_to_file.call_args[1]["force"] is False
-                    assert mock_asr.align_to_file.call_args[1]["force"] is False
-
-    def test_process_overwrites_on_force(self, tmp_path, preprocessor):
-        in_dir = tmp_path / "clips"
-        out_dir = tmp_path / "out"
-        _make_clip_dir(in_dir, "clip_001")
-
-        clip = preprocessor._scan_clips(in_dir)[0]
-
-        p1, p2, p3 = self._patch_audio(preprocessor)
-        p4 = self._patch_video(preprocessor)
-
-        with p1, p2, p3, p4:
-            with mock.patch(
-                "src.data.blendshape_extract.BlendshapeExtractor"
-            ) as MockBS:
-                with mock.patch("src.data.asr_align.ASRAligner") as MockASR:
-                    mock_bs = mock.MagicMock()
-                    MockBS.return_value = mock_bs
-                    mock_asr = mock.MagicMock()
-                    MockASR.return_value = mock_asr
-
-                    preprocessor._process_one(clip, out_dir, force=True)
-
-                    assert mock_bs.extract_to_file.call_args[1]["force"] is True
-                    assert mock_asr.align_to_file.call_args[1]["force"] is True
 
     # ---- B2-12 错误恢复 ---------------------------------------------------
 
-    def test_clip_failure_does_not_stop_batch(self, tmp_path, preprocessor):
-        """单个片段失败不应中断批量处理，且应记录错误。"""
-        in_dir = tmp_path / "clips"
-        out_dir = tmp_path / "out"
-        _make_clip_dir(in_dir, "clip_001")
-        _make_clip_dir(in_dir, "clip_002")
-
-        p_scan = mock.patch.object(
-            preprocessor,
-            "_scan_clips",
-            return_value=[
-                ClipInfo("clip_001", Path("/tmp/c1/video.mp4"), "台词1", "", ""),
-                ClipInfo("clip_002", Path("/tmp/c2/video.mp4"), "台词2", "", ""),
-            ],
-        )
-        p_checkpoint_load = mock.patch.object(
-            preprocessor, "_checkpoint_load", return_value=set()
-        )
-        p_checkpoint_save = mock.patch.object(preprocessor, "_checkpoint_save")
-        p_write_report = mock.patch.object(preprocessor, "_write_report")
-
-        # clip_001 失败，clip_002 成功
-        call_count = [0]
-
-        def _process_one_side_effect(clip, out_dir, force):
-            call_count[0] += 1
-            if call_count[0] == 1:  # clip_001
-                raise RuntimeError("模拟处理失败")
-            return {"clip_id": clip.clip_id, "status": "pending_llm", "steps": {}}
-
-        p_process_one = mock.patch.object(
-            preprocessor,
-            "_process_one",
-            side_effect=_process_one_side_effect,
-        )
-
-        # Mock LLM 摘要以避免 DEEPSEEK_API_KEY 依赖
-        p_call_summarize = mock.patch.object(
-            preprocessor,
-            "_call_summarize",
-            return_value={"emotion": "测试", "traits": ["沉着"], "context": "测试"},
-        )
-
-        with (
-            p_scan,
-            p_checkpoint_load,
-            p_checkpoint_save,
-            p_write_report,
-            p_process_one,
-            p_call_summarize,
-        ):
-            reports = preprocessor.process(in_dir, out_dir)
-
-        # clip_001 失败、clip_002 成功
-        statuses = {r["clip_id"]: r["status"] for r in reports}
-        assert statuses["clip_001"] == "error"
-        assert statuses["clip_002"] == "ok"  # pending_llm → ok（无 LLM 调用）
-
     # ---- checkpoint --------------------------------------------------------
 
-    def test_checkpoint_save_and_load(self, tmp_path, preprocessor):
-        out_dir = tmp_path / "out"
-        out_dir.mkdir(parents=True, exist_ok=True)
-
-        preprocessor._checkpoint_save("clip_001", out_dir)
-        preprocessor._checkpoint_save("clip_003", out_dir)
-
-        completed = preprocessor._checkpoint_load(out_dir)
-        assert completed == {"clip_001", "clip_003"}
-
-        # 幂等：重复 save 不产生重复
-        preprocessor._checkpoint_save("clip_001", out_dir)
-        completed2 = preprocessor._checkpoint_load(out_dir)
-        assert completed2 == {"clip_001", "clip_003"}
-
-    def test_checkpoint_load_missing_file(self, tmp_path, preprocessor):
-        out_dir = tmp_path / "nonexistent"
-        completed = preprocessor._checkpoint_load(out_dir)
-        assert completed == set()
-
     # ---- 报告 --------------------------------------------------------------
-
-    def test_report_counts_succeeded_failed(self, tmp_path, preprocessor):
-        out_dir = tmp_path / "out"
-        out_dir.mkdir(parents=True)
-
-        reports = [
-            {"clip_id": "c1", "status": "ok"},
-            {"clip_id": "c2", "status": "ok"},
-            {"clip_id": "c3", "status": "error", "error": "失败"},
-        ]
-        preprocessor._write_report(out_dir, reports)
-
-        report_path = out_dir / "preprocess_report.json"
-        data = json.loads(report_path.read_text(encoding="utf-8"))
-        assert data["total"] == 3
-        assert data["succeeded"] == 2
-        assert data["failed"] == 1
 
     # ---- 限速 --------------------------------------------------------------
 
@@ -509,23 +407,6 @@ class TestMocked:
         assert preprocessor._last_request_time > old_time
 
     # ---- LLM summarization skip -------------------------------------------
-
-    def test_call_summarize_skips_existing(self, tmp_path, preprocessor):
-        in_dir = tmp_path / "clips"
-        out_dir = tmp_path / "out"
-        _make_clip_dir(in_dir, "clip_001")
-
-        clip_out = out_dir / "clip_001"
-        clip_out.mkdir(parents=True, exist_ok=True)
-        summary_file = clip_out / "clip_001_summary.json"
-        summary_file.write_text(
-            json.dumps({"emotion": "平静", "traits": ["沉着"], "context": "测试"}),
-            encoding="utf-8",
-        )
-
-        clip = preprocessor._scan_clips(in_dir)[0]
-        result = preprocessor._call_summarize(clip, out_dir, force=False)
-        assert result["emotion"] == "平静"
 
     def test_call_summarize_deterministic_mode_without_api(
         self, tmp_path, preprocessor
@@ -564,7 +445,7 @@ class TestMocked:
             mock.patch.object(preprocessor, "_get_pipeline_cfg", return_value=det_cfg),
             mock.patch.dict("os.environ", {}, clear=True),
         ):
-            result = preprocessor._call_summarize(clip, out_dir, force=False)
+            result = preprocessor._call_summarize(clip, out_dir)
 
         assert result["emotion"] == "平静"
         assert result["traits"] == ["沉着"]
@@ -607,7 +488,7 @@ class TestMocked:
             preprocessor, "_get_pipeline_cfg", return_value=summarize_cfg
         ):
             first = preprocessor._call_summarize(
-                preprocessor._scan_clips(in_dir)[0], out_dir, force=False
+                preprocessor._scan_clips(in_dir)[0], out_dir
             )
             first_provenance = json.loads(
                 (out_dir / "clip_001" / "clip_001_summary_provenance.json").read_text(
@@ -624,7 +505,7 @@ class TestMocked:
                 encoding="utf-8",
             )
             second = preprocessor._call_summarize(
-                preprocessor._scan_clips(in_dir)[0], out_dir, force=False
+                preprocessor._scan_clips(in_dir)[0], out_dir
             )
             second_provenance = json.loads(
                 (out_dir / "clip_001" / "clip_001_summary_provenance.json").read_text(
@@ -670,7 +551,7 @@ class TestMocked:
         with mock.patch.object(
             preprocessor, "_get_pipeline_cfg", return_value=summarize_cfg
         ):
-            first = preprocessor._call_summarize(clip, out_dir, force=False)
+            first = preprocessor._call_summarize(clip, out_dir)
             summary_path = out_dir / "clip_001" / "clip_001_summary.json"
             summary_path.write_text(
                 json.dumps(
@@ -679,77 +560,13 @@ class TestMocked:
                 ),
                 encoding="utf-8",
             )
-            second = preprocessor._call_summarize(clip, out_dir, force=False)
+            second = preprocessor._call_summarize(clip, out_dir)
             saved = json.loads(summary_path.read_text(encoding="utf-8"))
 
         assert first["emotion"] == "平静"
         assert second == first
         assert saved == first
         assert "前后对话" in str(saved["context"])
-
-    def test_process_refreshes_stale_summary_for_completed_clip(
-        self, tmp_path, preprocessor
-    ):
-        in_dir = tmp_path / "clips"
-        out_dir = tmp_path / "out"
-        clip_dir = _make_clip_dir(
-            in_dir,
-            "clip_001",
-            context_json={
-                "current_line": "这是测试台词",
-                "dialogue_context": "甲：第一版上下文",
-                "character_overview": {
-                    "name": "甲",
-                    "traits": ["沉着"],
-                    "current_emotion": "平静",
-                },
-            },
-        )
-        summarize_cfg = OmegaConf.create(
-            {
-                "text_summarize": {
-                    "summary_mode": "deterministic",
-                    "provenance_enabled": True,
-                    "unknown_placeholder": "未知",
-                    "max_summary_chars": 512,
-                    "current_line_max_chars": 60,
-                    "scene_summary_max_chars": 150,
-                }
-            }
-        )
-
-        with mock.patch.object(
-            preprocessor, "_get_pipeline_cfg", return_value=summarize_cfg
-        ):
-            preprocessor._call_summarize(
-                preprocessor._scan_clips(in_dir)[0], out_dir, force=False
-            )
-            preprocessor._checkpoint_save("clip_001", out_dir)
-
-            changed_context = json.loads(
-                (clip_dir / "context.json").read_text(encoding="utf-8")
-            )
-            changed_context["dialogue_context"] = "甲：第二版上下文"
-            (clip_dir / "context.json").write_text(
-                json.dumps(changed_context, ensure_ascii=False),
-                encoding="utf-8",
-            )
-
-            reports = preprocessor.process(in_dir, out_dir, force=False)
-
-        assert len(reports) == 1
-        assert reports[0]["clip_id"] == "clip_001"
-        assert reports[0]["status"] == "ok"
-        assert reports[0]["summary_refreshed"] is True
-        audit = json.loads(
-            (out_dir / "context_version_refresh.json").read_text(encoding="utf-8")
-        )
-        assert audit["total"] == 1
-        assert audit["clips"][0]["derived_version"].startswith("sha256:")
-        saved = json.loads(
-            (out_dir / "clip_001" / "clip_001_summary.json").read_text(encoding="utf-8")
-        )
-        assert "第二版上下文" in str(saved["context"])
 
     # ---- ASR 实例复用（2026-09-23） --------------------------------------
 
@@ -767,159 +584,9 @@ class TestMocked:
         assert first is second
         assert mock_cls.call_count == 1
 
-    def test_process_one_reuses_aligner_across_clips(self, tmp_path, preprocessor):
-        """多个 clip 串行处理时只构造一次 ASRAligner、align_to_file 每 clip 调用。"""
-        in_dir = tmp_path / "clips"
-        out_dir = tmp_path / "out"
-        _make_clip_dir(in_dir, "clip_001")
-        _make_clip_dir(in_dir, "clip_002")
-        clips = preprocessor._scan_clips(in_dir)
-        assert len(clips) == 2
-
-        stack, _, mock_asr = _pipeline_mocks(preprocessor, alignment_words=3)
-        with (
-            stack,
-            mock.patch(
-                "src.data.asr_align.ASRAligner", return_value=mock_asr
-            ) as mock_cls,
-        ):
-            for clip in clips:
-                preprocessor._process_one(clip, out_dir, force=True)
-
-        assert mock_cls.call_count == 1
-        assert mock_asr.align_to_file.call_count == 2
-
     # ---- keep_video flag ---------------------------------------------------
 
-    def test_keep_video_false_deletes_intermediate(self, tmp_path, preprocessor):
-        in_dir = tmp_path / "clips"
-        out_dir = tmp_path / "out"
-        _make_clip_dir(in_dir, "clip_001")
-
-        clip = preprocessor._scan_clips(in_dir)[0]
-        preprocessor._keep_video = False
-
-        # 创建假的重采样视频
-        video_30fps = in_dir / "clip_001" / "video_30fps.mp4"
-        video_30fps.touch()
-
-        p1, p2, p3 = self._patch_audio(preprocessor)
-        p4 = mock.patch.object(
-            preprocessor, "_resample_video", return_value=video_30fps
-        )
-
-        with p1, p2, p3, p4:
-            with mock.patch(
-                "src.data.blendshape_extract.BlendshapeExtractor"
-            ) as MockBS:
-                with mock.patch("src.data.asr_align.ASRAligner") as MockASR:
-                    mock_bs = mock.MagicMock()
-                    MockBS.return_value = mock_bs
-                    mock_asr = mock.MagicMock()
-                    MockASR.return_value = mock_asr
-
-                    preprocessor._process_one(clip, out_dir, force=False)
-
-        # 视频中间文件应被删除
-        assert not video_30fps.exists()
-
-    def test_keep_video_true_keeps_intermediate(self, tmp_path, preprocessor):
-        in_dir = tmp_path / "clips"
-        out_dir = tmp_path / "out"
-        _make_clip_dir(in_dir, "clip_001")
-
-        clip = preprocessor._scan_clips(in_dir)[0]
-        preprocessor._keep_video = True
-
-        video_30fps = in_dir / "clip_001" / "video_30fps.mp4"
-        video_30fps.touch()
-
-        p1, p2, p3 = self._patch_audio(preprocessor)
-        p4 = mock.patch.object(
-            preprocessor, "_resample_video", return_value=video_30fps
-        )
-
-        with p1, p2, p3, p4:
-            with mock.patch(
-                "src.data.blendshape_extract.BlendshapeExtractor"
-            ) as MockBS:
-                with mock.patch("src.data.asr_align.ASRAligner") as MockASR:
-                    mock_bs = mock.MagicMock()
-                    MockBS.return_value = mock_bs
-                    mock_asr = mock.MagicMock()
-                    MockASR.return_value = mock_asr
-
-                    preprocessor._process_one(clip, out_dir, force=False)
-
-        assert video_30fps.exists()
-
     # ---- manifest → video_splitter 集成 -----------------------------------
-
-    def test_manifest_calls_video_splitter(self, tmp_path, preprocessor):
-        """--manifest 应调用 VideoSplitter.run()，产出至 input_dir。"""
-        in_dir = tmp_path / "clips"
-        out_dir = tmp_path / "out"
-        _make_clip_dir(in_dir, "clip_001")
-        manifest = tmp_path / "segments.json"
-        manifest.write_text(
-            json.dumps(
-                {
-                    "source_video": str(tmp_path / "source.mp4"),
-                    "segments": [
-                        {
-                            "start": 0,
-                            "end": 5,
-                            "transcript": "台词",
-                        }
-                    ],
-                }
-            ),
-            encoding="utf-8",
-        )
-        # 创建源视频空文件（Q3 fail-fast 校验）
-        (tmp_path / "source.mp4").touch()
-
-        # Mock _process_one + LLM 以避免真实管线调用
-        p_scan = mock.patch.object(
-            preprocessor,
-            "_scan_clips",
-            return_value=[
-                ClipInfo("clip_001", in_dir / "clip_001" / "video.mp4", "台词", "", ""),
-            ],
-        )
-        p_process_one = mock.patch.object(
-            preprocessor,
-            "_process_one",
-            return_value={"clip_id": "clip_001", "status": "pending_llm", "steps": {}},
-        )
-        p_call_summarize = mock.patch.object(
-            preprocessor,
-            "_call_summarize",
-            return_value={"emotion": "测试", "traits": ["沉着"], "context": "测试"},
-        )
-        p_checkpoint = mock.patch.object(
-            preprocessor, "_checkpoint_load", return_value=set()
-        )
-        p_checkpoint_save = mock.patch.object(preprocessor, "_checkpoint_save")
-        p_write_report = mock.patch.object(preprocessor, "_write_report")
-
-        with (
-            p_scan,
-            p_process_one,
-            p_call_summarize,
-            p_checkpoint,
-            p_checkpoint_save,
-            p_write_report,
-        ):
-            reports = preprocessor.process(
-                in_dir,
-                out_dir,
-                force=False,
-            )
-
-        # clip_001 应成功处理
-        statuses = {r["clip_id"]: r.get("status") for r in reports}
-        assert statuses.get("clip_001") == "ok"
 
     def test_preprocess_clips_with_manifest(self, tmp_path):
         """preprocess_clips(manifest_path=...) 应先调 VideoSplitter 再处理。"""
@@ -992,130 +659,6 @@ class TestQualityGates:
         path.write_text("not-json", encoding="utf-8")
         assert preprocessor._alignment_word_count(path) is None
 
-    def test_empty_alignment_fails(self, tmp_path, preprocessor) -> None:
-        in_dir = tmp_path / "clips"
-        out_dir = tmp_path / "out"
-        _make_clip_dir(in_dir, "clip_001")
-        clip = preprocessor._scan_clips(in_dir)[0]
-
-        stack, _, _ = _pipeline_mocks(preprocessor, alignment_words=0)
-        with stack:
-            with pytest.raises(PreprocessQualityError) as exc_info:
-                preprocessor._process_one(clip, out_dir, force=False)
-
-        assert exc_info.value.step == "asr_align"
-        assert exc_info.value.category == "时间对齐信号为空"
-        assert "时间对齐信号为空" in str(exc_info.value)
-
-    def test_nonempty_alignment_passes(self, tmp_path, preprocessor) -> None:
-        in_dir = tmp_path / "clips"
-        out_dir = tmp_path / "out"
-        _make_clip_dir(in_dir, "clip_001")
-        clip = preprocessor._scan_clips(in_dir)[0]
-
-        stack, _, _ = _pipeline_mocks(preprocessor, alignment_words=3)
-        with stack:
-            report = preprocessor._process_one(clip, out_dir, force=False)
-
-        assert report["steps"]["alignment"].endswith("clip_001_alignment.json")
-
-    def test_valid_frame_ratio_below_threshold_fails(
-        self, tmp_path, preprocessor
-    ) -> None:
-        in_dir = tmp_path / "clips"
-        out_dir = tmp_path / "out"
-        _make_clip_dir(in_dir, "clip_001")
-        clip = preprocessor._scan_clips(in_dir)[0]
-
-        stats = BlendshapeFrameStats(
-            total_frames=100,
-            valid_frames=10,
-            no_face_frames=90,
-            multi_face_frames=0,
-        )
-        stack, _, _ = _pipeline_mocks(preprocessor, stats=stats, alignment_words=3)
-        with stack:
-            with pytest.raises(PreprocessQualityError) as exc_info:
-                preprocessor._process_one(clip, out_dir, force=False)
-
-        assert exc_info.value.step == "blendshape"
-        assert exc_info.value.category == "有效帧占比不足"
-        assert "10.0%" in str(exc_info.value)
-        assert "有效 10/100 帧" in str(exc_info.value)
-
-    def test_valid_frame_ratio_at_threshold_passes(
-        self, tmp_path, preprocessor
-    ) -> None:
-        """占比恰好等于阈值（0.5）不算失败（严格小于才失败）。"""
-        in_dir = tmp_path / "clips"
-        out_dir = tmp_path / "out"
-        _make_clip_dir(in_dir, "clip_001")
-        clip = preprocessor._scan_clips(in_dir)[0]
-
-        stats = BlendshapeFrameStats(
-            total_frames=100,
-            valid_frames=50,
-            no_face_frames=40,
-            multi_face_frames=10,
-        )
-        stack, _, _ = _pipeline_mocks(preprocessor, stats=stats, alignment_words=3)
-        with stack:
-            report = preprocessor._process_one(clip, out_dir, force=False)
-
-        assert report["steps"]["blendshape"].endswith("clip_001_blendshape.npy")
-
-    def test_min_valid_frame_ratio_override(self, tmp_path, preprocessor) -> None:
-        """YAML 阈值可被覆盖：0.6 在默认 0.5 下通过、在 0.7 下失败。"""
-        in_dir = tmp_path / "clips"
-        out_dir = tmp_path / "out"
-        _make_clip_dir(in_dir, "clip_001")
-        clip = preprocessor._scan_clips(in_dir)[0]
-        stats = BlendshapeFrameStats(
-            total_frames=100,
-            valid_frames=60,
-            no_face_frames=40,
-            multi_face_frames=0,
-        )
-
-        stack, _, _ = _pipeline_mocks(preprocessor, stats=stats, alignment_words=3)
-        with stack:
-            report = preprocessor._process_one(clip, out_dir, force=False)
-        assert report["steps"]["blendshape"]
-
-        override_cfg = OmegaConf.create(
-            {
-                "blendshape_extract": {"min_valid_frame_ratio": 0.7},
-                "asr_align": {},
-            }
-        )
-        stack, _, _ = _pipeline_mocks(preprocessor, stats=stats, alignment_words=3)
-        with stack:
-            with mock.patch.object(
-                preprocessor, "_get_pipeline_cfg", return_value=override_cfg
-            ):
-                with pytest.raises(PreprocessQualityError) as exc_info:
-                    preprocessor._process_one(clip, out_dir, force=False)
-        assert exc_info.value.category == "有效帧占比不足"
-
-    def test_invalid_min_valid_frame_ratio_raises(self, tmp_path, preprocessor) -> None:
-        in_dir = tmp_path / "clips"
-        out_dir = tmp_path / "out"
-        _make_clip_dir(in_dir, "clip_001")
-        clip = preprocessor._scan_clips(in_dir)[0]
-        bad_cfg = OmegaConf.create(
-            {
-                "blendshape_extract": {"min_valid_frame_ratio": 1.5},
-                "asr_align": {},
-            }
-        )
-        stack, _, _ = _pipeline_mocks(preprocessor, alignment_words=3)
-        with stack:
-            with mock.patch.object(
-                preprocessor, "_get_pipeline_cfg", return_value=bad_cfg
-            ):
-                with pytest.raises(ValueError, match="min_valid_frame_ratio"):
-                    preprocessor._process_one(clip, out_dir, force=False)
-
     def test_config_default_loaded_from_yaml(self) -> None:
         cfg = OmegaConf.load("configs/pipeline/default.yaml")
         assert cfg.blendshape_extract.min_valid_frame_ratio == 0.5
@@ -1136,8 +679,8 @@ class TestFailureCategorization:
             ("完全未知的错误", "其他"),
         ],
     )
-    def test_categorize_av_failure(self, message, expected_category) -> None:
-        step, category = _categorize_av_failure(ValueError(message))
+    def test_categorize_failure(self, message, expected_category) -> None:
+        step, category = categorize_failure(ValueError(message))
         assert category == expected_category
 
     def test_categorize_quality_error_passthrough(self) -> None:
@@ -1146,10 +689,10 @@ class TestFailureCategorization:
             category="时间对齐信号为空",
             message="时间对齐信号为空",
         )
-        assert _categorize_av_failure(exc) == ("asr_align", "时间对齐信号为空")
+        assert categorize_failure(exc) == ("asr_align", "时间对齐信号为空")
 
     def test_av_failure_categories_cover_required_enum(self) -> None:
-        from src.data.preprocess import AV_FAILURE_CATEGORIES
+        from src.data.preprocess_lifecycle import AV_FAILURE_CATEGORIES
 
         required = {
             "全帧无人脸",
@@ -1163,101 +706,6 @@ class TestFailureCategorization:
 
 # ---------------------------------------------------------------------------
 # TestFailuresFile（结构化失败清单）
-# ---------------------------------------------------------------------------
-
-
-class TestFailuresFile:
-    def test_write_failures_empty(self, tmp_path, preprocessor) -> None:
-        out_dir = tmp_path / "out"
-        out_dir.mkdir()
-        preprocessor._write_failures(out_dir, [], [])
-        data = json.loads(
-            (out_dir / "preprocess_failures.json").read_text(encoding="utf-8")
-        )
-        assert data == {"total": 0, "av_failures": [], "llm_failures": []}
-
-    def test_failures_file_separates_av_and_llm(self, tmp_path, preprocessor) -> None:
-        in_dir = tmp_path / "clips"
-        out_dir = tmp_path / "out"
-        for clip_id in ("clip_001", "clip_002", "clip_003"):
-            _make_clip_dir(in_dir, clip_id)
-
-        def _process_one(clip, output_dir, force):
-            if clip.clip_id == "clip_001":
-                raise ValueError("全部 100 帧未检出人脸，请检查视频内容")
-            return {"clip_id": clip.clip_id, "steps": {}}
-
-        def _summarize(clip, output_dir, force):
-            if clip.clip_id == "clip_002":
-                raise RuntimeError("API 超时")
-            return {"emotion": "平静", "traits": [], "context": ""}
-
-        with (
-            mock.patch.object(preprocessor, "_process_one", side_effect=_process_one),
-            mock.patch.object(preprocessor, "_call_summarize", side_effect=_summarize),
-            mock.patch.object(preprocessor, "_checkpoint_load", return_value=set()),
-            mock.patch.object(preprocessor, "_checkpoint_save"),
-        ):
-            reports = preprocessor.process(in_dir, out_dir)
-
-        data = json.loads(
-            (out_dir / "preprocess_failures.json").read_text(encoding="utf-8")
-        )
-        assert data["total"] == 2
-        assert data["av_failures"] == [
-            {
-                "clip_id": "clip_001",
-                "step": "blendshape",
-                "error": "全部 100 帧未检出人脸，请检查视频内容",
-                "category": "全帧无人脸",
-            }
-        ]
-        assert len(data["llm_failures"]) == 1
-        llm = data["llm_failures"][0]
-        assert llm["clip_id"] == "clip_002"
-        assert llm["step"] == "summary"
-        assert llm["category"] == "LLM 文本摘要失败"
-        assert "API 超时" in llm["error"]
-
-        # 成功 clip 不进入失败清单；report 同步带 step/category
-        report_by_id = {r["clip_id"]: r for r in reports}
-        assert report_by_id["clip_003"]["status"] == "ok"
-        assert report_by_id["clip_001"]["category"] == "全帧无人脸"
-        assert report_by_id["clip_002"]["category"] == "LLM 文本摘要失败"
-        failed_ids = {f["clip_id"] for f in data["av_failures"] + data["llm_failures"]}
-        assert failed_ids == {"clip_001", "clip_002"}
-
-    def test_process_writes_empty_failures_when_all_ok(
-        self, tmp_path, preprocessor
-    ) -> None:
-        in_dir = tmp_path / "clips"
-        out_dir = tmp_path / "out"
-        _make_clip_dir(in_dir, "clip_001")
-
-        with (
-            mock.patch.object(
-                preprocessor,
-                "_process_one",
-                return_value={"clip_id": "clip_001", "steps": {}},
-            ),
-            mock.patch.object(
-                preprocessor,
-                "_call_summarize",
-                return_value={"emotion": "平静", "traits": [], "context": ""},
-            ),
-            mock.patch.object(preprocessor, "_checkpoint_load", return_value=set()),
-            mock.patch.object(preprocessor, "_checkpoint_save"),
-        ):
-            preprocessor.process(in_dir, out_dir)
-
-        data = json.loads(
-            (out_dir / "preprocess_failures.json").read_text(encoding="utf-8")
-        )
-        assert data == {"total": 0, "av_failures": [], "llm_failures": []}
-
-
-# ---------------------------------------------------------------------------
-# TestCLI
 # ---------------------------------------------------------------------------
 
 
@@ -1301,22 +749,10 @@ class TestCLI:
 
 
 class TestAudioWavSource:
-    def test_scan_clips_detects_audio_wav(self, tmp_path, preprocessor):
-        """clip 目录含 audio.wav 时 ClipInfo.audio_path 被填充。"""
-        _make_clip_dir(tmp_path, "clip_001", with_audio=True)
-        clips = preprocessor._scan_clips(tmp_path)
-        assert clips[0].audio_path == tmp_path / "clip_001" / "audio.wav"
-
-    def test_scan_clips_without_audio_wav_is_none(self, tmp_path, preprocessor):
-        """既有 clip（无 audio.wav）audio_path 为 None，行为不变。"""
-        _make_clip_dir(tmp_path, "clip_001")
-        clips = preprocessor._scan_clips(tmp_path)
-        assert clips[0].audio_path is None
-
-    def test_process_one_uses_audio_wav_when_present(
+    def test_execute_stage_uses_audio_wav_when_present(
         self, tmp_path, preprocessor
     ) -> None:
-        """_process_one 音频源解析：存在 audio.wav 时优先传给 _extract_audio。"""
+        """execute_stage 音频源解析：存在 audio.wav 时优先传给 _extract_audio。"""
         import torchaudio
 
         in_dir = tmp_path / "clips"
@@ -1356,14 +792,24 @@ class TestAudioWavSource:
                         MockBS.return_value.extract_to_file.return_value = None
                         with mock.patch("src.data.asr_align.ASRAligner") as MockAligner:
                             MockAligner.return_value.align_to_file.return_value = None
-                            report = preprocessor._process_one(
-                                clip, out_dir, force=False
-                            )
+                            report = preprocessor.execute_stage(clip, out_dir, "audio")
 
         assert captured == [wav_path]
         assert report["steps"]["audio"] == str(
             out_dir / "clip_001" / "clip_001_vocals.wav"
         )
+
+    def test_scan_clips_detects_audio_wav(self, tmp_path, preprocessor):
+        """clip 目录含 audio.wav 时 ClipInfo.audio_path 被填充。"""
+        _make_clip_dir(tmp_path, "clip_001", with_audio=True)
+        clips = preprocessor._scan_clips(tmp_path)
+        assert clips[0].audio_path == tmp_path / "clip_001" / "audio.wav"
+
+    def test_scan_clips_without_audio_wav_is_none(self, tmp_path, preprocessor):
+        """既有 clip（无 audio.wav）audio_path 为 None，行为不变。"""
+        _make_clip_dir(tmp_path, "clip_001")
+        clips = preprocessor._scan_clips(tmp_path)
+        assert clips[0].audio_path is None
 
     @staticmethod
     def _patch_audio_core(preprocessor):

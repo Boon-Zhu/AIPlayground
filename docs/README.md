@@ -23,7 +23,7 @@ docs/
 |-----------|------|
 | 了解项目需求与整体架构 | [architecture/ModelConstruction.md](architecture/ModelConstruction.md) |
 | 查架构选型理由 | [architecture/ADR.md](architecture/ADR.md) |
-| 查功能依赖或推进预处理、影片复核、阶段 2 准备、checkpoint 深模块改造 | [架构调查与用户决议（2026-11-20）](../.scratch/architecture-review-2026-11-20/README.md)（候选 1/3/4 初步认可可做，2 待讨论；尚未实施） |
+| 查功能依赖或推进预处理、影片复核、阶段 2 准备、checkpoint 深模块改造 | [架构调查与用户决议（2026-11-20）](../.scratch/architecture-review-2026-11-20/README.md)（历史调查；预处理当前实现见[生命周期重构记录](reports/preprocess-lifecycle-refactor.md)，其他候选以对应议题为准） |
 | 写代码前查规范 | [standards/CodeStandards.md](standards/CodeStandards.md) |
 | 确认领域术语 | [GLOSSARY.md](../GLOSSARY.md) |
 | 修改 VQ-VAE | [plans/vq-vae-plan.md](plans/vq-vae-plan.md) |
@@ -38,6 +38,7 @@ docs/
 | 查当前阶段 1 全帧原时间监督与新训练入口 | [已接入实现、证据边界与历史复现](reports/dense-original-time-integration.md) |
 | 审阅表情生成 loss 语义规格与待标定边界 | [plans/loss-design-spec.md](plans/loss-design-spec.md) |
 | 修改数据管线（MediaPipe / preprocess） | [plans/mediapipe-plan.md](plans/mediapipe-plan.md)、[plans/preprocess-plan.md](plans/preprocess-plan.md) |
+| 修改预处理生命周期或查询／导入旧批次 | [集中问题审阅接口契约](plans/failure-review-interface.md)（2026-11-22 确认）、[重构行为与验证](reports/preprocess-lifecycle-refactor.md) |
 | 修改 video_splitter | [plans/video-splitter-plan.md](plans/video-splitter-plan.md) |
 | 跑 preprocess 生产批次 | [plans/preprocess-production-run-plan.md](plans/preprocess-production-run-plan.md) |
 | 生成 cs2_video 背景上下文（preprocess 前置） | [plans/cs2-context-generation-plan.md](plans/cs2-context-generation-plan.md) |
@@ -109,7 +110,8 @@ docs/
 | [video-splitter-plan.md](plans/video-splitter-plan.md) | 第二批：视频切分 | ✅ 完成 |
 | [film-expansion-plan.md](plans/film-expansion-plan.md) | 剧本辅助影片扩容：切片、上下文、质量门与训练整合 | 宏观方向已确认；首批实现未通过验收，暂停批量生产 |
 | [film-expansion-implementation-plan.md](plans/film-expansion-implementation-plan.md) | 影片扩容实现与 I-1～I-39 决议 | 首版已实现；18 条验收未通过后完成两轮隔离修复试跑，整片与批量仍暂停 |
-| [preprocess-plan.md](plans/preprocess-plan.md) | 第二批：preprocess 编排器 | ✅ 完成 |
+| [preprocess-plan.md](plans/preprocess-plan.md) | 第二批：preprocess 编排器 | 历史设计；生命周期以新契约为准 |
+| [failure-review-interface.md](plans/failure-review-interface.md) | 集中问题审阅与预处理生命周期 interface、旧结果导入及派生集引用 | 2026-11-22 用户确认 |
 | [preprocess-production-run-plan.md](plans/preprocess-production-run-plan.md) | 生产跑批方案（etk + cs2 video） | 进行中 |
 | [preprocess-stage-parallel-plan.md](plans/preprocess-stage-parallel-plan.md) | Preprocess 阶段级并行编排器（双角色并发池，`--mode split`） | ✅ 已实现（标定待接电） |
 | [cs2-context-generation-plan.md](plans/cs2-context-generation-plan.md) | cs2_video 背景上下文生成（preprocess 前置） | v2.0：第 1 层 61/61；第 2 层剧本路线 22 家族 / 778 片段已产出（§十二 起为实验日志） |
@@ -130,6 +132,7 @@ docs/
 
 | 文档 | 内容 |
 |------|------|
+| [preprocess-lifecycle-refactor.md](reports/preprocess-lifecycle-refactor.md) | 预处理统一生命周期、显式迁移与指定重试、集中审阅、派生集来源引用及独立验证 |
 | [blink-penalty-b-validation.md](reports/blink-penalty-b-validation.md) | 方案 B 实现、25 例重评、16 项反例检查、时长敏感性与 4 条逐步轨迹；暂定方案仍待复核 |
 | [blink-penalty-b-review.md](reports/blink-penalty-b-review.md) | 固定域、证据缺口、联合平移与数值契约的独立审查及冻结后结果核对 |
 | [blink-candidate-v4-penalty-b-validation.md](reports/blink-candidate-v4-penalty-b-validation.md) | ticket 12 全部25例重新优化，沿 v4 监督按 B 验收；仅合成候选可采用，预测复现旧结果 |

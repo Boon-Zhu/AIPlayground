@@ -1,16 +1,15 @@
 """预处理产物体检：校验 data/processed/{批次}/ 下 Blendshape .npy 与配套文件的契约。
 
 校验项（片段级）：
-  1. 六件套齐备：`_blendshape.npy` / `_vocals.wav` / `_alignment.json` /
-     `_summary.json` / `_video_status.json` / `_audio_status.json`
+  1. 产物齐备：`_blendshape.npy` / `_vocals.wav` / `_alignment.json` / `_summary.json`
   2. Blendshape 格式：`(T, 52)`、float32、无 NaN/Inf、值域 [0, 1]
   3. Blendshape 帧数 T == video_status.stats.total_frames（同一次提取的口径自洽）
   4. Blendshape 帧数 T ≈ vocals.wav 时长 × 30fps（跨链路独立一致性，容差默认 3 帧）
   5. 时间对齐信号：字段齐全、时间单调不减、落在 [0, 时长] 内、词数 == word_count
   6. 文本摘要：emotion / traits / context 三字段齐备
-  7. 阶段 sidecar：video / audio 两个 status 均须为 ok
+  7. 阶段证据：通过生命周期模块查询 video / audio 结果
   8. 统计告警：全零帧（无人脸填充）与相邻帧完全一致的冻结帧占比
-  9. 失败清单交叉比对：已登记失败的片段不应残留 blendshape.npy（会被目录扫描误采集）
+  9. 生命周期查询：仅确认预处理成功的片段可通过，历史结果须显式迁移
   10. 可选：若已跑 feature_extract，则校验 `_codes.npy` 为 (T//3,) int64、值域 [0, K)
 
 Usage:
@@ -35,6 +34,9 @@ from typing import Any
 
 import numpy as np
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from src.data.preprocess_lifecycle import LifecycleError, read_results  # noqa: E402
+
 logger = logging.getLogger("check_processed")
 
 #: Blendshape 维度（arkit_52）
@@ -47,8 +49,6 @@ REQUIRED_SUFFIXES = (
     "_vocals.wav",
     "_alignment.json",
     "_summary.json",
-    "_video_status.json",
-    "_audio_status.json",
 )
 #: 文本摘要必需字段
 SUMMARY_KEYS = frozenset({"emotion", "traits", "context"})
@@ -83,26 +83,43 @@ def _iter_clip_dirs(paths: list[Path]) -> list[Path]:
         if any(path.glob("*_blendshape.npy")):
             clips.append(path)
         else:  # 批次根目录 → 下探一层
-            clips.extend(sorted(p for p in path.iterdir() if p.is_dir()))
+            clips.extend(
+                sorted(
+                    p
+                    for p in path.iterdir()
+                    if p.is_dir() and not p.name.startswith(".")
+                )
+            )
     return clips
 
 
-def _load_failed_ids(paths: list[Path]) -> dict[str, str]:
-    """收集批次级 preprocess_failures.json 中的失败片段（clip_id → category）。
-
-    只有批次根目录才有失败清单；片段目录调用时返回空表。
-    """
-    failed: dict[str, str] = {}
-    for path in paths:
-        if not path.is_dir() or any(path.glob("*_blendshape.npy")):
+def _load_preprocess_results(
+    clips: list[Path],
+) -> tuple[dict[Path, str], dict[Path, dict[str, Any]]]:
+    """通过模块查询结果；不可用状态不放行，也不触发旧数据迁移。"""
+    errors: dict[Path, str] = {}
+    stages: dict[Path, dict[str, Any]] = {}
+    batches = {}
+    for clip in clips:
+        root = clip.parent
+        if root not in batches:
+            try:
+                batches[root] = read_results(root)
+            except LifecycleError as exc:
+                batches[root] = str(exc)
+        batch = batches[root]
+        if isinstance(batch, str):
+            errors[clip] = f"预处理结果不可确认: {batch}"
             continue
-        failures_path = path / "preprocess_failures.json"
-        if not failures_path.is_file():
+        result = batch.get(clip.name)
+        if result is None:
+            errors[clip] = "预处理结果不可确认: 片段没有持久化记录"
             continue
-        payload = json.loads(failures_path.read_text(encoding="utf-8"))
-        for entry in payload.get("av_failures", []):
-            failed[entry["clip_id"]] = entry.get("category", "未知")
-    return failed
+        stages[clip] = result.stages
+        if result.outcome != "success":
+            detail = "; ".join(str(issue.get("message", "")) for issue in result.issues)
+            errors[clip] = f"预处理结果 {result.outcome}: {detail}"
+    return errors, stages
 
 
 def _check_blendshape(clip_dir: Path, clip_id: str, report: ClipReport) -> None:
@@ -154,10 +171,7 @@ def _check_blendshape(clip_dir: Path, clip_id: str, report: ClipReport) -> None:
 def _check_video_status(
     clip_dir: Path, clip_id: str, report: ClipReport, payload: dict[str, Any]
 ) -> None:
-    """校验视频阶段 sidecar：status 与帧数口径。"""
-    path = clip_dir / f"{clip_id}_video_status.json"
-    if not path.is_file():
-        return
+    """校验生命周期模块返回的视频阶段证据与实际产物的帧数口径。"""
     status = payload["video_status"]
     if status.get("status") != "ok":
         report.errors.append(
@@ -291,12 +305,13 @@ def _check_codes(clip_dir: Path, clip_id: str, report: ClipReport) -> None:
 
 
 def check_clip(
-    clip_dir: Path, frame_tolerance: int, failed_ids: dict[str, str]
+    clip_dir: Path,
+    frame_tolerance: int,
+    stages: dict[str, Any] | None = None,
 ) -> ClipReport:
     """对单个片段目录执行全部体检项。"""
     clip_id = clip_dir.name
     report = ClipReport(clip_id=clip_id)
-    registered_failure = failed_ids.get(clip_id)
 
     missing = [
         suffix
@@ -310,8 +325,6 @@ def check_clip(
     for key, suffix in (
         ("alignment", "_alignment.json"),
         ("summary", "_summary.json"),
-        ("video_status", "_video_status.json"),
-        ("audio_status", "_audio_status.json"),
     ):
         path = clip_dir / f"{clip_id}{suffix}"
         if not path.is_file():
@@ -320,6 +333,10 @@ def check_clip(
             payload[key] = json.loads(path.read_text(encoding="utf-8"))
         except Exception as exc:
             report.errors.append(f"{suffix} 无法解析: {exc}")
+
+    if stages is not None:
+        payload["video_status"] = stages.get("video", {})
+        payload["audio_status"] = stages.get("audio", {})
 
     payload["duration"] = 0.0
     vocals = clip_dir / f"{clip_id}_vocals.wav"
@@ -335,14 +352,6 @@ def check_clip(
         report.errors.append(f"audio_status = {audio_status.get('status')}")
 
     _check_blendshape(clip_dir, clip_id, report)
-    if (
-        registered_failure is not None
-        and (clip_dir / f"{clip_id}_blendshape.npy").is_file()
-    ):
-        report.errors.append(
-            f"已登记失败（{registered_failure}）却保留 blendshape.npy，"
-            "下游若按目录扫描采集会误收该脏样本"
-        )
     if isinstance(payload.get("video_status"), dict):
         _check_video_status(clip_dir, clip_id, report, payload)
     _check_vocals(clip_dir, clip_id, report, frame_tolerance)
@@ -356,12 +365,17 @@ def check_clip(
 def run(paths: list[Path], jobs: int, frame_tolerance: int) -> list[ClipReport]:
     """并发体检全部片段目录。"""
     clips = _iter_clip_dirs(paths)
-    failed_ids = _load_failed_ids(paths)
+    errors, stages = _load_preprocess_results(clips)
     logger.info("待体检片段: %d 个（jobs=%d）", len(clips), jobs)
+
+    def inspect(clip: Path) -> ClipReport:
+        report = check_clip(clip, frame_tolerance, stages.get(clip))
+        if clip in errors:
+            report.errors.insert(0, errors[clip])
+        return report
+
     with ThreadPoolExecutor(max_workers=jobs) as pool:
-        reports = list(
-            pool.map(lambda d: check_clip(d, frame_tolerance, failed_ids), clips)
-        )
+        reports = list(pool.map(inspect, clips))
     return reports
 
 

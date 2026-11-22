@@ -1,5 +1,7 @@
 # Preprocess 生产跑批方案（etk + cs2_video + CN-CVS）
 
+> 生命周期契约更新（2026-11-22）：本文保留历史设计与运行事实。后续结果判定、续跑、指定重试及状态查询统一通过生命周期模块，旧结果仅显式导入；以[集中问题审阅接口契约](failure-review-interface.md)为准。历史 checkpoint／失败清单格式不再作为新调用方接口。
+
 > 日期：2026-09-24（重排）｜ 状态：**五批全部完成（2026-10-01）**，实测 28,676 可用 clip / 35.43h / 墙钟 11.75h
 > 依据：[reports/real-data-training-eval.md](../reports/real-data-training-eval.md)、[reports/cncvs-yield-timing-eval.md](../reports/cncvs-yield-timing-eval.md)、[preprocess-stage-parallel-plan.md](preprocess-stage-parallel-plan.md)
 > 范围：data/raw 中 **etk 19,250 + cs2_video 2,356 + CN-CVS 7,476 = 29,082 clip**；aqgy3/4/5、csbgs2、test*（2,047 clip）经人眼检查为影视原片直截、多人脸频发，本轮排除（保留在 data/raw，可后续追加批次）。

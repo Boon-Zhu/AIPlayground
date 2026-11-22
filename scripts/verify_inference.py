@@ -61,6 +61,7 @@ from src.inference.blink_evaluation import (
     evaluate_blink_source,
 )  # noqa: E402
 from src.data.fingerprints import file_sha256 as _sha256
+from src.data.preprocess_lifecycle import LifecycleError, read_results
 from src.data.blink_references import (  # noqa: E402
     BlinkSourceReference,
     BlinkWindowReference,
@@ -117,6 +118,10 @@ ARTIFACT_SUFFIXES: tuple[str, ...] = (
 # ---------------------------------------------------------------------------
 
 
+# 历史冻结清单仍保留 sidecar 的原 SHA；新批次不依赖这些文件。
+REQUIRED_PREPROCESS_SUFFIXES = ARTIFACT_SUFFIXES[:4]
+
+
 @dataclass(frozen=True)
 class ClipRef:
     """一个可验收片段的引用（V-6）。"""
@@ -158,18 +163,20 @@ def wav_duration(path: Path) -> float:
         return handle.getnframes() / rate if rate else 0.0
 
 
-def load_failure_ids(processed_root: Path, batches: Iterable[str]) -> set[str]:
-    """收集各批次 preprocess_failures.json 中的失败片段（音视频 + 文本摘要）。"""
-    failed: set[str] = set()
+def load_preprocess_results(
+    processed_root: Path, batches: Iterable[str]
+) -> dict[str, Any]:
+    """仅通过生命周期模块读取批次结果；未迁移/损坏记录保持不可用。"""
+    results: dict[str, Any] = {}
     for batch in batches:
-        path = processed_root / batch / "preprocess_failures.json"
-        if not path.is_file():
+        if not (processed_root / batch).is_dir():
             continue
-        payload = json.loads(path.read_text(encoding="utf-8"))
-        for key in ("av_failures", "llm_failures"):
-            for entry in payload.get(key, []):
-                failed.add(str(entry["clip_id"]))
-    return failed
+        try:
+            results[batch] = read_results(processed_root / batch)
+        except LifecycleError as exc:
+            logger.warning("%s: 预处理结果不可用: %s", batch, exc)
+            results[batch] = None
+    return results
 
 
 def load_overrun_ids(quality_path: Path) -> set[str]:
@@ -202,11 +209,8 @@ def collect_clips(
 ) -> SampleResult:
     """扫描 ``data/processed`` 并按排除规则收集候选片段。"""
     result = SampleResult()
-    failed = (
-        failure_ids
-        if failure_ids is not None
-        else load_failure_ids(processed_root, batches)
-    )
+    failed = failure_ids if failure_ids is not None else set()
+    batch_results = load_preprocess_results(processed_root, batches)
     overrun = overrun_ids if overrun_ids is not None else set()
     raw_base = raw_root if raw_root is not None else Path("data/raw_shards")
 
@@ -214,13 +218,22 @@ def collect_clips(
         batch_dir = processed_root / batch
         if not batch_dir.is_dir():
             continue
-        for clip_dir in sorted(p for p in batch_dir.iterdir() if p.is_dir()):
+        for clip_dir in sorted(
+            p for p in batch_dir.iterdir() if p.is_dir() and not p.name.startswith(".")
+        ):
             clip_id = clip_dir.name
             if clip_ids is not None and clip_id not in clip_ids:
                 continue
             source = source_of(clip_id)
             if source == "other":
                 result.excluded["未知来源"] += 1
+                continue
+            lifecycle_batch = batch_results.get(batch)
+            lifecycle_result = (
+                lifecycle_batch.get(clip_id) if lifecycle_batch is not None else None
+            )
+            if lifecycle_result is None or lifecycle_result.outcome != "success":
+                result.excluded["预处理未确认成功"] += 1
                 continue
             if clip_id in failed:
                 result.excluded["已登记失败"] += 1
@@ -230,11 +243,11 @@ def collect_clips(
                 continue
             missing = [
                 suffix
-                for suffix in ARTIFACT_SUFFIXES
+                for suffix in REQUIRED_PREPROCESS_SUFFIXES
                 if not (clip_dir / f"{clip_id}{suffix}").is_file()
             ]
             if missing:
-                result.excluded["六件套缺失"] += 1
+                result.excluded["预处理产物缺失"] += 1
                 continue
             if long_gap_frames is not None:
                 blendshape_path = clip_dir / f"{clip_id}_blendshape.npy"
@@ -421,7 +434,15 @@ def audit_frozen_sample(
                 or entry.get("input_fingerprints") != outcome.input_fingerprints
             ):
                 reasons.append(f"{outcome.clip_id}: 冻结输入指纹或适用帧证据版本不匹配")
-            required = (*ARTIFACT_SUFFIXES, "evidence", "blink_reference", "transcript")
+            contract_version = manifest.get("preprocess_contract_version", 1)
+            if type(contract_version) is not int or contract_version not in (1, 2):
+                raise ValueError("预处理输入契约版本不支持")
+            artifacts = (
+                ARTIFACT_SUFFIXES
+                if contract_version == 1
+                else REQUIRED_PREPROCESS_SUFFIXES
+            )
+            required = (*artifacts, "evidence", "blink_reference", "transcript")
             if any(not outcome.input_fingerprints.get(key) for key in required):
                 reasons.append(f"{outcome.clip_id}: 必需输入或证据缺失")
     except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
@@ -1301,6 +1322,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 or not sample_manifest["sample_version"]
             ):
                 raise ValueError("样本清单缺少版本")
+            contract_version = sample_manifest.get("preprocess_contract_version", 1)
+            if type(contract_version) is not int or contract_version not in (1, 2):
+                raise ValueError("预处理输入契约版本不支持")
             entries = sample_manifest.get("clips")
             if not isinstance(entries, list) or any(
                 not isinstance(e, dict) or not isinstance(e.get("clip_id"), str)

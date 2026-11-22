@@ -11,20 +11,16 @@ import sys
 from pathlib import Path
 from unittest import mock
 
-import numpy as np
 import pytest
 from omegaconf import DictConfig, OmegaConf
 
 from src.data import preprocess as preprocess_mod
 from src.data.preprocess import ClipInfo, ClipPreprocessor
 from src.data.preprocess_split import (
-    SPLIT_RUN_REPORT,
     _atomic_write_json,
-    _finalize,
     _supervise,
     partition,
     read_status,
-    run_split,
     status_path,
 )
 
@@ -172,218 +168,6 @@ class TestStatusSidecar:
 
 # ---------------------------------------------------------------------------
 # finalize 合并与门禁
-# ---------------------------------------------------------------------------
-
-
-class TestFinalize:
-    def test_both_ok_produces_summary_and_checkpoint(
-        self, split_preprocessor, tmp_path
-    ) -> None:
-        out = tmp_path / "out"
-        clip = _clip()
-        _write_status(
-            out, clip.clip_id, "video", stats=_ok_stats(), steps={"blendshape": "b.npy"}
-        )
-        _write_status(
-            out,
-            clip.clip_id,
-            "audio",
-            word_count=3,
-            steps={"audio": "v.wav", "alignment": "a.json"},
-        )
-
-        reports, av_failures, llm_failures = _finalize(
-            split_preprocessor, [clip], out, force=False
-        )
-
-        assert [r["status"] for r in reports] == ["ok"]
-        assert reports[0]["steps"]["summary"].endswith("clip_001_summary.json")
-        assert reports[0]["stats"]["valid_frame_ratio"] == 1.0
-        assert av_failures == [] and llm_failures == []
-        assert split_preprocessor._checkpoint_load(out) == {"clip_001"}
-        assert (out / "clip_001" / "clip_001_summary.json").is_file()
-
-    def test_video_failure_wins_and_is_categorized(
-        self, split_preprocessor, tmp_path
-    ) -> None:
-        out = tmp_path / "out"
-        clip = _clip()
-        _write_status(
-            out,
-            clip.clip_id,
-            "video",
-            status="error",
-            step="blendshape",
-            category="全帧无人脸",
-            error="全部 30 帧未检出人脸",
-        )
-        _write_status(out, clip.clip_id, "audio", word_count=5)
-
-        reports, av_failures, _ = _finalize(
-            split_preprocessor, [clip], out, force=False
-        )
-
-        assert reports[0]["status"] == "error"
-        assert reports[0]["step"] == "blendshape"
-        assert reports[0]["category"] == "全帧无人脸"
-        assert av_failures[0]["category"] == "全帧无人脸"
-
-    def test_valid_frame_ratio_gate_applied_by_parent(
-        self, split_preprocessor, tmp_path
-    ) -> None:
-        out = tmp_path / "out"
-        clip = _clip()
-        _write_status(out, clip.clip_id, "video", stats=_ok_stats(ratio=0.4))
-        _write_status(out, clip.clip_id, "audio", word_count=5)
-
-        reports, av_failures, _ = _finalize(
-            split_preprocessor, [clip], out, force=False
-        )
-
-        assert reports[0]["category"] == "有效帧占比不足"
-        assert av_failures[0]["step"] == "blendshape"
-
-    def test_missing_stats_skips_gate(self, split_preprocessor, tmp_path) -> None:
-        out = tmp_path / "out"
-        clip = _clip()
-        _write_status(out, clip.clip_id, "video", stats=None)
-        _write_status(out, clip.clip_id, "audio", word_count=5)
-
-        reports, _, _ = _finalize(split_preprocessor, [clip], out, force=False)
-
-        assert reports[0]["status"] == "ok"
-        assert "stats" not in reports[0]
-
-    def test_empty_alignment_fails(self, split_preprocessor, tmp_path) -> None:
-        out = tmp_path / "out"
-        clip = _clip()
-        _write_status(out, clip.clip_id, "video", stats=_ok_stats())
-        _write_status(out, clip.clip_id, "audio", word_count=0)
-
-        reports, av_failures, _ = _finalize(
-            split_preprocessor, [clip], out, force=False
-        )
-
-        assert reports[0]["category"] == "时间对齐信号为空"
-        assert av_failures[0]["step"] == "asr_align"
-
-    def test_missing_sidecar_is_skipped(self, split_preprocessor, tmp_path) -> None:
-        out = tmp_path / "out"
-        clip = _clip()
-        _write_status(out, clip.clip_id, "video", stats=_ok_stats())
-
-        reports, _, _ = _finalize(split_preprocessor, [clip], out, force=False)
-
-        assert reports == []
-
-    def test_summary_failure_recorded_as_llm_failure(
-        self, split_preprocessor, tmp_path
-    ) -> None:
-        out = tmp_path / "out"
-        clip = _clip()
-        _write_status(out, clip.clip_id, "video", stats=_ok_stats())
-        _write_status(out, clip.clip_id, "audio", word_count=5)
-
-        with mock.patch.object(
-            split_preprocessor, "_call_summarize", side_effect=RuntimeError("boom")
-        ):
-            reports, av_failures, llm_failures = _finalize(
-                split_preprocessor, [clip], out, force=False
-            )
-
-        assert reports[0]["status"] == "error"
-        assert reports[0]["step"] == "summary"
-        assert llm_failures[0]["category"] == "LLM 文本摘要失败"
-        assert av_failures == []
-
-
-# ---------------------------------------------------------------------------
-# run_split（注入式测试路径）
-# ---------------------------------------------------------------------------
-
-
-def _make_fake_clips(raw: Path, ids: list[str]) -> None:
-    for clip_id in ids:
-        d = raw / clip_id
-        d.mkdir(parents=True, exist_ok=True)
-        (d / "video.mp4").touch()
-        (d / "transcript.txt").write_text("这是测试台词", encoding="utf-8")
-
-
-class TestRunSplitInProcess:
-    def test_full_flow_and_resume_skip(self, tmp_path, pipeline_cfg) -> None:
-        raw = tmp_path / "raw"
-        out = tmp_path / "out"
-        ids = ["clip_001", "clip_002", "clip_003"]
-        _make_fake_clips(raw, ids)
-        calls: list[tuple[str, str]] = []
-
-        def stage_runner(role, clip_id, cfg, in_root, out_root, force):
-            calls.append((role, clip_id))
-            d = Path(out_root) / clip_id
-            d.mkdir(parents=True, exist_ok=True)
-            if role == "video":
-                p = d / f"{clip_id}_blendshape.npy"
-                np.save(p, np.full((30, 52), 0.5, dtype=np.float32))
-                return {
-                    "steps": {"blendshape": str(p)},
-                    "stats": _ok_stats(),
-                }
-            vocals = d / f"{clip_id}_vocals.wav"
-            vocals.write_bytes(b"RIFF")
-            align = d / f"{clip_id}_alignment.json"
-            align.write_text(
-                json.dumps([{"text": "你", "start": 0.0, "end": 0.2, "score": 1.0}]),
-                encoding="utf-8",
-            )
-            return {
-                "steps": {"audio": str(vocals), "alignment": str(align)},
-                "word_count": 1,
-            }
-
-        cfg = OmegaConf.create(
-            {
-                **OmegaConf.to_container(pipeline_cfg, resolve=True),
-                "input_dir": str(raw),
-                "output_dir": str(out),
-                "max_workers": 2,
-                "checkpoint_file": "preprocess_checkpoint.json",
-                "demucs_model": "htdemucs",
-                "skip_demucs": False,
-                "keep_video": False,
-                "target_fps": 30,
-                "target_sr": 16000,
-                "video_workers": 2,
-                "audio_workers": 1,
-                "worker_restart_limit": 1,
-                "progress_poll_seconds": 0,
-            }
-        )
-        unfinished: list[str] = []
-        reports = run_split(
-            raw,
-            out,
-            cfg,
-            stage_runner=stage_runner,
-            unfinished_sink=unfinished,
-        )
-
-        assert [r["status"] for r in reports] == ["ok"] * 3
-        assert unfinished == []
-        run_report = json.loads((out / SPLIT_RUN_REPORT).read_text(encoding="utf-8"))
-        assert run_report["succeeded"] == 3
-        assert run_report["restarts"] == 0
-        assert len(calls) == 6  # 3 clip × 2 角色
-
-        # 二次运行：checkpoint 命中，全部跳过且不再调用 stage_runner
-        calls.clear()
-        again = run_split(raw, out, cfg, stage_runner=stage_runner)
-        assert again == []
-        assert calls == []
-
-
-# ---------------------------------------------------------------------------
-# worker 监督与重启
 # ---------------------------------------------------------------------------
 
 

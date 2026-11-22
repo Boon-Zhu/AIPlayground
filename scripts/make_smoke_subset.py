@@ -4,10 +4,10 @@
 docs/plans/training-scripts-plan.md §十一 / §十三 与本仓库的验证约定。
 
 本脚本做三件事：
-  1. 从 ``data/processed/{B1..B5}/{clip_id}/`` 中筛选四件套完整的片段；
+  1. 从 ``data/processed/{B1..B5}/{clip_id}/`` 中通过生命周期模块确认成功并筛选四件套完整的片段；
   2. 按来源（etk / cncvs / cs2）与片段长度分桶（T<90 / 90<=T<=180 / T>180）分层抽样，
      并在来源内轮转分组（etk 录制组 / cncvs 说话人 / cs2 视频）以避免单组主导；
-  3. 用**同盘硬链接**把片段文件（含两个状态 sidecar）拼成 ``{clip_id}/`` 直接位于根目录
+  3. 用**同盘硬链接**把片段媒体文件拼成 ``{clip_id}/`` 直接位于根目录
      的扁平结构（阶段 2 的 ``discover_clip_ids`` 只扫一层），并写出
      ``smoke_manifest.json`` 与 ``splits.json``。
 
@@ -27,11 +27,15 @@ import logging
 import os
 import random
 import re
+import sys
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from src.data.preprocess_lifecycle import read_batch, register_selection  # noqa: E402
 
 logger = logging.getLogger("make_smoke_subset")
 
@@ -42,8 +46,6 @@ REQUIRED_SUFFIXES = (
     "_alignment.json",
     "_summary.json",
 )
-#: 一并硬链接的审计 sidecar（存在才链接；check_processed.py 需要）
-OPTIONAL_SUFFIXES = ("_video_status.json", "_audio_status.json")
 #: 长度分桶（帧，30 FPS）：T<90 走 zero-pad 单窗口
 BUCKETS = ("short", "medium", "long")
 
@@ -102,14 +104,27 @@ def _read_frames(blendshape_path: Path) -> int:
 def scan_clips(source_root: Path) -> dict[str, list[Clip]]:
     """扫描 {batch}/{clip_id}/，返回按来源分组的候选片段。"""
     by_source: dict[str, list[Clip]] = defaultdict(list)
-    for batch_dir in sorted(p for p in source_root.iterdir() if p.is_dir()):
-        for clip_dir in sorted(p for p in batch_dir.iterdir() if p.is_dir()):
+    seen: set[str] = set()
+    for batch_dir in sorted(
+        p for p in source_root.iterdir() if p.is_dir() and not p.name.startswith(".")
+    ):
+        batch = read_batch(batch_dir)
+        for clip_dir in sorted(
+            p for p in batch_dir.iterdir() if p.is_dir() and not p.name.startswith(".")
+        ):
             clip_id = clip_dir.name
+            result = batch.clips.get(clip_id)
+            if result is None or result.outcome != "success":
+                logger.warning("排除未确认预处理成功的片段: %s", clip_dir)
+                continue
             if not all(
                 (clip_dir / f"{clip_id}{suffix}").is_file()
                 for suffix in REQUIRED_SUFFIXES
             ):
                 continue
+            if clip_id in seen:
+                raise ValueError(f"多个源批次含重复片段 ID: {clip_id}")
+            seen.add(clip_id)
             source = _source(clip_id)
             frames = _read_frames(clip_dir / f"{clip_id}_blendshape.npy")
             by_source[source].append(
@@ -245,7 +260,7 @@ def link_clips(clips: list[Clip], out_root: Path) -> int:
         clip_dir = out_root / clip.clip_id
         clip_dir.mkdir(parents=True, exist_ok=True)
         created += 1
-        for suffix in REQUIRED_SUFFIXES + OPTIONAL_SUFFIXES:
+        for suffix in REQUIRED_SUFFIXES:
             src = clip.path / f"{clip.clip_id}{suffix}"
             dst = clip_dir / f"{clip.clip_id}{suffix}"
             if not src.is_file() or dst.exists():
@@ -274,6 +289,7 @@ def prune_splits(out_root: Path) -> None:
         clip_dir.name
         for clip_dir in out_root.iterdir()
         if clip_dir.is_dir()
+        and not clip_dir.name.startswith(".")
         and not (
             (clip_dir / f"{clip_dir.name}_audio_features.pt").is_file()
             and (clip_dir / f"{clip_dir.name}_codes.npy").is_file()
@@ -365,8 +381,11 @@ def main() -> None:
         print("[dry-run] 未创建任何文件")
         return
 
-    out_root.mkdir(parents=True, exist_ok=True)
+    if out_root.exists():
+        parser.error("新派生数据集必须使用新的输出目录；已有结果保持原位")
+    out_root.mkdir(parents=True, exist_ok=False)
     created = link_clips(clips, out_root)
+    register_selection(out_root, {clip.clip_id: clip.path.parent for clip in clips})
     manifest = {
         "source_root": str(source_root),
         "out_root": str(out_root),
