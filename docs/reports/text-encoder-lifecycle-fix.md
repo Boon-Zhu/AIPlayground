@@ -42,12 +42,12 @@ BERT dropout 模式。已物化后的后续 train、正常 eval 推理和参数�
 - resume 首轮 `bert.training=False`。
 
 完整输出保存在
-[pytest-before-fix.log](../../outputs/text_encoder_lifecycle_fix_round1/pytest-before-fix.log)。
+[pytest-before-fix.log](../../outputs/code_checks/training/text_encoder_lifecycle_fix_round1/pytest-before-fix.log)。
 
 ## 修复后证据
 
 正式审计产物为
-[result.json](../../outputs/text_encoder_lifecycle_fix_round1/result.json)，
+[result.json](../../outputs/code_checks/training/text_encoder_lifecycle_fix_round1/result.json)，
 `complete=true`，全部九项验证为 true。
 
 | 检查 | 结果 |
@@ -75,8 +75,8 @@ BERT dropout 模式。已物化后的后续 train、正常 eval 推理和参数�
 
 | 产物 | lazy SHA256 | preloaded SHA256 | 最大绝对差 |
 |---|---|---|---:|
-| [修复前](../../outputs/text_encoder_lifecycle_fix_round1/normal-eval-before-fix.json) | `30054427...f64b61` | `30054427...f64b61` | `0.0` |
-| [修复后](../../outputs/text_encoder_lifecycle_fix_round1/normal-eval-after-fix.json) | `30054427...f64b61` | `30054427...f64b61` | `0.0` |
+| [修复前](../../outputs/code_checks/training/text_encoder_lifecycle_fix_round1/normal-eval-before-fix.json) | `30054427...f64b61` | `30054427...f64b61` | `0.0` |
+| [修复后](../../outputs/code_checks/training/text_encoder_lifecycle_fix_round1/normal-eval-after-fix.json) | `30054427...f64b61` | `30054427...f64b61` | `0.0` |
 
 两个 JSON 文件逐字节相同。该对照覆盖了正常 eval 推理路径；生产推理仍是
 `generator.eval()` 后运行。

@@ -27,7 +27,7 @@ A 正确音频下 TF/free 完整 30 位置 logits 与上轮近似一致，完整
 ```bash
 .venv/bin/python scripts/diagnose_audio_history.py \
   training=audio_history training.device=cuda \
-  hydra.run.dir=outputs/audio_history_round1/hydra
+  hydra.run.dir=outputs/runs/training/audio_history_round1/hydra
 ```
 
 冒烟测试另用 `training.audio_history.per_source=1` 与独立 `training.audio_history.root`；供体仍从原 45 段全表读取，避免小样本选择改变错配条件。

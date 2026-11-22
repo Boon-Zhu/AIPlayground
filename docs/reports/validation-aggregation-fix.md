@@ -67,7 +67,7 @@ CE/velocity/Blendshape 指标，并使用独立解析 oracle，不复制生产�
 独立 review 结论为当前实现通过。定向 Ruff、format 和 Pyright 均通过。
 本轮没有运行任何训练 epoch 或全量测试。
 
-证据保存在 `outputs/validation_aggregation_fix_round1/`，其中
+证据保存在 `outputs/code_checks/training/validation_aggregation_fix_round1/`，其中
 `old_red.xml` 是修复前历史命令结果，`regression_red.xml` 是修复前常规回归结果，
 `regression_green.xml` 是最终回归结果。历史诊断与历史 best 输出保持原样。
 

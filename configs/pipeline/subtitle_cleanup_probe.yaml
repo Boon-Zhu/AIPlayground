@@ -1,4 +1,4 @@
-input_dir: outputs/subtitle_full_probe/lierizhuoxin_20261015
+input_dir: artifacts/evidence/film_expansion/subtitle_full_probe/lierizhuoxin_20261015
 output_dir: outputs/subtitle_cleanup_probe/lierizhuoxin_review_20261015
 anchor_min_han: 4
 anchor_min_score: 0.9

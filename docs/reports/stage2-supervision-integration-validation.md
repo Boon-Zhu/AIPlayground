@@ -19,7 +19,7 @@ Ticket 12 已采用 `blink-dense-original-time-v4`。13 的历史相对进度、
 
 ## 验证证据
 
-完整产物：[结果 JSON](../../outputs/ticket13_14_validation_20261120/results.json)、[pytest 日志](../../outputs/ticket13_14_validation_20261120/pytest.log)、[JUnit](../../outputs/ticket13_14_validation_20261120/pytest.xml)、[资源记录](../../outputs/ticket13_14_validation_20261120/resources.txt)。
+完整产物：[结果 JSON](../../outputs/code_checks/training/ticket13_14_validation_20261120/results.json)、[pytest 日志](../../outputs/code_checks/training/ticket13_14_validation_20261120/pytest.log)、[JUnit](../../outputs/code_checks/training/ticket13_14_validation_20261120/pytest.xml)、[资源记录](../../outputs/code_checks/training/ticket13_14_validation_20261120/resources.txt)。
 
 | 验证边界 | 实际结果 |
 |---|---|
@@ -34,7 +34,7 @@ Ticket 12 已采用 `blink-dense-original-time-v4`。13 的历史相对进度、
 | 静态检查 | 12 个变更 Python 文件 Ruff/format 通过，Pyright **0 errors, 0 warnings**；`git diff --check` 通过 |
 | 冻结保护 | 本轮前后核验 Ticket 12 绑定的 **287** 个历史/新冻结文件，全部 SHA256 一致；实际采用记录与配置也再次校验 |
 
-完整入口保存的[源计划](../../outputs/ticket13_14_validation_20261120/startup_fixture/stage2_source_plans.json)、[VQ fixture 准入报告](../../outputs/ticket13_14_validation_20261120/startup_fixture/vqvae_admission.json)、[训练日志](../../outputs/ticket13_14_validation_20261120/startup_fixture/train_transformer.log)已独立留存。它们采用明确的合成协议和微型随机模型，不能作为真实权重准入资产。其他临时 fixture 位于 pytest 管理目录，可由测试代码重建。
+完整入口保存的[源计划](../../outputs/code_checks/training/ticket13_14_validation_20261120/startup_fixture/stage2_source_plans.json)、[VQ fixture 准入报告](../../outputs/code_checks/training/ticket13_14_validation_20261120/startup_fixture/vqvae_admission.json)、[训练日志](../../outputs/code_checks/training/ticket13_14_validation_20261120/startup_fixture/train_transformer.log)已独立留存。它们采用明确的合成协议和微型随机模型，不能作为真实权重准入资产。其他临时 fixture 位于 pytest 管理目录，可由测试代码重建。
 
 复现命令：
 

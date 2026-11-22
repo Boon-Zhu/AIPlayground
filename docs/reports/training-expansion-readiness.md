@@ -50,7 +50,7 @@ velocity 按有效相邻帧对×52 分别累计，最后按配置权重组合 lo
 
 通过 Git blob 比较，扩容分支与当前分支的 `train_vqvae.py`、`train_transformer.py`、
 `model.py`、`fusion.py`、`make_dataset_splits.py` 完全相同。
-取证结果保存在 `outputs/training_expansion_readiness_round1/entry_audit.json`。
+取证结果保存在 `outputs/runs/workspace/training_expansion_readiness_round1/entry_audit.json`。
 没有运行扩容分支的全套测试或规模验收，不能据此宣布整个素材管线已生产验收。
 
 ## 重训前最少需要闭合的事项

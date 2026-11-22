@@ -16,7 +16,7 @@
 
 ## 实测结果
 
-完整数据与原始记录：[实验导览](../../../outputs/film_asr_memory_probe/README.md)、[summary.json](../../../outputs/film_asr_memory_probe/summary.json)、[内存对照图](../../../outputs/film_asr_memory_probe/memory_comparison.png)。
+完整数据与原始记录：[实验导览](../../../outputs/film_asr_memory_probe/README.md)、[summary.json](../../../outputs/film_asr_memory_probe/summary.json)、[内存对照图](../../../outputs/evidence/film_expansion/film_asr_memory_probe/memory_comparison.png)。
 
 | 原片窗口（秒） | 块长 | Windows 专用峰值 GiB | 推理新增共享 MiB | 结果 |
 |---|---|---:|---:|---|

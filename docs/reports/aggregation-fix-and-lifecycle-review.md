@@ -57,7 +57,7 @@ SHA256 为 `6427dde98cf8a7e94ccf9efeaa6e348d43b4be814b08157c9ab8ab62705e35b5`；
 - CE/velocity 权重改为 0.35/1.7，确认总 loss 在全局分量之后组合。
 
 最终产物
-[aggregation_oracle_final_release.json](../../outputs/aggregation_lifecycle_review_round1/aggregation_oracle_final_release.json)
+[aggregation_oracle_final_release.json](../../outputs/code_checks/training/aggregation_lifecycle_review_round1/aggregation_oracle_final_release.json)
 为 `passed`：期望总 loss `1.7152684303`，生产结果
 `1.7152683950`；全部案例最大绝对差 `1.5562e-7`。无效 padding 五项差值均为
 `0.0`。
@@ -124,7 +124,7 @@ BERT 为 eval；下一次父 `.train()` 后为 train，父 `.eval()` 后回到 e
 正式
 [result.json](../../outputs/text_encoder_lifecycle_round1/result.json) 与本次独立
 隔离重放
-[result.json](../../outputs/aggregation_lifecycle_review_round1/text_encoder_lifecycle_replay/result.json)
+[result.json](../../outputs/code_checks/training/aggregation_lifecycle_review_round1/text_encoder_lifecycle_replay/result.json)
 SHA256 均为 `1d4e17b3...`，加载模式、生命周期、resume、日志、checkpoint、源码
 fingerprint 与完成状态逐项相等。`source_fingerprints_before/after` 的 12 个文件
 哈希与当前工作区逐项匹配。
@@ -159,7 +159,7 @@ eval、后续 train”并从相同 checkpoint 重训若干 epoch；本轮没有�
 ```bash
 PYTHONPATH=. .venv/bin/python \
   outputs/aggregation_lifecycle_review_round1/aggregation_oracle.py \
-  --json-out outputs/aggregation_lifecycle_review_round1/aggregation_oracle_final_release.json
+  --json-out outputs/code_checks/training/aggregation_lifecycle_review_round1/aggregation_oracle_final_release.json
 
 .venv/bin/python -m pytest \
   tests/test_validation_aggregation.py \
@@ -179,7 +179,7 @@ HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 .venv/bin/python -c \
 
 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 .venv/bin/python \
   outputs/aggregation_lifecycle_review_round1/pretrained_mode_probe.py \
-  --json-out outputs/aggregation_lifecycle_review_round1/pretrained_mode_probe_encoder.json
+  --json-out outputs/code_checks/training/aggregation_lifecycle_review_round1/pretrained_mode_probe_encoder.json
 
 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 .venv/bin/python \
   scripts/audit_text_encoder_lifecycle.py training=text_encoder_lifecycle \

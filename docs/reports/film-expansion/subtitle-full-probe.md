@@ -63,11 +63,11 @@ ASR 短片段成功转写速度曾推算当前影片约需 1.6～1.8 分钟，�
 
 ## 复核入口与原始记录
 
-实验目录：`outputs/subtitle_full_probe/lierizhuoxin_20261015/`。
+历史展示与运行记录：`outputs/subtitle_full_probe/lierizhuoxin_20261015/`。供复算读取的采样、事件与截图已迁入 `artifacts/evidence/film_expansion/subtitle_full_probe/lierizhuoxin_20261015/`，下面入口分别指向当前归属。
 
 - [review.html](../../../outputs/subtitle_full_probe/lierizhuoxin_20261015/review.html)：本地候选列表，含 `event_XXXXX` 编号、显示范围、识别文本与代表截图链接。打开页面后点击“截图”即可对照原画面中的文字。
-- [events.json](../../../outputs/subtitle_full_probe/lierizhuoxin_20261015/events.json)：合并候选；`sample_id` 对应代表截图。
-- [samples.jsonl](../../../outputs/subtitle_full_probe/lierizhuoxin_20261015/samples.jsonl)：所有采样的原始识别，`sample_XXXXX` 对应 `crops/sample_XXXXX.jpg`，可检查某句相邻帧的文本差异。
+- [events.json](../../../artifacts/evidence/film_expansion/subtitle_full_probe/lierizhuoxin_20261015/events.json)：合并候选；`sample_id` 对应代表截图。
+- [samples.jsonl](../../../artifacts/evidence/film_expansion/subtitle_full_probe/lierizhuoxin_20261015/samples.jsonl)：所有采样的原始识别，`sample_XXXXX` 对应 `crops/sample_XXXXX.jpg`，可检查某句相邻帧的文本差异。
 - [summary.json](../../../outputs/subtitle_full_probe/lierizhuoxin_20261015/summary.json)：阶段耗时、完整帧数、环境与内存记录。
 - [audit.json](../../../outputs/subtitle_full_probe/lierizhuoxin_20261015/audit.json)：一致性检查及 11 项参考文字命中的具体采样编号。
 
@@ -79,7 +79,7 @@ ASR 短片段成功转写速度曾推算当前影片约需 1.6～1.8 分钟，�
 
 ```bash
 .venv/bin/python -m scripts.experiments.film_expansion.probe_subtitle_full \
-  output_dir=outputs/subtitle_full_probe/lierizhuoxin_repeat
+  output_dir=outputs/runs/film_expansion/subtitle_full_probe/lierizhuoxin_repeat
 ```
 
 脚本 Ruff lint、format 检查及定向 Pyright 通过；真实整片试跑正常完成，随后执行上述产物一致性检查。未升级依赖，未修改生产 ASR / OCR 算法或训练素材。

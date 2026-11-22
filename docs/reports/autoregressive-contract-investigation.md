@@ -25,7 +25,7 @@ BERT 加载用离线桩，音频输入为合成特征，仍调用真实音频投
 未来离散码和 memory padding 扰动对当前 logits 的影响为 0，
 生成离散码及完整解码逐元素一致，冻结参数/缓冲未漂移；三个故障注入均被捕获。
 结果见配套[独立复核](autoregressive-contract-review.md)及
-`outputs/autoregressive_contract_round1/revised_contract.json`。
+`outputs/code_checks/training/autoregressive_contract_round1/revised_contract.json`。
 
 独立复核发现初版 memory 扰动测试没有实际传入扰动值；已修正为向 Fusion
 直接传入修改后的 memory，并增加取消掩码时扰动必须可见的敏感性断言。
@@ -80,9 +80,9 @@ CE、velocity 和指标，它们分别按有效码、有效帧对、有效帧归
 ## 复现与证据
 
 - `tests/test_validation_aggregation_audit.py`：反例、等长度对照和预期不变性。
-- `outputs/autoregressive_contract_round1/validation_aggregation.json`：
+- `outputs/code_checks/training/autoregressive_contract_round1/validation_aggregation.json`：
   18 条实际 evaluate 记录、解析参考值、源码及测试 SHA256。
-- `outputs/autoregressive_contract_round1/saved_cohort_aggregation.json`：
+- `outputs/code_checks/training/autoregressive_contract_round1/saved_cohort_aggregation.json`：
   原结果文件 SHA256、片段 ID、有效码数、逐片段 CE 及重聚合值。
 - `tests/test_autoregressive_contract_audit.py`：问题一的契约与故障注入检查。
 
@@ -118,6 +118,6 @@ MSE/MAE 使用有效帧数×52，velocity 使用有效相邻帧对数×52；各�
 ```
 
 当前结果为 **12 passed**。旧 `autoregressive_contract_round1` 证据没有被覆盖；
-本轮 red/green、源码与测试指纹保存在 `outputs/validation_aggregation_fix_round1/`。
+本轮 red/green、源码与测试指纹保存在 `outputs/code_checks/training/validation_aggregation_fix_round1/`。
 历史 best 和旧 val loss 不能与新口径直接比较，修复也没有追溯改选历史权重。
 完整结论见[阶段 2 验证聚合修复](validation-aggregation-fix.md)。

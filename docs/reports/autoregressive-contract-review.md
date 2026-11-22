@@ -45,7 +45,7 @@
 9 passed
 ```
 
-正式修订产物为 `outputs/autoregressive_contract_round1/revised_contract.json`
+正式修订产物为 `outputs/code_checks/training/autoregressive_contract_round1/revised_contract.json`
 （SHA256 `d9bfb96009734d8d73591d474637d0c8326852976bd5f8fb8d6baa36662bacb0`）。
 其状态为 `completed`、`missing_cases` 为空，六个契约检查和三个故障注入均
 完整；实测 source hash 与工作区逐项匹配，测试 hash 为上列 `3fdb…`。

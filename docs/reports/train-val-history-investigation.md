@@ -96,7 +96,7 @@ soft_direct 只替换输出端：训练 free Pearson 升到 0.159/0.170，
 - 独立审查见 [train-val-history-review.md](train-val-history-review.md)。
 
 ```bash
-.venv/bin/python scripts/diagnose_train_val_history.py training=train_val_history training.device=cuda training.train_val_history.root=outputs/train_val_history_round1 hydra.run.dir=outputs/train_val_history_round1/hydra
+.venv/bin/python scripts/diagnose_train_val_history.py training=train_val_history training.device=cuda training.train_val_history.root=outputs/train_val_history_round1 hydra.run.dir=outputs/runs/training/train_val_history_round1/hydra
 .venv/bin/python outputs/train_val_history_round1/verify_results.py outputs/train_val_history_round1
 ```
 

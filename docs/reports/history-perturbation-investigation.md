@@ -112,7 +112,7 @@ R1/10 +0.07285/+0.21162。B0/10 的负交互在该层仍存在。
 ```bash
 .venv/bin/python scripts/diagnose_history_perturbation.py \
   training=history_perturbation training.device=cuda \
-  hydra.run.dir=outputs/history_perturbation_round1/hydra
+  hydra.run.dir=outputs/runs/training/history_perturbation_round1/hydra
 ```
 
 正式 GPU 日志为 2026-10-18 21:52:56–21:53:22（本地 UTC+8），进程退出 0。

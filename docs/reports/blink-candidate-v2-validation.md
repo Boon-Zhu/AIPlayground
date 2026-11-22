@@ -52,7 +52,7 @@ taskset -c 8 .venv/bin/python -m scripts.experiments.blink_candidate_v2.runner \
 
 其余回退例为 long_closure、holding_short、recovery_short、swapped_events、bilateral_offset_missing。low_amplitude、extra_one、extra_two、no_recovery、outside_window、combined_low_incomplete 的 hard penalty 改善，但不能抵消其他例的回退；其中个别改善例仍存在额外事件，不据此宣称动作正确。
 
-[原始曲线对照图](../../outputs/blink_candidate_v2_frozen_20261108_figures/curves.png) 展示 exact、missing_eye、all_closed、merged_events 四例的双眼 GT／初始预测／最终预测及 0.35 阈值；直接绘制逐帧值，未平滑。[绘图清单](../../outputs/blink_candidate_v2_frozen_20261108_figures/manifest.json) 记录输入与图片指纹，绘图没有修改冻结输入。
+[原始曲线对照图](../../outputs/evidence/blink/blink_candidate_v2_frozen_20261108_figures/curves.png) 展示 exact、missing_eye、all_closed、merged_events 四例的双眼 GT／初始预测／最终预测及 0.35 阈值；直接绘制逐帧值，未平滑。[绘图清单](../../outputs/blink_candidate_v2_frozen_20261108_figures/manifest.json) 记录输入与图片指纹，绘图没有修改冻结输入。
 
 旧硬评价仍按阈值连续段解释起止，不能单独证明新完整过程定义。其结果与独立语义反例分别报告；上表中出现多次额外闭合，以及 merged_events 仍漏事件，也不能仅用“评价定义不同”解释为通过。
 

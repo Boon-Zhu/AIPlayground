@@ -25,7 +25,7 @@ transformer:
       enabled: true
       candidate_config: configs/training/blink_candidate_v4.yaml
       candidate_config_sha256: 3ebc95027b799d555378d22794b2123a328fa162012cfae522c26b1017b1231e
-      acceptance: outputs/blink_candidate_v4_penalty_b_frozen_20261118/acceptance.json
+      acceptance: assets/blink/blink_candidate_v4_penalty_b_frozen_20261118/acceptance.json
       acceptance_sha256: 90c54a6a749e15ca5cb8082ff7a253025bc1b5956ae038ef554fae1e00bb8697
-      frozen: outputs/blink_candidate_v4_penalty_b_frozen_20261118/frozen.json
+      frozen: assets/blink/blink_candidate_v4_penalty_b_frozen_20261118/frozen.json
       frozen_sha256: 2961a118b8d90ae76782514e978ed462dfe1989b4fed3188191c5819c19a49f3

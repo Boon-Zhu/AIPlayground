@@ -36,7 +36,7 @@ TF/free logits、新增候选、新增接缝实验或提交。
 另行用现有 fake loader 检查了 `freeze=false` 分支：父模块 eval 首次加载后 BERT
 为 eval，所有 BERT 参数仍可训练，父模块 train 后 BERT 同步为 train。
 
-正式修复产物 `outputs/text_encoder_lifecycle_fix_round1/result.json` 的
+正式修复产物 `outputs/code_checks/training/text_encoder_lifecycle_fix_round1/result.json` 的
 `complete=true`：
 
 - 真实本地 `save_pretrained` 源模型为 train，`from_pretrained` 返回 eval；

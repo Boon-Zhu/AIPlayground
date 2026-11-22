@@ -1,5 +1,5 @@
 source: data/film_expansion/烈日灼心.mp4
-output_dir: outputs/subtitle_full_probe/lierizhuoxin_20261015
+output_dir: outputs/runs/film_expansion/subtitle_full_probe/lierizhuoxin_20261015
 roi: [0.12, 0.80, 0.88, 0.96]
 fixed_interval: 0.5
 ocr_limit_side_len: 960

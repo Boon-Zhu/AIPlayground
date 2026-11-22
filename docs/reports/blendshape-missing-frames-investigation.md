@@ -77,12 +77,12 @@
 
 可复查图条：
 
-- [`cncvs_s00260_001_00005` 第一段](../../outputs/blendshape_missing_frames_20261026/gap_cncvs_s00260_001_00005_01.png)
-- [`cncvs_s00260_001_00005` 第二段](../../outputs/blendshape_missing_frames_20261026/gap_cncvs_s00260_001_00005_02.png)
-- [`cncvs_s00505_001_00028` 帧 139](../../outputs/blendshape_missing_frames_20261026/gap_cncvs_s00505_001_00028_01.png)
-- [`cncvs_s00505_001_00028` 帧 144](../../outputs/blendshape_missing_frames_20261026/gap_cncvs_s00505_001_00028_02.png)
-- [`cncvs_s00779_001_00025` 帧 64](../../outputs/blendshape_missing_frames_20261026/gap_cncvs_s00779_001_00025_01.png)
-- [`etk_G00002_31_08_004` 开头 8 帧](../../outputs/blendshape_missing_frames_20261026/gap_etk_G00002_31_08_004_01.png)
+- [`cncvs_s00260_001_00005` 第一段](../../outputs/evidence/blendshape/blendshape_missing_frames_20261026/gap_cncvs_s00260_001_00005_01.png)
+- [`cncvs_s00260_001_00005` 第二段](../../outputs/evidence/blendshape/blendshape_missing_frames_20261026/gap_cncvs_s00260_001_00005_02.png)
+- [`cncvs_s00505_001_00028` 帧 139](../../outputs/evidence/blendshape/blendshape_missing_frames_20261026/gap_cncvs_s00505_001_00028_01.png)
+- [`cncvs_s00505_001_00028` 帧 144](../../outputs/evidence/blendshape/blendshape_missing_frames_20261026/gap_cncvs_s00505_001_00028_02.png)
+- [`cncvs_s00779_001_00025` 帧 64](../../outputs/evidence/blendshape/blendshape_missing_frames_20261026/gap_cncvs_s00779_001_00025_01.png)
+- [`etk_G00002_31_08_004` 开头 8 帧](../../outputs/evidence/blendshape/blendshape_missing_frames_20261026/gap_etk_G00002_31_08_004_01.png)
 
 ## 检测前处理是否救回
 

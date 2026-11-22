@@ -318,7 +318,7 @@ R1 在三个来源上的整片段整体和口部 MAE 均退化。按片段时长
 
 - `outputs/vqvae_round1/stage2_result_review.json`：训练趋势、配对差值、基线胜出
   数量、来源与时长信息。
-- `outputs/vqvae_round1/stage2_result_review.png` / `.svg`：主要误差、配对散点、
+- `outputs/evidence/vqvae/vqvae_round1/stage2_result_review.png` / `.svg`：主要误差、配对散点、
   训练/验证损失和验证离散码准确率。
 - 原始评估仍为 `outputs/vqvae_round1/{B0,R1}/stage2/evaluation.json`，未改写。
 

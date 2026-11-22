@@ -65,11 +65,11 @@
 
 可复查图条：
 
-- [`1.5–2.1 s`](../../outputs/blendshape_extraction_cs2_0043_0056_20261025/target_contact_sheet_1p5_2p1.png)
-- [`2.1–2.7 s`](../../outputs/blendshape_extraction_cs2_0043_0056_20261025/target_contact_sheet_2p1_2p7.png)
-- [旧 2026-10-08 复核视频关键帧](../../outputs/blendshape_extraction_cs2_0043_0056_20261025/review_video_keyframes.png)
-- [完整与目标窗口曲线](../../outputs/blendshape_extraction_cs2_0043_0056_20261025/mouth_curves_full_and_target.png)
-- [24 个口部通道热图](../../outputs/blendshape_extraction_cs2_0043_0056_20261025/mouth_channel_heatmap_1p5_2p7.png)
+- [`1.5–2.1 s`](../../outputs/evidence/blendshape/blendshape_extraction_cs2_0043_0056_20261025/target_contact_sheet_1p5_2p1.png)
+- [`2.1–2.7 s`](../../outputs/evidence/blendshape/blendshape_extraction_cs2_0043_0056_20261025/target_contact_sheet_2p1_2p7.png)
+- [旧 2026-10-08 复核视频关键帧](../../outputs/evidence/blendshape/blendshape_extraction_cs2_0043_0056_20261025/review_video_keyframes.png)
+- [完整与目标窗口曲线](../../outputs/evidence/blendshape/blendshape_extraction_cs2_0043_0056_20261025/mouth_curves_full_and_target.png)
+- [24 个口部通道热图](../../outputs/evidence/blendshape/blendshape_extraction_cs2_0043_0056_20261025/mouth_channel_heatmap_1p5_2p7.png)
 
 ## 原始 PTS 与重采样映射
 
@@ -160,7 +160,7 @@ VIDEO、IMAGE 和原生 25 FPS VIDEO 的 `jawOpen` 都在约 `2.13–2.37 s` 上
 [`duplicate_rgb_control.py`](../../outputs/blendshape_extraction_cs2_0043_0056_20261025/duplicate_rgb_control.py)、
 [`duplicate_rgb_control.json`](../../outputs/blendshape_extraction_cs2_0043_0056_20261025/duplicate_rgb_control.json)、
 [`duplicate_rgb_control.csv`](../../outputs/blendshape_extraction_cs2_0043_0056_20261025/duplicate_rgb_control.csv)
-和[像素差图](../../outputs/blendshape_extraction_cs2_0043_0056_20261025/duplicate_rgb_66_67_diff.png)。
+和[像素差图](../../outputs/evidence/blendshape/blendshape_extraction_cs2_0043_0056_20261025/duplicate_rgb_66_67_diff.png)。
 
 逐通道模式差异见
 [`mode_channel_summary_target.csv`](../../outputs/blendshape_extraction_cs2_0043_0056_20261025/mode_channel_summary_target.csv)，

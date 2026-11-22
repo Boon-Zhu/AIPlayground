@@ -98,7 +98,7 @@ harness 使用：
 
 - [result.json](../../outputs/text_encoder_lifecycle_round1/result.json)
 - `outputs/text_encoder_lifecycle_round1/config.json`
-- `outputs/text_encoder_lifecycle_round1/hydra-loader-correction/`
+- `outputs/runs/training/text_encoder_lifecycle_round1/hydra-loader-correction/`
 
 初版错误结果保存在
 `outputs/text_encoder_lifecycle_round1/result.superseded-pre-loader-correction.json`，
@@ -241,7 +241,7 @@ pyright scripts/audit_text_encoder_lifecycle.py \
 ```bash
 .venv/bin/python scripts/audit_text_encoder_lifecycle.py \
   training=text_encoder_lifecycle \
-  hydra.run.dir=outputs/text_encoder_lifecycle_round1/hydra-loader-correction
+  hydra.run.dir=outputs/runs/training/text_encoder_lifecycle_round1/hydra-loader-correction
 ```
 
 修订产物的输入源码 fingerprint 在运行前后一致。`text_encoder.py` 为
@@ -264,6 +264,6 @@ pyright scripts/audit_text_encoder_lifecycle.py \
 旧结果继续作为修复前证据保留在
 `outputs/text_encoder_lifecycle_round1/result.json`。修复后的结论、红绿证据和 RNG
 控制见[BERT 文本编码器生命周期修复](text-encoder-lifecycle-fix.md)；新正式产物位于
-`outputs/text_encoder_lifecycle_fix_round1/`。新复现应运行更新后的
+`outputs/code_checks/training/text_encoder_lifecycle_fix_round1/`。新复现应运行更新后的
 [audit_text_encoder_lifecycle.py](../../scripts/audit_text_encoder_lifecycle.py)，
 并为 `training.text_encoder_lifecycle.root` 指定新的隔离目录，避免覆盖旧结果。

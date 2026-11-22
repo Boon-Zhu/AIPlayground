@@ -4,7 +4,7 @@
 
 **本次 25 条最终曲线与旧 v4 final 逐元素相同，最大差值为 0。新的候选结论来自评价职责改变，不是监督算法或优化效果改善。** 旧 v4 协议下的 `no_adoptable_candidate` 结论及全部旧产物保留。相同输入的端点此前已经观察过，本轮是全量重新优化与可复核验收，不属于未见样本验证。
 
-依据：[新冻结协议](../../.scratch/loss-design/PROTOCOL-12-penalty-b-2026-11-18.md)、[B 设计规格](../plans/blink-penalty-b-design.md)、[独立审查](blink-candidate-v4-penalty-b-review.md)、[独立验收记录](../../outputs/blink_candidate_v4_penalty_b_frozen_20261118/acceptance.json)。此前实现已由主代理提交为 `6d26cae`；本报告、新运行器、配置、测试和本轮协议是在该提交之后新增，本次重跑未另行提交。
+依据：[新冻结协议](../../.scratch/loss-design/PROTOCOL-12-penalty-b-2026-11-18.md)、[B 设计规格](../plans/blink-penalty-b-design.md)、[独立审查](blink-candidate-v4-penalty-b-review.md)、[独立验收记录](../../assets/blink/blink_candidate_v4_penalty_b_frozen_20261118/acceptance.json)。此前实现已由主代理提交为 `6d26cae`；本报告、新运行器、配置、测试和本轮协议是在该提交之后新增，本次重跑未另行提交。
 
 ## 执行与判据
 
@@ -42,7 +42,7 @@ B 评价复用已冻结的 κ=0.1、背景固定 15 帧块、计数审计每眼�
 
 旧门槛失败的三例在完全相同的最终曲线上仍有旧 penalty 上升；新协议把它保留为诊断，不再用它替代固定 GT 连续质量和独立结构。`missing_eye` 的峰值残差仍被质量评价；`all_closed` 和 `no_recovery` 修复后仍有约 0.09 的背景幅度偏差。这些残差未被免罚，也没有被“结构通过”解释成绝对质量已达标。
 
-已目视核对 [三个旧失败例及 all_closed 焦点曲线](../../outputs/blink_candidate_v4_penalty_b_frozen_20261118/focus_01.png) 和 [额外事件／缺眼／长闭合／未恢复／合并事件曲线](../../outputs/blink_candidate_v4_penalty_b_frozen_20261118/all_cases_02.png)：原始 GT、initial、fresh final 均直接按原帧展示，不做平滑。全部 25 例见同目录 `all_cases_01.png` 至 `all_cases_05.png`。
+已目视核对 [三个旧失败例及 all_closed 焦点曲线](../../outputs/evidence/blink/blink_candidate_v4_penalty_b_frozen_20261118/focus_01.png) 和 [额外事件／缺眼／长闭合／未恢复／合并事件曲线](../../outputs/evidence/blink/blink_candidate_v4_penalty_b_frozen_20261118/all_cases_02.png)：原始 GT、initial、fresh final 均直接按原帧展示，不做平滑。全部 25 例见同目录 `all_cases_01.png` 至 `all_cases_05.png`。
 
 ## Q5.3 逐步诊断与时长边界
 
@@ -76,12 +76,12 @@ B 评价复用已冻结的 κ=0.1、背景固定 15 帧块、计数审计每眼�
 
 窗口最终补丁前，新增运行器与相关 B／v4 测试合计 **134 passed**；补丁后 **29 项新增运行器测试、12 项原窗口测试**通过，Ruff check／format 与 Pyright 通过。独立审查的 **19 项负注入**均被拒绝，包括空集合、缺样例、NaN、结构假 pass、缺快照、无实际更新以及空／错位窗口证据；未用旧测试数字冒充补丁后的完整重跑。
 
-独立审计重新检查全部 3,025 个快照及 3,000 次更新，重算 **50 个端点 B 评价**完全一致；另用独立公式核对 **48 个可评价端点的 Huber 求和**。25 例分组与预冻结门槛均通过，最终 [acceptance.json](../../outputs/blink_candidate_v4_penalty_b_frozen_20261118/acceptance.json) 给出 `adoptable_candidate`，`production_admission=false`。
+独立审计重新检查全部 3,025 个快照及 3,000 次更新，重算 **50 个端点 B 评价**完全一致；另用独立公式核对 **48 个可评价端点的 Huber 求和**。25 例分组与预冻结门槛均通过，最终 [acceptance.json](../../assets/blink/blink_candidate_v4_penalty_b_frozen_20261118/acceptance.json) 给出 `adoptable_candidate`，`production_admission=false`。
 
 - D12：2026-11-18 20:45:41 +08:00 只读实测 Windows E: 可用 **160,738,263,040 字节**；执行时可用内存 **10,821,103,616 字节**。原始命令和观测已绑定到 [资源证据](../../.scratch/loss-design/evidence/ticket12-penalty-b-d12-2026-11-18.json)。
 - 正式运行 **11.62 秒**，峰值 RSS **838,460 KiB（约 818.8 MiB）**；summary 写入前输出 **44,265,673 字节（约 42.22 MiB）**，低于 100 MiB／1.5 GiB 预算。独立验收 JSON 只增加少量文本；无 GPU、模型 checkpoint 或数据下载。
 - 新绑定 **6 个文件**，历史依赖及旧产物 **281 个文件**，执行结束与独立复验均零漂移。旧 v4 的 147 文件绑定和先前 B 实验的保护范围都包含在此链中。
-- [frozen.json](../../outputs/blink_candidate_v4_penalty_b_frozen_20261118/frozen.json) SHA256：`2961a118b8d90ae76782514e978ed462dfe1989b4fed3188191c5819c19a49f3`。
+- [frozen.json](../../assets/blink/blink_candidate_v4_penalty_b_frozen_20261118/frozen.json) SHA256：`2961a118b8d90ae76782514e978ed462dfe1989b4fed3188191c5819c19a49f3`。
 - [summary.json](../../outputs/blink_candidate_v4_penalty_b_frozen_20261118/summary.json) 保留完整分母、方向统计、资源与 fixture 检查结果；同目录逐例 JSON／NPZ 保存证据。development 输出仅作开发追溯，正式结论绑定 frozen 目录。
 
 ```bash

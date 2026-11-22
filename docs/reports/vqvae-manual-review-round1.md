@@ -10,18 +10,18 @@
 
 | 编号 | 来源 | 片段 | 有效首窗口秒 | 筛选原因 |
 |---:|---|---|---:|---|
-| 01 | cncvs | [cncvs_s00076_001_00017](../../outputs/vqvae_latent_prediction_round1/manual_review/01_cncvs_s00076_001_00017.mp4) | 1.60 | 短片段：补零码影响有效帧损失；检查末尾口型与长度 |
-| 02 | cncvs | [cncvs_s00244_001_00021](../../outputs/vqvae_latent_prediction_round1/manual_review/02_cncvs_s00244_001_00021.mp4) | 3.00 | 类别预测比码本向量预测差距较大；检查实际口型与标签 |
-| 03 | cncvs | [cncvs_s00809_001_00035](../../outputs/vqvae_latent_prediction_round1/manual_review/03_cncvs_s00809_001_00035.mp4) | 3.00 | 码本向量预测相对均值表现较差；排查音画配对、标签与条件缺失 |
-| 04 | cncvs | [cncvs_s00076_001_00089](../../outputs/vqvae_latent_prediction_round1/manual_review/04_cncvs_s00076_001_00089.mp4) | 2.70 | 码本向量预测相对均值较好；作为同来源对照 |
-| 05 | cs2_video | [cs2_video_0054_0064](../../outputs/vqvae_latent_prediction_round1/manual_review/05_cs2_video_0054_0064.mp4) | 1.80 | 短片段：补零码影响有效帧损失；检查末尾口型与长度 |
-| 06 | cs2_video | [cs2_video_0054_0079](../../outputs/vqvae_latent_prediction_round1/manual_review/06_cs2_video_0054_0079.mp4) | 1.90 | 类别预测比码本向量预测差距较大；检查实际口型与标签 |
-| 07 | cs2_video | [cs2_video_0036_0027](../../outputs/vqvae_latent_prediction_round1/manual_review/07_cs2_video_0036_0027.mp4) | 3.00 | 码本向量预测相对均值表现较差；排查音画配对、标签与条件缺失 |
-| 08 | cs2_video | [cs2_video_0005_0014](../../outputs/vqvae_latent_prediction_round1/manual_review/08_cs2_video_0005_0014.mp4) | 2.00 | 码本向量预测相对均值较好；作为同来源对照 |
-| 09 | etk | [etk_G00012_15_13_010](../../outputs/vqvae_latent_prediction_round1/manual_review/09_etk_G00012_15_13_010.mp4) | 1.00 | 短片段：补零码影响有效帧损失；检查末尾口型与长度 |
-| 10 | etk | [etk_G00001_19_01_034](../../outputs/vqvae_latent_prediction_round1/manual_review/10_etk_G00001_19_01_034.mp4) | 3.00 | 类别预测比码本向量预测差距较大；检查实际口型与标签 |
-| 11 | etk | [etk_G00012_10_15_020](../../outputs/vqvae_latent_prediction_round1/manual_review/11_etk_G00012_10_15_020.mp4) | 3.00 | 码本向量预测相对均值表现较差；排查音画配对、标签与条件缺失 |
-| 12 | etk | [etk_G00001_07_01_009](../../outputs/vqvae_latent_prediction_round1/manual_review/12_etk_G00001_07_01_009.mp4) | 3.00 | 码本向量预测相对均值较好；作为同来源对照 |
+| 01 | cncvs | [cncvs_s00076_001_00017](../../outputs/evidence/vqvae/vqvae_latent_prediction_round1/manual_review/01_cncvs_s00076_001_00017.mp4) | 1.60 | 短片段：补零码影响有效帧损失；检查末尾口型与长度 |
+| 02 | cncvs | [cncvs_s00244_001_00021](../../outputs/evidence/vqvae/vqvae_latent_prediction_round1/manual_review/02_cncvs_s00244_001_00021.mp4) | 3.00 | 类别预测比码本向量预测差距较大；检查实际口型与标签 |
+| 03 | cncvs | [cncvs_s00809_001_00035](../../outputs/evidence/vqvae/vqvae_latent_prediction_round1/manual_review/03_cncvs_s00809_001_00035.mp4) | 3.00 | 码本向量预测相对均值表现较差；排查音画配对、标签与条件缺失 |
+| 04 | cncvs | [cncvs_s00076_001_00089](../../outputs/evidence/vqvae/vqvae_latent_prediction_round1/manual_review/04_cncvs_s00076_001_00089.mp4) | 2.70 | 码本向量预测相对均值较好；作为同来源对照 |
+| 05 | cs2_video | [cs2_video_0054_0064](../../outputs/evidence/vqvae/vqvae_latent_prediction_round1/manual_review/05_cs2_video_0054_0064.mp4) | 1.80 | 短片段：补零码影响有效帧损失；检查末尾口型与长度 |
+| 06 | cs2_video | [cs2_video_0054_0079](../../outputs/evidence/vqvae/vqvae_latent_prediction_round1/manual_review/06_cs2_video_0054_0079.mp4) | 1.90 | 类别预测比码本向量预测差距较大；检查实际口型与标签 |
+| 07 | cs2_video | [cs2_video_0036_0027](../../outputs/evidence/vqvae/vqvae_latent_prediction_round1/manual_review/07_cs2_video_0036_0027.mp4) | 3.00 | 码本向量预测相对均值表现较差；排查音画配对、标签与条件缺失 |
+| 08 | cs2_video | [cs2_video_0005_0014](../../outputs/evidence/vqvae/vqvae_latent_prediction_round1/manual_review/08_cs2_video_0005_0014.mp4) | 2.00 | 码本向量预测相对均值较好；作为同来源对照 |
+| 09 | etk | [etk_G00012_15_13_010](../../outputs/evidence/vqvae/vqvae_latent_prediction_round1/manual_review/09_etk_G00012_15_13_010.mp4) | 1.00 | 短片段：补零码影响有效帧损失；检查末尾口型与长度 |
+| 10 | etk | [etk_G00001_19_01_034](../../outputs/evidence/vqvae/vqvae_latent_prediction_round1/manual_review/10_etk_G00001_19_01_034.mp4) | 3.00 | 类别预测比码本向量预测差距较大；检查实际口型与标签 |
+| 11 | etk | [etk_G00012_10_15_020](../../outputs/evidence/vqvae/vqvae_latent_prediction_round1/manual_review/11_etk_G00012_10_15_020.mp4) | 3.00 | 码本向量预测相对均值表现较差；排查音画配对、标签与条件缺失 |
+| 12 | etk | [etk_G00001_07_01_009](../../outputs/evidence/vqvae/vqvae_latent_prediction_round1/manual_review/12_etk_G00001_07_01_009.mp4) | 3.00 | 码本向量预测相对均值较好；作为同来源对照 |
 
 ## 每段如何记录
 
@@ -32,7 +32,7 @@
 
 疑似问题写“时间＋可见／可听证据”，不确定项写“无法判断”。只看了三个短片段不能外推整体标签质量。
 
-记录表：[review.csv](../../outputs/vqvae_latent_prediction_round1/manual_review/review.csv)；包含全部原视频、原音频、消费人声音频和 Blendshape 路径的清单：[manifest.json](../../outputs/vqvae_latent_prediction_round1/manual_review/manifest.json)。EmotionTalk 的原始 audio.wav 与 video.mp4 分开保存，原视频内音轨不能作为复核语音。
+记录表：[review.csv](../../outputs/evidence/vqvae/vqvae_latent_prediction_round1/manual_review/review.csv)；包含全部原视频、原音频、消费人声音频和 Blendshape 路径的清单：[manifest.json](../../outputs/evidence/vqvae/vqvae_latent_prediction_round1/manual_review/manifest.json)。EmotionTalk 的原始 audio.wav 与 video.mp4 分开保存，原视频内音轨不能作为复核语音。
 
 ## 原媒体与当前台词
 

@@ -5,7 +5,7 @@
 ## 1. 冻结身份与独立检查
 
 - 基线提交：`6d26cae4a919396c07d595ebcd61f403b0093204`。
-- 产物：[正式目录](../../outputs/blink_candidate_v4_penalty_b_frozen_20261118/)、[独立 acceptance.json](../../outputs/blink_candidate_v4_penalty_b_frozen_20261118/acceptance.json)。
+- 产物：[正式目录](../../outputs/blink_candidate_v4_penalty_b_frozen_20261118/)、[独立 acceptance.json](../../assets/blink/blink_candidate_v4_penalty_b_frozen_20261118/acceptance.json)。
 - frozen SHA256：`2961a118b8d90ae76782514e978ed462dfe1989b4fed3188191c5819c19a49f3`。
 - 正式运行前后共 6 个本轮绑定文件、281 个历史保护文件一致；本审查再次逐一计算 SHA256，无漂移。
 - 新运行器直接使用原 v4 候选，从每例原始 initial 新建可优化张量并实际执行 120 次 Adam；旧 final 只在优化结束后读取，供复现差异比较。
@@ -40,7 +40,7 @@
 
 独立重新统计 3,000 次更新：质量与相邻变化误差同降 1,982 次、同升 83 次、方向相反 95 次、均不变 720 次、不可评价 120 次。方向相反占全部更新约 3.17%，不能省略或解释为已消除冲突；Q5.3 仍需结合逐例轨迹评估。
 
-已检查[焦点曲线](../../outputs/blink_candidate_v4_penalty_b_frozen_20261118/focus_01.png)：`missing_eye`／`bilateral_offset_missing` 的恢复眼平台仍略低于 GT，`all_closed` 的背景仍偏高，均由连续质量保留残差。本轮没有设立未经批准的绝对质量门槛，也没有新增时长规则豁免。R2 整个事件逐眼时长规则继续按暂定阈值执行。
+已检查[焦点曲线](../../outputs/evidence/blink/blink_candidate_v4_penalty_b_frozen_20261118/focus_01.png)：`missing_eye`／`bilateral_offset_missing` 的恢复眼平台仍略低于 GT，`all_closed` 的背景仍偏高，均由连续质量保留残差。本轮没有设立未经批准的绝对质量门槛，也没有新增时长规则豁免。R2 整个事件逐眼时长规则继续按暂定阈值执行。
 
 23 个可评价最终例均为等数后跳过平移，不能据此估计 `±0.05` 待复核机制在实际训练中的发生率或收益。此次可采用不代表 Q5.3／R2 已完成生产标定、不代表真实模型收益或泛化。
 

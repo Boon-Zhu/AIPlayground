@@ -38,7 +38,7 @@
   `scripts/audit_vqvae_admission_scope.py`、`configs/training/vqvae_admission_scope.yaml`、
   `outputs/vqvae_admission_scope_round1/**`、本文件。
 - 首次调试运行自动生成的 5 个 Hydra 时间戳日志目录（本批新建）已清理；
-  最终运行日志统一落在 `outputs/vqvae_admission_scope_round1/hydra/`。
+  最终运行日志统一落在 `outputs/runs/vqvae/vqvae_admission_scope_round1/hydra/`。
 - 关键输入指纹：`data/full/splits.json` `a235ae2e…`、
   `family_classification.json` `d6c3eaa1…`、`dataset_manifest.json` `a6a29b27…`、
   `outputs/vqvae_round1/diagnostic_sample.json`、`outputs/vqvae_investigation_round1/B0/linear_probes.json`。
@@ -46,7 +46,7 @@
 
 ```bash
 .venv/bin/python scripts/audit_vqvae_admission_scope.py training=vqvae_admission_scope \
-  hydra.run.dir=outputs/vqvae_admission_scope_round1/hydra
+  hydra.run.dir=outputs/runs/vqvae/vqvae_admission_scope_round1/hydra
 ```
 
 运行日志落在产物目录 `hydra/`（不加 `hydra.run.dir` 时会落到仓库默认时间戳目录）。

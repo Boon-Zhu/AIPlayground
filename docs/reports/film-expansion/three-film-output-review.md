@@ -1,6 +1,6 @@
 # 三片试跑产出复核
 
-2026-11-18 复核 10 月 19 日的三片、9 段、390 秒产出。6 个最终候选中发现了实际换镜和角色标注依据错误。人工作出的片段结论仍以原反馈为准，整片生产继续暂停。[人工二审片单](/home/boon_zhu/project/transformer_demo/outputs/film_expansion/three_film_review_20261118/README.md) · [原批次总页](/home/boon_zhu/project/transformer_demo/outputs/film_expansion/three_film_20261019/README.md)
+2026-11-18 复核 10 月 19 日的三片、9 段、390 秒产出。6 个最终候选中发现了实际换镜和角色标注依据错误。人工作出的片段结论仍以原反馈为准，整片生产继续暂停。[人工二审片单](/home/boon_zhu/project/transformer_demo/outputs/evidence/film_expansion/three_film_review_20261118/README.md) · [原批次总页](/home/boon_zhu/project/transformer_demo/outputs/film_expansion/three_film_20261019/README.md)
 
 ## 之前复核到了哪里
 
@@ -14,7 +14,7 @@
 
 6 项反馈已收齐。最终候选中，第 1 项《唐人街探案2》和第 2 项《我不是药神》的 `clip_000001` 均获用户通过；第 3 项《烈日灼心》`clip_000001` 经人工确认尾部换人。第 2 项的看片结论与下文所列程勇性格标签的输入来源问题分别记录。
 
-第 4、5 项都是带声原画宽窗。用户确认唐探 `utterance_000034` 中秦风与宋义都在画面中发言，`utterance_000024` 中唐仁与秦风都在画面中发言。第 6 项烈日 `candidate_000200 × utterance_000005` 中，用户看到说话人持续在画面中，额头和眼部有兜帽阴影。记录中的发音从 609.280 秒开始，该候选轨迹到 609.704 秒才开始；人工观察把这里的问题缩小到人物已入画、自动轨迹覆盖不足，成因尚待核实。[原片单与逐项意见](/home/boon_zhu/project/transformer_demo/outputs/film_expansion/three_film_review_20261118/README.md)
+第 4、5 项都是带声原画宽窗。用户确认唐探 `utterance_000034` 中秦风与宋义都在画面中发言，`utterance_000024` 中唐仁与秦风都在画面中发言。第 6 项烈日 `candidate_000200 × utterance_000005` 中，用户看到说话人持续在画面中，额头和眼部有兜帽阴影。记录中的发音从 609.280 秒开始，该候选轨迹到 609.704 秒才开始；人工观察把这里的问题缩小到人物已入画、自动轨迹覆盖不足，成因尚待核实。[原片单与逐项意见](/home/boon_zhu/project/transformer_demo/outputs/evidence/film_expansion/three_film_review_20261118/README.md)
 
 后续验证暂时排除《唐人街探案2》。用户判断当前片源的低分辨率使人脸裁切后模糊，影响检出与身份匹配。本轮统计仍覆盖当时实际处理的三片。
 
@@ -40,7 +40,7 @@
 
 - 查阅 10 张参照、154 张成功提取嵌入的代表图，以及四个无成片区间各 9 帧。46 条目标角色 ready 台词中有 31 条没有同名参照候选重叠。人物在画外、漏检、短轨和身份未命中都可能留下这样的记录，现有材料无法把这 31 条折算为漏检率。《我不是药神》`candidate_000140` 的代表图实际是墙上圆钟，却被保留为可用人脸并分到未知簇；该钟在最终裁剪之外。[圆钟代表图](/home/boon_zhu/project/transformer_demo/outputs/film_expansion/three_film_20261019/work/yaoshen/review/faces/candidate_000140.jpg)
 - 《唐人街探案2》`candidate_000093/095/096` 是同场黄镜片男子，与原画中的唐仁外观一致，相似度分别为 0.2971、0.2736、0.2682，均未命名。《烈日灼心》`cluster_000009` 的三张同行者照片刚越过 0.30，被建议为伊谷春；第 71 场剧本在这一位置写的是杨自道，仍需结合人物参照核名。[唐探相似度](/home/boon_zhu/project/transformer_demo/outputs/film_expansion/three_film_20261019/work/tangrenjie2/review/identity_accuracy.md) · [烈日人脸页](/home/boon_zhu/project/transformer_demo/outputs/film_expansion/three_film_20261019/work/lierizhuoxin/review/identity_pages.md)
-- 逐帧浏览全部 6 个裁剪预览，共 290 帧，并将 6 个同范围原画预览与原片画面逐帧比对。**《烈日灼心》`clip_000001` 尾部混入另一个人。** 第 21/23 帧仍是辛小丰；第 22、23 帧已换成戴兜帽的人，对应原片 599.412、599.454 秒。记录词尾为 599.200，片段终点为 599.500，错镜发生在尾部留白。`candidate_000001` 穿过换镜，原几何检查仍报 0 个未覆盖帧。其余五条逐帧浏览未见相同的主体切换。[换镜前后六帧](/home/boon_zhu/project/transformer_demo/outputs/film_expansion/three_film_review_20261118/lierizhuoxin_clip_000001.jpg) · [原几何检查](/home/boon_zhu/project/transformer_demo/outputs/film_expansion/three_film_20261019/work/lierizhuoxin/reports/geometry_checks.json)
+- 逐帧浏览全部 6 个裁剪预览，共 290 帧，并将 6 个同范围原画预览与原片画面逐帧比对。**《烈日灼心》`clip_000001` 尾部混入另一个人。** 第 21/23 帧仍是辛小丰；第 22、23 帧已换成戴兜帽的人，对应原片 599.412、599.454 秒。记录词尾为 599.200，片段终点为 599.500，错镜发生在尾部留白。`candidate_000001` 穿过换镜，原几何检查仍报 0 个未覆盖帧。其余五条逐帧浏览未见相同的主体切换。[换镜前后六帧](/home/boon_zhu/project/transformer_demo/outputs/evidence/film_expansion/three_film_review_20261118/lierizhuoxin_clip_000001.jpg) · [原几何检查](/home/boon_zhu/project/transformer_demo/outputs/film_expansion/three_film_20261019/work/lierizhuoxin/reports/geometry_checks.json)
 - 对 6 份 WAV 和 12 个 MP4 的音轨，分别取首尾波形与原片第一音轨相关匹配，位置偏差均在 0.4 毫秒内。另将 6 份最终 WAV 独立送入本地 Qwen3-ASR 0.6B，使用中文、不给剧本提示。忽略标点后有四条与成片文字一致；唐探 `003` 多识别了一个重复的“还”，烈日 `001` 把“张所”识成“张总”。这两处保留为听音分歧。药神 `utterance_000006` 的旧宽窗转写含“老板”，`000008` 的旧宽窗也听取了前后相邻内容，与此前人工反馈一致。药神 `000026` 的发音记录为 626.04–627.08 秒，该条没有生成成片。
 - 核对了《烈日灼心》9 条待定组合及对应原画。其中 `clip_000002/003/004/005/007` 有切点模板和裁剪预览，另四条因 `no_complete_word` 仅能通过候选和台词配对定位：`candidate_000200/039/075/165` 分别对应 `utterance_000005/012/023/035`。6 个最终候选的 `cut.index.json` 仍指向缺失的切点目录；原片复核页和本次片单链接到实际媒体。[待定组合](/home/boon_zhu/project/transformer_demo/outputs/film_expansion/three_film_20261019/work/lierizhuoxin/candidates/pending.json)
 

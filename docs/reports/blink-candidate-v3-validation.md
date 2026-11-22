@@ -44,13 +44,13 @@ taskset -c 8 .venv/bin/python -m scripts.experiments.blink_candidate_v3.runner \
   hydra.run.dir=outputs/blink_candidate_v3_reproduction_hydra
 ```
 
-开发链路只运行 exact、missing_eye 两例，保留在 `outputs/blink_candidate_v3_development_chain_20261108`；已发现的硬回退没有引发临时调参或门槛调整。正式25例独立保留。
+开发链路只运行 exact、missing_eye 两例，保留在 `artifacts/evidence/blink/blink_candidate_v3_development_chain_20261108`；已发现的硬回退没有引发临时调参或门槛调整。正式25例独立保留。
 
 ## 曲线与同口径结果
 
-[四例焦点图](../../outputs/blink_candidate_v3_frozen_20261108_figures/focus.png) 使用黑色 GT、蓝色初始预测、橙色 v2、紫色 v3；保留所有帧，没有平滑或隐藏片段。
+[四例焦点图](../../outputs/evidence/blink/blink_candidate_v3_frozen_20261108_figures/focus.png) 使用黑色 GT、蓝色初始预测、橙色 v2、紫色 v3；保留所有帧，没有平滑或隐藏片段。
 
-全部25例分为 [第1页](../../outputs/blink_candidate_v3_frozen_20261108_figures/all_cases_01.png)、[第2页](../../outputs/blink_candidate_v3_frozen_20261108_figures/all_cases_02.png)、[第3页](../../outputs/blink_candidate_v3_frozen_20261108_figures/all_cases_03.png)、[第4页](../../outputs/blink_candidate_v3_frozen_20261108_figures/all_cases_04.png)、[第5页](../../outputs/blink_candidate_v3_frozen_20261108_figures/all_cases_05.png)。[绘图清单](../../outputs/blink_candidate_v3_frozen_20261108_figures/manifest.json) 绑定输入、脚本与图片；焦点图 SHA256 `2ebb308d80797879c2bff8d75837212fb6310764a1a6aa4aa7b0caacbd1d6f07`。
+全部25例分为 [第1页](../../outputs/evidence/blink/blink_candidate_v3_frozen_20261108_figures/all_cases_01.png)、[第2页](../../outputs/evidence/blink/blink_candidate_v3_frozen_20261108_figures/all_cases_02.png)、[第3页](../../outputs/evidence/blink/blink_candidate_v3_frozen_20261108_figures/all_cases_03.png)、[第4页](../../outputs/evidence/blink/blink_candidate_v3_frozen_20261108_figures/all_cases_04.png)、[第5页](../../outputs/evidence/blink/blink_candidate_v3_frozen_20261108_figures/all_cases_05.png)。[绘图清单](../../outputs/evidence/blink/blink_candidate_v3_frozen_20261108_figures/manifest.json) 绑定输入、脚本与图片；焦点图 SHA256 `2ebb308d80797879c2bff8d75837212fb6310764a1a6aa4aa7b0caacbd1d6f07`。
 
 | 同一17个受损例 | v2 | v3 |
 |---|---:|---:|

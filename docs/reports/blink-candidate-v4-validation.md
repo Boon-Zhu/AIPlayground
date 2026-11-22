@@ -52,11 +52,11 @@ extra_one／extra_two 的硬评价均不再检测到额外事件，额外持续�
 - [frozen.json](../../outputs/blink_candidate_v4_frozen_20261115/frozen.json) SHA256：`2ab5d65ad1599c4cbf03f10cab9bdcd5f6cd66eb7153ee2b9911401f53cfef3c`。
 - [decision.json](../../outputs/blink_candidate_v4_frozen_20261115/decision.json) 保留三个案例的 regression／not_improved 原始失败项；[comparison.json](../../outputs/blink_candidate_v4_frozen_20261115/comparison.json) 保留同口径比较。
 - [audit.json](../../outputs/blink_candidate_v4_frozen_20261115/audit.json) 复算全部25例 MSE，误差不超过1e-14；确认每例120步、数组有限且在[0,1]内、非眼和未知数组未被更新。147个本轮及历史绑定文件无变化，原 v3 的86个绑定也保持不变。
-- 正式进程墙钟 **6.63秒**，逐例计时合计4.63秒；运行器采样峰值RSS 747,064KiB，[外部 time 记录](../../outputs/blink_candidate_v4_frozen_20261115_resources.txt) 的整个进程最大RSS **876,620KiB（约856MiB）**。按更大的外部数记录资源上界。主冻结产物约1.86MB（不含后加 audit）；图另存独立目录。D12 的100MiB磁盘／1.5GiB内存预算充足。
+- 正式进程墙钟 **6.63秒**，逐例计时合计4.63秒；运行器采样峰值RSS 747,064KiB，[外部 time 记录](../../outputs/runs/blink/blink_candidate_v4_frozen_20261115_resources.txt) 的整个进程最大RSS **876,620KiB（约856MiB）**。按更大的外部数记录资源上界。主冻结产物约1.86MB（不含后加 audit）；图另存独立目录。D12 的100MiB磁盘／1.5GiB内存预算充足。
 
 ## 原始曲线与复现
 
-[第1页](../../outputs/blink_candidate_v4_frozen_20261115_figures/all_cases_01.png)、[第2页](../../outputs/blink_candidate_v4_frozen_20261115_figures/all_cases_02.png)、[第3页](../../outputs/blink_candidate_v4_frozen_20261115_figures/all_cases_03.png)、[第4页](../../outputs/blink_candidate_v4_frozen_20261115_figures/all_cases_04.png)、[第5页](../../outputs/blink_candidate_v4_frozen_20261115_figures/all_cases_05.png) 覆盖全部25例；[焦点图](../../outputs/blink_candidate_v4_frozen_20261115_figures/focus.png) 保留历史相同四例。黑色GT、蓝色初始、橙色v3、紫色v4，全部原帧，无平滑。[图清单](../../outputs/blink_candidate_v4_frozen_20261115_figures/manifest.json) 绑定输入与图片。
+[第1页](../../outputs/evidence/blink/blink_candidate_v4_frozen_20261115_figures/all_cases_01.png)、[第2页](../../outputs/evidence/blink/blink_candidate_v4_frozen_20261115_figures/all_cases_02.png)、[第3页](../../outputs/evidence/blink/blink_candidate_v4_frozen_20261115_figures/all_cases_03.png)、[第4页](../../outputs/evidence/blink/blink_candidate_v4_frozen_20261115_figures/all_cases_04.png)、[第5页](../../outputs/evidence/blink/blink_candidate_v4_frozen_20261115_figures/all_cases_05.png) 覆盖全部25例；[焦点图](../../outputs/evidence/blink/blink_candidate_v4_frozen_20261115_figures/focus.png) 保留历史相同四例。黑色GT、蓝色初始、橙色v3、紫色v4，全部原帧，无平滑。[图清单](../../outputs/evidence/blink/blink_candidate_v4_frozen_20261115_figures/manifest.json) 绑定输入与图片。
 
 正式命令（复现必须使用新目录）：
 

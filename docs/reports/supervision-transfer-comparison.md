@@ -39,7 +39,7 @@ CPU 单线程、float64、Adam、seed=42，输出限制在 [0,1]。学习率 0.0
 
 主学习率下，全帧 v3 的 120 步平均 MSE 约为当前一般监督的 **1/174**，约为 v3 稀疏一般项的 **1/43**。600 步达到数值零区附近是这批自由曲线的结果，不是模型重建精度。
 
-优势也出现在其他独立指标：120 步相邻变化 MAE 从当前一般监督的 1.04432e-3 降至全帧 v3 的 8.06500e-5，32 帧变化 MAE 从 2.10017e-3 降至 2.28449e-4。五个功能组和三个来源的平均 MSE 均更低；按真值幅度归一及剔除初始 MSE≤1e-10 的单元后，整体结论同向。分层明细见 [统计目录](../../outputs/supervision_transfer_20261111_analysis)。
+优势也出现在其他独立指标：120 步相邻变化 MAE 从当前一般监督的 1.04432e-3 降至全帧 v3 的 8.06500e-5，32 帧变化 MAE 从 2.10017e-3 降至 2.28449e-4。五个功能组和三个来源的平均 MSE 均更低；按真值幅度归一及剔除初始 MSE≤1e-10 的单元后，整体结论同向。分层明细见 [统计目录](../../outputs/evidence/supervision_transfer/supervision_transfer_20261111_analysis)。
 
 **平均优势不是逐例优势。** 按 MSE 差异 1e-10 判平：
 
@@ -52,9 +52,9 @@ CPU 单线程、float64、Adam、seed=42，输出限制在 [0,1]。学习率 0.0
 
 明确反例：`cncvs_s00077_001_00074 / mouthPucker / missing` 在 120 步时，全帧 v3 MSE 为约 0.004256，一般监督约 0.000753。不能说 v3 在任何预算下每条曲线都修得更快。主学习率 120 步时，全帧 v3 仍有约 2.68% 单元的 MSE 比初始更大，主要在微小初始偏差的单元；600 步没有超过 1e-10 的此类回退。
 
-![120 步原始曲线](../../outputs/supervision_transfer_20261111_analysis/curves_120.png)
+![120 步原始曲线](../../outputs/evidence/supervision_transfer/supervision_transfer_20261111_analysis/curves_120.png)
 
-图中前三项是真实曲线，后三项为合成诊断；选例规则固定在分析脚本中，不使用展示平滑。[600 步对照](../../outputs/supervision_transfer_20261111_analysis/curves_600.png) 同样保留初值和所有对应方法。
+图中前三项是真实曲线，后三项为合成诊断；选例规则固定在分析脚本中，不使用展示平滑。[600 步对照](../../outputs/evidence/supervision_transfer/supervision_transfer_20261111_analysis/curves_600.png) 同样保留初值和所有对应方法。
 
 ## 动作加权的收益与不足
 
@@ -109,10 +109,10 @@ CPU 单线程、float64、Adam、seed=42，输出限制在 [0,1]。学习率 0.0
 
 - [运行 manifest](../../outputs/supervision_transfer_20261111/manifest.json) 记录输入路径、逐文件哈希、49 通道、排除源和生产 oracle 差异；[完成记录](../../outputs/supervision_transfer_20261111/complete.json) 记录资源与哈希复核。
 - 生产一般 loss 与缓存实现逐源的数值/梯度最大差异 **3.33e-16**；v3 原时间核与冻结 `_curve_terms` 数值、梯度一致；精确 GT 的所有运行结果 MSE=0；padding 梯度为零。
-- [最终数值复核](../../outputs/supervision_transfer_20261111_analysis/final_audit.json) 从 137 份曲线数组重新计算全部 95,942 行 MSE，最大差异 5.00e-16；25 项本轮输入/依赖和 86 项原 v2/v3 冻结绑定全部保持不变。
+- [最终数值复核](../../outputs/evidence/supervision_transfer/supervision_transfer_20261111_analysis/final_audit.json) 从 137 份曲线数组重新计算全部 95,942 行 MSE，最大差异 5.00e-16；25 项本轮输入/依赖和 86 项原 v2/v3 冻结绑定全部保持不变。
 - 相关测试 **55 passed**；两个新脚本与新测试 Ruff/format/Pyright 通过。未运行与本改动无关的全库大检查点测试。
 - 优化及写出约 **228.48 秒**，峰值 RSS **746,548 KiB（约 729 MiB）**，主产物约 259 MiB。没有使用 GPU 或训练模型。
-- [逐源逐通道结果](../../outputs/supervision_transfer_20261111/metrics.jsonl)、[配对比较](../../outputs/supervision_transfer_20261111_analysis/paired.json)、[梯度分配](../../outputs/supervision_transfer_20261111_analysis/gradient_balance.json)、[支持内外误差](../../outputs/supervision_transfer_20261111_analysis/synthetic_regions.csv) 保留完整细节。
+- [逐源逐通道结果](../../outputs/supervision_transfer_20261111/metrics.jsonl)、[配对比较](../../outputs/evidence/supervision_transfer/supervision_transfer_20261111_analysis/paired.json)、[梯度分配](../../outputs/evidence/supervision_transfer/supervision_transfer_20261111_analysis/gradient_balance.json)、[支持内外误差](../../outputs/evidence/supervision_transfer/supervision_transfer_20261111_analysis/synthetic_regions.csv) 保留完整细节。
 
 运行命令：
 
@@ -120,11 +120,11 @@ CPU 单线程、float64、Adam、seed=42，输出限制在 [0,1]。学习率 0.0
 env OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 taskset -c 8 \
   .venv/bin/python -m scripts.experiments.supervision_transfer \
   training=supervision_transfer \
-  hydra.run.dir=outputs/supervision_transfer_20261111_hydra
+  hydra.run.dir=outputs/runs/supervision_transfer/supervision_transfer_20261111_hydra
 env OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 taskset -c 8 \
   .venv/bin/python -m scripts.experiments.analyze_supervision_transfer \
   training=supervision_transfer \
-  hydra.run.dir=outputs/supervision_transfer_20261111_analysis_hydra
+  hydra.run.dir=outputs/runs/supervision_transfer/supervision_transfer_20261111_analysis_hydra
 ```
 
 复现时必须用新的 `training.supervision_transfer.output_dir` 和 Hydra 目录；脚本拒绝覆盖已有结果。
