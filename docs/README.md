@@ -12,7 +12,7 @@ docs/
 ├── plans/             # 各模块实现计划（含已完成）
 ├── reports/           # 调研、评估与盘点
 ├── cooperate/         # 跨智能体调查任务与交接
-└── archive/           # 已被取代的历史草稿
+└── archive/           # 历史草稿与归档记录
 ```
 
 领域术语表在仓库根目录 [GLOSSARY.md](../GLOSSARY.md)，是命名唯一权威来源。
@@ -23,6 +23,7 @@ docs/
 |-----------|------|
 | 了解项目需求与整体架构 | [architecture/ModelConstruction.md](architecture/ModelConstruction.md) |
 | 查架构选型理由 | [architecture/ADR.md](architecture/ADR.md) |
+| 查功能依赖或推进预处理、影片复核、阶段 2 准备、checkpoint 深模块改造 | [架构调查与用户决议（2026-11-20）](../.scratch/architecture-review-2026-11-20/README.md)（候选 1/3/4 初步认可可做，2 待讨论；尚未实施） |
 | 写代码前查规范 | [standards/CodeStandards.md](standards/CodeStandards.md) |
 | 确认领域术语 | [GLOSSARY.md](../GLOSSARY.md) |
 | 修改 VQ-VAE | [plans/vq-vae-plan.md](plans/vq-vae-plan.md) |
@@ -192,6 +193,7 @@ docs/
 | 文档 | 说明 |
 |------|------|
 | [基于长上下文的和语音的表情生成AI.md](archive/基于长上下文的和语音的表情生成AI.md) | 早期需求草稿，已被 ModelConstruction.md 取代 |
+| [实现状态历史记录（2026-10-08）](archive/implementation-status-2026-10-08.md) | v0.1 分批实现、文件清单与历史测试统计；不代表当前进度或质量验收 |
 
 ## 维护约定
 
@@ -201,3 +203,4 @@ docs/
 - **架构决策**追加到 `architecture/ADR.md`，不新建零散文件。
 - **文档内链接**统一使用相对路径（如 `../architecture/ModelConstruction.md`），不要写 `docs/xxx.md`。
 - **代码/配置中的引用**统一使用仓库根相对路径（如 `docs/plans/training-scripts-plan.md`）。
+- **进度与验证**记录在对应计划或报告中，测试统计注明执行日期与范围；历史计划要求更新 `AGENTS.md`、`CLAUDE.md` 或 `implementation-status.md` 状态的条款不再适用。

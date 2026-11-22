@@ -148,17 +148,3 @@ _Avoid_: 评估脚本、跑分、benchmark
 把原视频、真值/预测 Blendshape 热力图、关键通道曲线与音轨合成到同一画面的验收素材（1920×1080@30fps，H.264 + AAC），供人工判断口型与表情是否合理；实现在 `src/inference/visualize.py`。
 _Avoid_: 演示视频、demo 视频、可视化视频
 
----
-
-## 待决议事项
-
-> 以下事项尚未在 grilling 中覆盖，留待下次 `/grill-with-docs` 继续。
-
-1. ~~远程 LLM API 选型~~ → ✅ DeepSeek API，JSON 输出 emotion + traits + context
-2. ~~数据源获取~~ → ✅ A+B 混合：CN-CVS 公开数据集 + 自爬中文影视剧补充
-3. ~~角色概述标注规范~~ → ✅ LLM(DeepSeek)初稿 + 人工全量审查（重点关注 emotion 字段）
-4. ~~ASR 模型确认~~ → ✅ Qwen3-ASR-1.7B，原生词级对齐，与 Whisper encoder 职责分离
-5. ~~Fusion Transformer 超参数~~ → ✅ d_model=512, n_heads=8, n_layers=6, dim_ff=2048, 每层 Cross-Attn
-6. ~~损失函数权重~~ → ✅ VQ-VAE: L1=1.0, Velocity=10.0, Commitment=0.25 / Transformer: CE=1.0, Velocity=1.0
-7. ~~训练集划分~~ → ✅ 80/10/10，同一角色/场景的片段不跨 split
-8. ~~评估细节~~ → ✅ 数值: MSE<0.01, MAE<0.05, Velocity MAE<0.02 / 人工: MOS 1-5 三维度(嘴型/自然度/情感) ≥3.5
