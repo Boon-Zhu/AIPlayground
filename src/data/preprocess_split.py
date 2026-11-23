@@ -2,8 +2,8 @@
 
 背景（2026-09-24）：串行全管线受 MediaPipe 逐帧推理主导（etk 单 clip ≈ 视频 9.2s /
 音频 0.4s），CPU 实际只用 ~1.7/20 核。本模块把两个角色拆成独立进程池并发执行，
-父进程只负责扫描、进度、门禁判定、文本摘要与报告；串行模式（`ClipPreprocessor.process`）
-保持默认且产物 schema 不变。
+父进程负责调度、进度、worker 回收和执行结果提交；质量门、持久化、恢复与
+问题发布由共享生命周期模块负责。串行模式（`ClipPreprocessor.process`）保持默认。
 
 Usage:
     # CLI（由 preprocess.main 分发）
@@ -21,6 +21,8 @@ import logging
 import multiprocessing
 import os
 import time
+import uuid
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any, Callable, cast
 
@@ -28,11 +30,11 @@ from omegaconf import DictConfig, OmegaConf
 from tqdm import tqdm
 
 from src.data.preprocess import (
-    LLM_FAILURE_CATEGORY,
     ClipInfo,
     ClipPreprocessor,
-    _categorize_av_failure,
 )
+
+from src.data.preprocess_lifecycle import categorize_failure
 
 logger = logging.getLogger(__name__)
 
@@ -173,55 +175,15 @@ def _run_worker(
 
     for payload in clips:
         clip = _clip_from_payload(payload)
-        marker = status_path(out_dir, clip.clip_id, role)
+        marker = status_path(
+            Path(str(cfg_dict.get("_worker_status_dir", output_dir))),
+            clip.clip_id,
+            role,
+        )
         if marker.is_file() and not force:
             continue  # 阶段级续跑：本角色已完成
-        try:
-            if role == "video":
-                result = preprocessor.extract_blendshape(clip, out_dir, force)
-                status: dict[str, Any] = {
-                    "clip_id": clip.clip_id,
-                    "stage": "video",
-                    "status": "ok",
-                    "error": None,
-                    "step": None,
-                    "category": None,
-                    "steps": result["steps"],
-                    "stats": result["stats"],
-                }
-            else:
-                vocals = preprocessor.prepare_vocals(clip, out_dir, force)
-                aligned = preprocessor.align_transcript(clip, vocals, out_dir, force)
-                status = {
-                    "clip_id": clip.clip_id,
-                    "stage": "audio",
-                    "status": "ok",
-                    "error": None,
-                    "step": None,
-                    "category": None,
-                    "steps": {"audio": str(vocals), **aligned["steps"]},
-                    "word_count": aligned["word_count"],
-                }
-        except Exception as exc:  # 单 clip 失败隔离，worker 继续
-            step, category = _categorize_av_failure(exc)
-            logger.error(
-                "[%s#%d] %s: %s 失败（%s / %s）",
-                role,
-                worker_index,
-                clip.clip_id,
-                role,
-                step,
-                category,
-            )
-            status = {
-                "clip_id": clip.clip_id,
-                "stage": role,
-                "status": "error",
-                "error": str(exc),
-                "step": step,
-                "category": category,
-                "steps": {},
-            }
+        status = preprocessor.execute_stage(clip, out_dir, role)
+        if status["status"] == "error":
             failures += 1
         _atomic_write_json(marker, status)
 
@@ -283,20 +245,24 @@ def _supervise(
     poll_seconds: float,
     progress: tqdm,
     spawn_fn: Callable[..., Any],
+    *,
+    on_progress: Callable[[], None] | None = None,
+    status_dir: Path | None = None,
 ) -> tuple[list[str], int]:
-    """并发监督两个角色池；worker 异常退出时按剩余 clip 重启补跑。
-
-    Returns:
-        (未完成 clip 列表, 重启次数)。
-    """
+    """监督角色池，每轮将已结束片段交生命周期模块；异常时回收全部进程。"""
+    markers = status_dir if status_dir is not None else output_dir
     active: list[dict[str, Any]] = []
-    per_role_limit: dict[str, int] = {}
-    for role, clip_lists in role_lists:
-        per_role_limit[role] = restart_limit * max(len(clip_lists), 1)
-        for index, clip_ids in enumerate(clip_lists):
-            if clip_ids:
-                active.append(
-                    _make_worker_item(
+    processes: list[Any] = []
+    per_role_limit = {
+        role: restart_limit * max(len(lists), 1) for role, lists in role_lists
+    }
+    restarts = {role: 0 for role, _ in role_lists}
+    unfinished: list[str] = []
+    try:
+        for role, clip_lists in role_lists:
+            for index, clip_ids in enumerate(clip_lists):
+                if clip_ids:
+                    item = _make_worker_item(
                         role,
                         index,
                         clip_ids,
@@ -306,33 +272,31 @@ def _supervise(
                         force,
                         spawn_fn,
                     )
-                )
-
-    unfinished: list[str] = []
-    restarts: dict[str, int] = {role: 0 for role, _ in role_lists}
-    while active:
-        time.sleep(poll_seconds)
-        for item in list(active):
-            proc = item["proc"]
-            if proc.is_alive():
-                continue
-            active.remove(item)
-            role = str(item["role"])
-            still = _unfinished_for(item["remaining"], output_dir, role)
-            if not still:
-                continue
-            if restarts[role] < per_role_limit[role]:
-                restarts[role] += 1
-                logger.warning(
-                    "%s worker #%d 退出（exit=%s），重启补跑 %d 个 clip（累计重启 %d）",
-                    role,
-                    item["index"],
-                    getattr(proc, "exitcode", None),
-                    len(still),
-                    restarts[role],
-                )
-                active.append(
-                    _make_worker_item(
+                    active.append(item)
+                    processes.append(item["proc"])
+        while active:
+            if on_progress is not None:
+                on_progress()
+            for item in list(active):
+                proc = item["proc"]
+                if proc.is_alive():
+                    continue
+                active.remove(item)
+                if hasattr(proc, "join"):
+                    proc.join()
+                role = str(item["role"])
+                still = _unfinished_for(item["remaining"], markers, role)
+                if not still:
+                    continue
+                if restarts[role] < per_role_limit[role]:
+                    restarts[role] += 1
+                    logger.warning(
+                        "%s worker #%d 退出，重启补跑 %d 个片段",
+                        role,
+                        item["index"],
+                        len(still),
+                    )
+                    restarted = _make_worker_item(
                         role,
                         int(item["index"]),
                         still,
@@ -342,17 +306,25 @@ def _supervise(
                         force,
                         spawn_fn,
                     )
-                )
-            else:
-                logger.error(
-                    "%s worker #%d 重启次数超限，%d 个 clip 标记未完成",
-                    role,
-                    item["index"],
-                    len(still),
-                )
-                unfinished.extend(still)
-        _update_progress(progress, payloads, output_dir)
-    return unfinished, sum(restarts.values())
+                    active.append(restarted)
+                    processes.append(restarted["proc"])
+                else:
+                    unfinished.extend(still)
+            _update_progress(progress, payloads, markers)
+            if active:
+                time.sleep(poll_seconds)
+        if on_progress is not None:
+            on_progress()
+    finally:
+        for proc in processes:
+            if proc.is_alive() and hasattr(proc, "terminate"):
+                proc.terminate()
+            if hasattr(proc, "join"):
+                proc.join(timeout=5)
+                if proc.is_alive() and hasattr(proc, "kill"):
+                    proc.kill()
+                    proc.join()
+    return sorted(set(unfinished)), sum(restarts.values())
 
 
 def _update_progress(
@@ -369,121 +341,6 @@ def _update_progress(
     progress.refresh()
 
 
-def _finalize(
-    preprocessor: ClipPreprocessor,
-    clips: list[ClipInfo],
-    output_dir: Path,
-    force: bool,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
-    """合并双角色 sidecar → 报告/失败清单/checkpoint（门禁集中在此判定）。"""
-    min_ratio = preprocessor._min_valid_frame_ratio()
-    reports: list[dict[str, Any]] = []
-    av_failures: list[dict[str, Any]] = []
-    llm_failures: list[dict[str, Any]] = []
-
-    for clip in clips:
-        video = read_status(output_dir, clip.clip_id, "video")
-        audio = read_status(output_dir, clip.clip_id, "audio")
-        if video is None or audio is None:
-            continue  # 未完成（仅可能出现在重启超限后）
-
-        failure: tuple[str, str, str] | None = None
-        if video.get("status") != "ok":
-            failure = (
-                str(video.get("step") or "blendshape"),
-                str(video.get("category") or "其他"),
-                str(video.get("error") or "视频阶段失败"),
-            )
-        else:
-            stats = video.get("stats")
-            if isinstance(stats, dict) and (
-                float(stats.get("valid_frame_ratio", 1.0)) < min_ratio
-            ):
-                failure = (
-                    "blendshape",
-                    "有效帧占比不足",
-                    f"有效帧占比 {float(stats.get('valid_frame_ratio', 0.0)):.1%} "
-                    f"低于阈值 {min_ratio:.1%}"
-                    f"（有效 {stats.get('valid_frames')}/{stats.get('total_frames')} 帧，"
-                    f"无脸 {stats.get('no_face_frames')}，"
-                    f"多人脸 {stats.get('multi_face_frames')}）",
-                )
-        if failure is None and audio.get("status") != "ok":
-            failure = (
-                str(audio.get("step") or "asr_align"),
-                str(audio.get("category") or "其他"),
-                str(audio.get("error") or "音频阶段失败"),
-            )
-        if failure is None and audio.get("word_count") == 0:
-            failure = (
-                "asr_align",
-                "时间对齐信号为空",
-                f"时间对齐信号为空: {clip.clip_id}_alignment.json 词数为 0",
-            )
-
-        if failure is not None:
-            step, category, error = failure
-            reports.append(
-                {
-                    "clip_id": clip.clip_id,
-                    "status": "error",
-                    "error": f"音视频处理失败: {error}",
-                    "step": step,
-                    "category": category,
-                }
-            )
-            av_failures.append(
-                {
-                    "clip_id": clip.clip_id,
-                    "step": step,
-                    "error": error,
-                    "category": category,
-                }
-            )
-            preprocessor._checkpoint_save(clip.clip_id, output_dir)
-            continue
-
-        steps: dict[str, Any] = {}
-        video_steps = video.get("steps")
-        if isinstance(video_steps, dict):
-            steps.update(video_steps)
-        audio_steps = audio.get("steps")
-        if isinstance(audio_steps, dict):
-            steps.update(audio_steps)
-
-        entry: dict[str, Any] = {
-            "clip_id": clip.clip_id,
-            "steps": steps,
-            "status": "ok",
-        }
-        stats = video.get("stats")
-        if isinstance(stats, dict):
-            entry["stats"] = stats
-        try:
-            preprocessor._call_summarize(clip, output_dir, force)
-            entry["steps"]["summary"] = str(
-                Path(output_dir) / clip.clip_id / f"{clip.clip_id}_summary.json"
-            )
-        except Exception as exc:
-            logger.exception("%s: 文本摘要失败", clip.clip_id)
-            entry["status"] = "error"
-            entry["error"] = f"文本摘要失败: {exc}"
-            entry["step"] = "summary"
-            entry["category"] = LLM_FAILURE_CATEGORY
-            llm_failures.append(
-                {
-                    "clip_id": clip.clip_id,
-                    "step": "summary",
-                    "error": str(exc),
-                    "category": LLM_FAILURE_CATEGORY,
-                }
-            )
-        reports.append(entry)
-        preprocessor._checkpoint_save(clip.clip_id, output_dir)
-
-    return reports, av_failures, llm_failures
-
-
 def _run_in_process(
     stage_runner: StageRunner,
     role: str,
@@ -493,12 +350,17 @@ def _run_in_process(
     input_dir: Path,
     output_dir: Path,
     force: bool,
+    *,
+    status_dir: Path | None = None,
+    on_progress: Callable[[], None] | None = None,
 ) -> None:
     """测试路径：不启进程，顺序执行注入的 stage_runner 并写状态 sidecar。"""
     del payloads
     for clip_ids in clip_lists:
         for clip_id in clip_ids:
-            marker = status_path(output_dir, clip_id, role)
+            marker = status_path(
+                status_dir if status_dir is not None else output_dir, clip_id, role
+            )
             if marker.is_file() and not force:
                 continue
             try:
@@ -507,15 +369,12 @@ def _run_in_process(
                     "clip_id": clip_id,
                     "stage": role,
                     "status": "ok",
-                    "error": None,
-                    "step": None,
-                    "category": None,
                     "steps": {},
                 }
                 if isinstance(extra, dict):
                     status.update(extra)
             except Exception as exc:
-                step, category = _categorize_av_failure(exc)
+                step, category = categorize_failure(exc)
                 status = {
                     "clip_id": clip_id,
                     "stage": role,
@@ -526,6 +385,8 @@ def _run_in_process(
                     "steps": {},
                 }
             _atomic_write_json(marker, status)
+            if on_progress is not None:
+                on_progress()
 
 
 # ---------------------------------------------------------------------------
@@ -544,23 +405,18 @@ def run_split(
     force: bool = False,
     stage_runner: StageRunner | None = None,
     unfinished_sink: list[str] | None = None,
+    retry_ids: tuple[str, ...] = (),
+    migrate_legacy: bool = False,
 ) -> list[dict[str, Any]]:
-    """阶段级并行批量预处理（视频池 + 音频池并发）。
+    """双角色池只负责调度，片段判定与持久化统一交生命周期模块。
 
-    Args:
-        input_dir: 输入 shard 目录（含 {clip_id}/ 子目录）；None 时用配置默认值。
-        output_dir: 输出根目录；None 时用配置默认值。
-        cfg: pipeline ``preprocess`` 配置节。
-        video_workers: 视频 worker 数；None 时取配置 ``video_workers``（默认 4）。
-        audio_workers: 音频 worker 数；None 时取配置 ``audio_workers``（默认 1）。
-        restart_limit: 每 worker 重启上限；None 时取配置 ``worker_restart_limit``（默认 2）。
-        force: 覆盖已有产物与状态 sidecar。
-        stage_runner: **仅供测试**注入；提供时不启进程、顺序执行。
-        unfinished_sink: 可选；写入重启超限后仍未完成的 clip_id（CLI 据此设置退出码）。
-
-    Returns:
-        片段处理报告列表（与串行模式同 schema；报告条目可含 ``stats``）。
+    stage_runner 为无需 GPU 的执行依赖注入；生产路径使用 spawn 进程。
+    migrate_legacy 仅导入旧状态，不执行任何媒体与文本摘要任务。
     """
+    if force:
+        raise ValueError(
+            "不再支持 --force；核查后使用 --retry-clip，来源变更使用新输出目录"
+        )
     in_dir = Path(
         input_dir if input_dir is not None else cfg.get("input_dir", "data/raw")
     )
@@ -569,129 +425,123 @@ def run_split(
         if output_dir is not None
         else cfg.get("output_dir", "data/processed")
     )
-    out_dir.mkdir(parents=True, exist_ok=True)
-
     n_video = int(
         video_workers if video_workers is not None else cfg.get("video_workers", 4)
     )
     n_audio = int(
         audio_workers if audio_workers is not None else cfg.get("audio_workers", 1)
     )
-    if n_video < 1 or n_audio < 1:
-        raise ValueError(
-            f"video_workers / audio_workers 必须 >= 1，当前: {n_video} / {n_audio}"
-        )
     limit = int(
         restart_limit
         if restart_limit is not None
         else cfg.get("worker_restart_limit", 2)
     )
     poll_seconds = float(cfg.get("progress_poll_seconds", 2))
-
+    if n_video < 1 or n_audio < 1 or limit < 0 or poll_seconds <= 0:
+        raise ValueError("worker 数及轮询间隔须为正，restart_limit 须非负")
     preprocessor = ClipPreprocessor(cfg)
-    all_clips = preprocessor._scan_clips(in_dir)
-    completed = preprocessor._checkpoint_load(out_dir)
-    pending = [c for c in all_clips if c.clip_id not in completed]
-    if not pending:
-        logger.info("所有片段已完成，无需处理")
-        return []
-
-    logger.info(
-        "阶段级并行：待处理 %d/%d，video_workers=%d，audio_workers=%d，restart_limit=%d",
-        len(pending),
-        len(all_clips),
-        n_video,
-        n_audio,
-        limit,
-    )
+    clips = preprocessor._scan_clips(in_dir)
+    lifecycle = preprocessor.lifecycle(out_dir)
     wall_start = time.monotonic()
-    clip_ids = [c.clip_id for c in pending]
-    payloads = {c.clip_id: _clip_payload(c) for c in pending}
-    cfg_dict = cast(dict[str, Any], OmegaConf.to_container(cfg, resolve=True))
-
-    video_lists = partition(clip_ids, n_video)
-    audio_lists = partition(clip_ids, n_audio)
-
     restarts = 0
-    unfinished: list[str] = []
-    with tqdm(
-        total=len(pending), desc="阶段级并行", unit="clip", dynamic_ncols=True
-    ) as progress:
-        if stage_runner is not None:
-            _run_in_process(
-                stage_runner,
-                "video",
-                video_lists,
-                payloads,
-                cfg,
-                in_dir,
-                out_dir,
-                force,
-            )
-            _run_in_process(
-                stage_runner,
-                "audio",
-                audio_lists,
-                payloads,
-                cfg,
-                in_dir,
-                out_dir,
-                force,
-            )
-            _update_progress(progress, payloads, out_dir)
-        else:
-            spawn_context = multiprocessing.get_context("spawn")
-            unfinished, restarts = _supervise(
-                [("video", video_lists), ("audio", audio_lists)],
-                payloads,
-                cfg_dict,
-                out_dir,
-                force,
-                limit,
-                poll_seconds,
-                progress,
-                spawn_context.Process,
-            )
-            unfinished = sorted(set(unfinished))
-            _update_progress(progress, payloads, out_dir)
+    with lifecycle.batch(clips, retry_ids=retry_ids, migrate_legacy=migrate_legacy):
+        if migrate_legacy:
+            return lifecycle.reports()
+        pending = set(lifecycle.pending_ids())
+        selected = {clip.clip_id: clip for clip in clips if clip.clip_id in pending}
+        scheduled = {
+            role: [cid for cid in selected if lifecycle.needs_stage(cid, role)]
+            for role in ("video", "audio")
+        }
+        status_dir = out_dir / ".preprocess_worker_results" / uuid.uuid4().hex
+        payloads = {cid: _clip_payload(clip) for cid, clip in selected.items()}
+        cfg_dict = cast(dict[str, Any], OmegaConf.to_container(cfg, resolve=True))
+        cfg_dict["_worker_status_dir"] = str(status_dir)
+        role_lists = [
+            ("video", partition(scheduled["video"], n_video)),
+            ("audio", partition(scheduled["audio"], n_audio)),
+        ]
+        received: set[tuple[str, str]] = set()
+        submitted: set[str] = set()
+        futures: dict[Future, str] = {}
+        with ThreadPoolExecutor(max_workers=preprocessor._max_workers) as executor:
 
-    reports, av_failures, llm_failures = _finalize(
-        preprocessor, pending, out_dir, force
-    )
-    preprocessor._write_report(out_dir, reports)
-    preprocessor._write_failures(out_dir, av_failures, llm_failures)
-    wall = time.monotonic() - wall_start
-    _atomic_write_json(
-        Path(out_dir) / SPLIT_RUN_REPORT,
-        {
-            "mode": "split",
-            "input_dir": str(in_dir),
-            "output_dir": str(out_dir),
-            "pending": len(pending),
-            "video_workers": n_video,
-            "audio_workers": n_audio,
-            "restart_limit": limit,
-            "restarts": restarts,
-            "unfinished": unfinished,
-            "wall_seconds": round(wall, 2),
-            "succeeded": sum(1 for r in reports if r.get("status") == "ok"),
-            "failed": sum(1 for r in reports if r.get("status") == "error"),
-        },
-    )
-    if unfinished_sink is not None:
-        unfinished_sink.extend(unfinished)
-    logger.info(
-        "阶段级并行完成：%d 成功 / %d 失败 / %d 未完成，wall=%.1fs（重启 %d 次）",
-        sum(1 for r in reports if r.get("status") == "ok"),
-        sum(1 for r in reports if r.get("status") == "error"),
-        len(unfinished),
-        wall,
-        restarts,
-    )
+            def drain() -> None:
+                for role, ids in scheduled.items():
+                    for cid in ids:
+                        if (cid, role) in received:
+                            continue
+                        result = read_status(status_dir, cid, role)
+                        if result is not None:
+                            lifecycle.record_stage(cid, role, result)
+                            received.add((cid, role))
+                for cid, clip in selected.items():
+                    if cid not in submitted and lifecycle.ready_for_summary(cid):
+                        futures[
+                            executor.submit(preprocessor.execute_summary, clip, out_dir)
+                        ] = cid
+                        submitted.add(cid)
+                for future in list(futures):
+                    if future.done():
+                        lifecycle.record_summary(futures.pop(future), future.result())
+
+            drain()
+            with tqdm(total=len(selected), desc="阶段级并行", unit="clip") as progress:
+                if stage_runner is not None:
+                    for role, clip_lists in role_lists:
+                        _run_in_process(
+                            stage_runner,
+                            role,
+                            clip_lists,
+                            payloads,
+                            cfg,
+                            in_dir,
+                            out_dir,
+                            True,
+                            status_dir=status_dir,
+                            on_progress=drain,
+                        )
+                else:
+                    context = multiprocessing.get_context("spawn")
+                    _, restarts = _supervise(
+                        role_lists,
+                        payloads,
+                        cfg_dict,
+                        out_dir,
+                        False,
+                        limit,
+                        poll_seconds,
+                        progress,
+                        context.Process,
+                        on_progress=drain,
+                        status_dir=status_dir,
+                    )
+                drain()
+            for future in as_completed(futures):
+                lifecycle.record_summary(futures[future], future.result())
+        reports = lifecycle.reports()
+        lifecycle.publish()
+        from src.data.preprocess_lifecycle import read_batch
+
+        result = read_batch(out_dir)
+        unfinished = list(result.unfinished_ids)
+        _atomic_write_json(
+            out_dir / SPLIT_RUN_REPORT,
+            {
+                "mode": "split",
+                "input_dir": str(in_dir),
+                "output_dir": str(out_dir),
+                "pending": len(selected),
+                "video_workers": n_video,
+                "audio_workers": n_audio,
+                "restart_limit": limit,
+                "restarts": restarts,
+                "unfinished": unfinished,
+                "wall_seconds": round(time.monotonic() - wall_start, 2),
+                "succeeded": sum(r.get("status") == "ok" for r in reports),
+                "failed": sum(r.get("status") != "ok" for r in reports),
+            },
+        )
+        if unfinished_sink is not None:
+            unfinished_sink.extend(unfinished)
     return reports
-
-
-if __name__ == "__main__":  # pragma: no cover - 由 preprocess CLI 分发
-    raise SystemExit(
-        "请通过 `python -m src.data.preprocess --mode split` 使用阶段级并行编排器"
-    )

@@ -25,7 +25,7 @@ import logging
 import os
 import sys
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 from dataclasses import dataclass
 from pathlib import Path
 from threading import Lock
@@ -35,57 +35,13 @@ import numpy as np
 from omegaconf import DictConfig, OmegaConf
 from tqdm import tqdm
 
-logger = logging.getLogger(__name__)
-
-
-# ---------------------------------------------------------------------------
-# 异常类
-# ---------------------------------------------------------------------------
-
-
-class PreprocessError(Exception):
-    """预处理过程中不可恢复的错误。"""
-
-
-class PreprocessQualityError(PreprocessError):
-    """质量门判定的片段级失败（可归类，写入 preprocess_failures.json）。"""
-
-    def __init__(self, step: str, category: str, message: str) -> None:
-        super().__init__(message)
-        self.step = step
-        self.category = category
-
-
-# preprocess_failures.json 的 category 枚举（音视频失败）
-AV_FAILURE_CATEGORIES: tuple[str, ...] = (
-    "全帧无人脸",
-    "连续缺失超限",
-    "多人脸占比超限",
-    "时间对齐信号为空",
-    "有效帧占比不足",
-    "其他",
+from src.data.preprocess_lifecycle import (
+    PreprocessLifecycle,
+    categorize_failure,
 )
-# LLM 文本摘要失败与音视频失败分列，使用独立 category
-LLM_FAILURE_CATEGORY = "LLM 文本摘要失败"
 
 
-def _categorize_av_failure(exc: BaseException) -> tuple[str, str]:
-    """把音视频阶段异常映射为 (step, category)，供结构化失败清单归类。"""
-    if isinstance(exc, PreprocessQualityError):
-        return exc.step, exc.category
-
-    message = str(exc)
-    if "未检出人脸" in message:
-        return "blendshape", "全帧无人脸"
-    if "连续缺失帧" in message:
-        return "blendshape", "连续缺失超限"
-    if "多人脸帧占比" in message:
-        return "blendshape", "多人脸占比超限"
-    if "时间对齐信号为空" in message:
-        return "asr_align", "时间对齐信号为空"
-    if "有效帧占比" in message:
-        return "blendshape", "有效帧占比不足"
-    return "其他", "其他"
+logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -122,8 +78,7 @@ class ClipPreprocessor:
     接收已切好的 {clip_id}/ 目录，串行处理音视频（GPU 安全），
     仅文本摘要跨片段并发（G-P3）。
 
-    G-P4: 片段级 checkpoint（完成即追加）。
-    G-P8: checkpoint（机读）+ report（人读）分离。
+    生命周期判定、持久化与查询统一由 PreprocessLifecycle 管理。
     """
 
     def __init__(self, cfg: DictConfig) -> None:
@@ -154,10 +109,16 @@ class ClipPreprocessor:
         if self._max_workers < 1:
             raise ValueError(f"max_workers 必须 >= 1，当前: {self._max_workers}")
 
+        self._cfg = cfg
+
         # 懒加载
         self._separator: Any = None  # demucs Separator
         self._aligner: Any = None  # ASRAligner（进程内复用，见 _get_aligner）
-        self._pipeline_cfg: DictConfig | None = None
+        self._pipeline_cfg: DictConfig | None = (
+            cast(DictConfig, OmegaConf.create(cfg["_pipeline_config"]))
+            if cfg.get("_pipeline_config") is not None
+            else None
+        )
 
         # 限速状态（线程安全）
         self._rate_limit_lock: Lock = Lock()
@@ -627,7 +588,7 @@ class ClipPreprocessor:
 
         Returns:
             ``{"steps": {"blendshape": path}, "stats": dict | None}``；
-            命中已存在产物时 ``stats`` 为 None（与既有语义一致：门禁无法判定则跳过）。
+            命中已存在产物时 ``stats`` 为 None；生命周期模块将其视为证据不足。
         """
         clip_out = output_dir / clip.clip_id
         clip_out.mkdir(parents=True, exist_ok=True)
@@ -674,64 +635,93 @@ class ClipPreprocessor:
             "word_count": self._alignment_word_count(alignment_out),
         }
 
-    def _process_one(
-        self,
-        clip: ClipInfo,
-        output_dir: Path,
-        force: bool,
+    def execute_stage(
+        self, clip: ClipInfo, output_dir: Path, role: str
     ) -> dict[str, Any]:
-        """处理单个片段的音视频管线（GPU 安全，不含文本摘要）。
+        """执行生命周期模块安排的媒体阶段；质量门由模块判定。
 
-        流程: 音频提取 → 人声分离 → 音频重采样 → 视频重采样 → Blendshape → ASR 对齐
-
-        Args:
-            clip: 片段元数据。
-            output_dir: 输出根目录。
-            force: 是否覆盖已存在的输出文件。
-
-        Returns:
-            片段处理报告（不含文本摘要结果）。
+        已获准重建的阶段强制写入新结果，不以旧文件存在跳过。
         """
-        report: dict[str, Any] = {"clip_id": clip.clip_id, "steps": {}}
+        try:
+            if role == "video":
+                result = self.extract_blendshape(clip, output_dir, force=True)
+            elif role == "audio":
+                vocals = self.prepare_vocals(clip, output_dir, force=True)
+                aligned = self.align_transcript(clip, vocals, output_dir, force=True)
+                result = {
+                    **aligned,
+                    "steps": {"audio": str(vocals), **aligned["steps"]},
+                }
+            else:
+                raise ValueError(f"未知角色: {role}")
+        except Exception as exc:
+            step, category = categorize_failure(exc)
+            return {
+                "clip_id": clip.clip_id,
+                "stage": role,
+                "status": "error",
+                "step": step,
+                "category": category,
+                "error": str(exc),
+                "steps": {},
+            }
+        return {"clip_id": clip.clip_id, "stage": role, "status": "ok", **result}
 
-        # ---- 音频准备 ----
-        vocals_out = self.prepare_vocals(clip, output_dir, force)
-        report["steps"]["audio"] = str(vocals_out)
+    def execute_summary(self, clip: ClipInfo, output_dir: Path) -> dict[str, Any]:
+        """执行获准的文本摘要任务，将执行错误作为结果交回生命周期模块。"""
+        try:
+            self._call_summarize(clip, output_dir)
+        except Exception as exc:
+            logger.exception("%s: 文本摘要失败", clip.clip_id)
+            return {"status": "error", "error": str(exc)}
+        return {
+            "status": "ok",
+            "steps": {
+                "summary": str(
+                    output_dir / clip.clip_id / f"{clip.clip_id}_summary.json"
+                )
+            },
+        }
 
-        # ---- 视频（Blendshape） ----
-        video = self.extract_blendshape(clip, output_dir, force)
-        report["steps"].update(video["steps"])
-
-        # 有效帧占比质量门（阈值来自 configs/pipeline/default.yaml；先校验配置合法性）
-        min_valid_frame_ratio = self._min_valid_frame_ratio()
-        stats = video["stats"]
-        if stats is not None and stats["valid_frame_ratio"] < min_valid_frame_ratio:
-            raise PreprocessQualityError(
-                step="blendshape",
-                category="有效帧占比不足",
-                message=(
-                    f"有效帧占比 {stats['valid_frame_ratio']:.1%} 低于阈值 "
-                    f"{min_valid_frame_ratio:.1%}"
-                    f"（有效 {stats['valid_frames']}/{stats['total_frames']} 帧，"
-                    f"无脸 {stats['no_face_frames']}，"
-                    f"多人脸 {stats['multi_face_frames']}）"
-                ),
-            )
-
-        # ---- ASR 对齐 ----
-        asr = self.align_transcript(clip, vocals_out, output_dir, force)
-        report["steps"].update(asr["steps"])
-
-        # 时间对齐信号空值门：词数 = 0 视为该 clip 失败
-        if asr["word_count"] == 0:
-            alignment_path = Path(str(asr["steps"]["alignment"]))
-            raise PreprocessQualityError(
-                step="asr_align",
-                category="时间对齐信号为空",
-                message=f"时间对齐信号为空: {alignment_path.name} 词数为 0",
-            )
-
-        return report
+    def lifecycle(self, output_dir: Path) -> PreprocessLifecycle:
+        """按 Hydra 配置构造共享生命周期模块，不加载媒体模型。"""
+        pipeline = self._get_pipeline_cfg()
+        return PreprocessLifecycle(
+            output_dir,
+            review_root=Path(
+                str(
+                    self._cfg.get("review_root")
+                    or OmegaConf.load(
+                        "configs/pipeline/default.yaml"
+                    ).preprocess.review_root
+                )
+            ),
+            min_valid_frame_ratio=self._min_valid_frame_ratio(),
+            checkpoint_filename=self._checkpoint_filename,
+            summary_config=cast(
+                dict[str, Any],
+                OmegaConf.to_container(pipeline.text_summarize, resolve=True),
+            ),
+            processing_config={
+                "target_fps": self._target_fps,
+                "target_sr": self._target_sr,
+                "demucs_model": self._demucs_model,
+                "skip_demucs": self._skip_demucs,
+                "blendshape_extract": {
+                    key: value
+                    for key, value in cast(
+                        dict[str, Any],
+                        OmegaConf.to_container(
+                            pipeline.blendshape_extract, resolve=True
+                        ),
+                    ).items()
+                    if key != "async_close_workers"
+                },
+                "asr_align": OmegaConf.to_container(pipeline.asr_align, resolve=True)
+                if pipeline.get("asr_align") is not None
+                else {},
+            },
+        )
 
     # ---- 文本摘要 -----------------------------------------------------------
 
@@ -739,21 +729,18 @@ class ClipPreprocessor:
         self,
         clip: ClipInfo,
         output_dir: Path,
-        force: bool,
     ) -> dict[str, Any]:
-        """生成文本摘要（deterministic 装配或 LLM API；线程安全，G14）。
+        """生成获准重建的文本摘要与来源证据；复用判定由生命周期模块负责。
 
         Args:
             clip: 片段元数据。
             output_dir: 输出根目录。
-            force: 是否覆盖已存在的输出。
 
         Returns:
             {emotion, traits, context} 摘要结果。
         """
         from src.data.text_summarize import build_summarizer
         from src.data.text_provenance import (
-            summary_is_current,
             summary_provenance_payload,
             summary_source_fingerprint,
             write_json_atomic,
@@ -787,21 +774,6 @@ class ClipPreprocessor:
                 summarizer_config=summarize_payload,
                 source_files=source_files,
             )
-
-        # B2-13: 未启用版本闭环时保持既有跳过语义；启用后只复用仍匹配的摘要。
-        if summary_out.is_file() and not force:
-            if not provenance_enabled:
-                logger.info(f"文本摘要已存在，跳过: {summary_out}")
-                return json.loads(summary_out.read_text(encoding="utf-8"))
-            assert source_fingerprint is not None
-            if summary_is_current(
-                summary_path=summary_out,
-                provenance_path=provenance_out,
-                expected_source_fingerprint=source_fingerprint,
-            ):
-                logger.info(f"文本摘要及来源版本仍有效，跳过: {summary_out}")
-                return json.loads(summary_out.read_text(encoding="utf-8"))
-            logger.warning(f"文本摘要来源或派生版本已失效，将重建: {summary_out}")
 
         summary_mode = str(summarize_cfg.get("summary_mode", "llm"))
 
@@ -839,323 +811,74 @@ class ClipPreprocessor:
 
         return result
 
-    # ---- 断点续跑 -----------------------------------------------------------
-
-    def _checkpoint_load(self, output_dir: Path) -> set[str]:
-        """加载已完成片段集合。
-
-        G-P4: checkpoint 为 clip_id JSON 数组。不存在则返回空集。
-        """
-        checkpoint_path = output_dir / self._checkpoint_filename
-        if not checkpoint_path.is_file():
-            return set()
-
-        try:
-            data = json.loads(checkpoint_path.read_text(encoding="utf-8"))
-            if isinstance(data, list):
-                return {str(cid) for cid in data}
-        except (json.JSONDecodeError, TypeError) as e:
-            logger.warning(f"checkpoint 文件损坏，忽略: {e}")
-
-        return set()
-
-    def _checkpoint_save(self, clip_id: str, output_dir: Path) -> None:
-        """追加 clip_id 到 checkpoint 文件（G-P4）。"""
-        checkpoint_path = output_dir / self._checkpoint_filename
-        completed = self._checkpoint_load(output_dir)
-        completed.add(clip_id)
-        checkpoint_path.write_text(
-            json.dumps(sorted(completed), ensure_ascii=False),
-            encoding="utf-8",
-        )
-
-    # ---- 报告 ---------------------------------------------------------------
-
-    def _write_report(self, output_dir: Path, reports: list[dict[str, Any]]) -> None:
-        """写入人类可读的处理报告（G-P8: 与 checkpoint 分离）。"""
-        report_path = output_dir / "preprocess_report.json"
-        report_path.write_text(
-            json.dumps(
-                {
-                    "output_dir": str(output_dir),
-                    "total": len(reports),
-                    "succeeded": sum(1 for r in reports if r.get("status") == "ok"),
-                    "failed": sum(1 for r in reports if r.get("status") == "error"),
-                    "clips": reports,
-                },
-                ensure_ascii=False,
-                indent=2,
-            ),
-            encoding="utf-8",
-        )
-        logger.info(f"处理报告已保存: {report_path}")
-
-    def _write_refresh_report(
-        self, output_dir: Path, reports: list[dict[str, Any]]
-    ) -> None:
-        """写入已完成片段的派生文本刷新审计。"""
-        if not reports:
-            return
-        report_path = output_dir / "context_version_refresh.json"
-        report_path.write_text(
-            json.dumps(
-                {
-                    "total": len(reports),
-                    "succeeded": sum(
-                        1 for report in reports if report.get("status") == "ok"
-                    ),
-                    "failed": sum(
-                        1 for report in reports if report.get("status") == "error"
-                    ),
-                    "clips": reports,
-                },
-                ensure_ascii=False,
-                indent=2,
-            ),
-            encoding="utf-8",
-        )
-        logger.info(f"Context 派生版本刷新报告已保存: {report_path}")
-
-    def _refresh_completed_summaries(
-        self, clips: list[ClipInfo], output_dir: Path
-    ) -> list[dict[str, Any]]:
-        """对已完成音视频片段复核摘要来源版本；只重建失效派生文本。"""
-        reports: list[dict[str, Any]] = []
-        for clip in clips:
-            summary_path = output_dir / clip.clip_id / f"{clip.clip_id}_summary.json"
-            provenance_path = (
-                output_dir / clip.clip_id / f"{clip.clip_id}_summary_provenance.json"
-            )
-            before = (
-                summary_path.read_bytes() if summary_path.is_file() else None,
-                provenance_path.read_bytes() if provenance_path.is_file() else None,
-            )
-            try:
-                self._call_summarize(clip, output_dir, force=False)
-            except Exception as exc:
-                logger.exception(f"{clip.clip_id}: Context 派生版本刷新失败")
-                reports.append(
-                    {
-                        "clip_id": clip.clip_id,
-                        "status": "error",
-                        "step": "summary",
-                        "category": LLM_FAILURE_CATEGORY,
-                        "error": f"Context 派生版本刷新失败: {exc}",
-                    }
-                )
-                continue
-            after = (
-                summary_path.read_bytes() if summary_path.is_file() else None,
-                provenance_path.read_bytes() if provenance_path.is_file() else None,
-            )
-            if after == before:
-                continue
-            provenance = (
-                json.loads(provenance_path.read_text(encoding="utf-8"))
-                if provenance_path.is_file()
-                else {}
-            )
-            reports.append(
-                {
-                    "clip_id": clip.clip_id,
-                    "status": "ok",
-                    "steps": {"summary": str(summary_path)},
-                    "summary_refreshed": True,
-                    "derived_version": provenance.get("derived_version"),
-                }
-            )
-        return reports
-
-    def _write_failures(
-        self,
-        output_dir: Path,
-        av_failures: list[dict[str, Any]],
-        llm_failures: list[dict[str, Any]],
-    ) -> None:
-        """写入结构化失败清单（与 checkpoint/report 同生命周期）。
-
-        元素为 {clip_id, step, error, category}；音视频失败与 LLM 文本摘要失败分列。
-        """
-        failures_path = output_dir / "preprocess_failures.json"
-        failures_path.write_text(
-            json.dumps(
-                {
-                    "total": len(av_failures) + len(llm_failures),
-                    "av_failures": av_failures,
-                    "llm_failures": llm_failures,
-                },
-                ensure_ascii=False,
-                indent=2,
-            ),
-            encoding="utf-8",
-        )
-        logger.info(f"失败清单已保存: {failures_path}")
-
-    # ---- 主编排 -------------------------------------------------------------
-
     def process(
         self,
         input_dir: str | Path | None = None,
         output_dir: str | Path | None = None,
         force: bool = False,
+        *,
+        retry_ids: tuple[str, ...] = (),
+        migrate_legacy: bool = False,
     ) -> list[dict[str, Any]]:
-        """批量预处理主编排方法（G-P3: 串行 GPU + LLM 线程池并发）。
+        """串行媒体执行与并发文本摘要调度，所有结果交共享生命周期模块。
 
-        Args:
-            input_dir: 输入目录（含 {clip_id}/ 子目录）。None 时用配置默认值。
-            output_dir: 输出目录。None 时用配置默认值。
-            force: 覆盖已存在的输出文件（B2-13）。
-
-        Returns:
-            所有片段的处理报告列表。
+        migrate_legacy 仅导入旧证据，不执行媒体或文本摘要。
+        重试仅由 retry_ids 指定，force 不允许绕过生命周期规则。
         """
+        if force:
+            raise ValueError(
+                "不再支持 --force；核查后使用 --retry-clip，来源变更使用新输出目录"
+            )
         in_dir = Path(input_dir if input_dir is not None else self._default_input_dir)
         out_dir = Path(
             output_dir if output_dir is not None else self._default_output_dir
         )
-        out_dir.mkdir(parents=True, exist_ok=True)
-
-        # 扫描片段
         clips = self._scan_clips(in_dir)
-
-        # 断点续跑
-        completed = self._checkpoint_load(out_dir)
-        pending = [c for c in clips if c.clip_id not in completed]
-        completed_clips = [c for c in clips if c.clip_id in completed]
-        refresh_reports = self._refresh_completed_summaries(completed_clips, out_dir)
-
-        if not pending:
-            self._write_refresh_report(out_dir, refresh_reports)
-            if refresh_reports:
-                logger.info(
-                    f"所有片段已完成；刷新 {len(refresh_reports)} 个派生文本版本"
-                )
-            else:
-                logger.info("所有片段已完成，无需处理")
-            return refresh_reports
-
-        logger.info(f"待处理: {len(pending)}/{len(clips)} 个片段")
-
-        # ---- Phase 1: 音视频管线（逐片段串行，GPU 安全） ----
-        phase1_reports: list[dict[str, Any]] = []
-        llm_clips: list[ClipInfo] = []
-        av_failures: list[dict[str, Any]] = []
-        llm_failures: list[dict[str, Any]] = []
-
-        with tqdm(
-            total=len(pending),
-            desc="音视频处理",
-            unit="clip",
-            dynamic_ncols=True,
-        ) as pbar:
-            for clip in pending:
-                try:
-                    report = self._process_one(clip, out_dir, force)
-                    report["status"] = "pending_llm"
-                    phase1_reports.append(report)
-                    llm_clips.append(clip)
-                    logger.info(
-                        f"{clip.clip_id}: 音视频处理完成（{len(report['steps'])} 步）"
-                    )
-                except Exception as exc:
-                    logger.exception(f"{clip.clip_id}: 音视频处理失败，跳过")
-                    step, category = _categorize_av_failure(exc)
-                    phase1_reports.append(
-                        {
-                            "clip_id": clip.clip_id,
-                            "status": "error",
-                            "error": f"音视频处理失败: {exc}",
-                            "step": step,
-                            "category": category,
-                        }
-                    )
-                    av_failures.append(
-                        {
-                            "clip_id": clip.clip_id,
-                            "step": step,
-                            "error": str(exc),
-                            "category": category,
-                        }
-                    )
-                    # 失败也记 checkpoint（不再重试）
-                    self._checkpoint_save(clip.clip_id, out_dir)
-                pbar.update(1)
-
-        # ---- Phase 2: 文本摘要（ThreadPoolExecutor 跨片段并发） ----
-        if llm_clips:
-            logger.info(
-                f"开始文本摘要（{len(llm_clips)} 个片段，"
-                f"max_workers={self._max_workers}）"
-            )
-
-            def _summarize_wrapper(c: ClipInfo) -> tuple[str, dict[str, Any] | None]:
-                """包装 _call_summarize 以隔离异常。"""
-                try:
-                    result = self._call_summarize(c, out_dir, force)
-                    return c.clip_id, {"status": "ok", "summary": result}
-                except Exception as exc:
-                    logger.exception(f"{c.clip_id}: 文本摘要失败")
-                    return c.clip_id, {
-                        "status": "error",
-                        "error": f"文本摘要失败: {exc}",
-                    }
-
-            with ThreadPoolExecutor(max_workers=self._max_workers) as executor:
-                futures = {
-                    executor.submit(_summarize_wrapper, clip): clip
-                    for clip in llm_clips
-                }
-
-                with tqdm(
-                    total=len(llm_clips),
-                    desc="文本摘要",
-                    unit="clip",
-                    dynamic_ncols=True,
-                ) as pbar:
-                    for future in as_completed(futures):
-                        clip_id, llm_result = future.result()
-                        # 合并到 phase1 报告
-                        for r in phase1_reports:
-                            if r["clip_id"] == clip_id:
-                                r.pop("status", None)
-                                if llm_result and llm_result.get("status") == "ok":
-                                    r["status"] = "ok"
-                                    r["steps"]["summary"] = (
-                                        f"{out_dir}/{clip_id}/{clip_id}_summary.json"
-                                    )
-                                else:
-                                    r["status"] = "error"
-                                    llm_error = (
-                                        llm_result.get("error")
-                                        if llm_result
-                                        else "未知错误"
-                                    )
-                                    r["error"] = llm_error
-                                    r["step"] = "summary"
-                                    r["category"] = LLM_FAILURE_CATEGORY
-                                    llm_failures.append(
-                                        {
-                                            "clip_id": clip_id,
-                                            "step": "summary",
-                                            "error": llm_error,
-                                            "category": LLM_FAILURE_CATEGORY,
-                                        }
-                                    )
-                                break
-                        # 记 checkpoint
-                        self._checkpoint_save(clip_id, out_dir)
-                        pbar.update(1)
-
-        # 统一写入报告
-        self._write_report(out_dir, phase1_reports)
-        self._write_failures(out_dir, av_failures, llm_failures)
-        self._write_refresh_report(out_dir, refresh_reports)
-
-        succeeded = sum(1 for r in phase1_reports if r.get("status") == "ok")
-        failed = len(phase1_reports) - succeeded
-        logger.info(f"处理完成: {succeeded} 成功, {failed} 失败")
-
-        return [*phase1_reports, *refresh_reports]
+        lifecycle = self.lifecycle(out_dir)
+        with lifecycle.batch(clips, retry_ids=retry_ids, migrate_legacy=migrate_legacy):
+            if migrate_legacy:
+                return lifecycle.reports()
+            pending = set(lifecycle.pending_ids())
+            selected = [clip for clip in clips if clip.clip_id in pending]
+            with (
+                ThreadPoolExecutor(max_workers=self._max_workers) as executor,
+                ThreadPoolExecutor(max_workers=1) as media_executor,
+            ):
+                futures = {}
+                with tqdm(total=len(selected), desc="预处理", unit="clip") as progress:
+                    for clip in selected:
+                        roles = [
+                            role
+                            for role in ("video", "audio")
+                            if lifecycle.needs_stage(clip.clip_id, role)
+                        ]
+                        for role in roles:
+                            stage = media_executor.submit(
+                                self.execute_stage, clip, out_dir, role
+                            )
+                            while not stage.done():
+                                wait([stage, *futures], return_when=FIRST_COMPLETED)
+                                for future in list(futures):
+                                    if future.done():
+                                        lifecycle.record_summary(
+                                            futures.pop(future), future.result()
+                                        )
+                            lifecycle.record_stage(clip.clip_id, role, stage.result())
+                        if lifecycle.ready_for_summary(clip.clip_id):
+                            futures[
+                                executor.submit(self.execute_summary, clip, out_dir)
+                            ] = clip.clip_id
+                        # 在继续下个媒体任务前保存已经结束的文本任务。
+                        for future in list(futures):
+                            if future.done():
+                                lifecycle.record_summary(
+                                    futures.pop(future), future.result()
+                                )
+                        progress.update(1)
+                for future in as_completed(futures):
+                    lifecycle.record_summary(futures[future], future.result())
+            reports = lifecycle.reports()
+        return reports
 
 
 # ---------------------------------------------------------------------------
@@ -1169,6 +892,9 @@ def preprocess_clips(
     cfg: DictConfig | None = None,
     force: bool = False,
     manifest_path: str | Path | None = None,
+    *,
+    retry_ids: tuple[str, ...] = (),
+    migrate_legacy: bool = False,
 ) -> list[dict[str, Any]]:
     """批量预处理（无状态便捷函数）。
 
@@ -1176,9 +902,11 @@ def preprocess_clips(
         input_dir: 输入目录（含 {clip_id}/ 子目录）。None 时用配置默认值。
         output_dir: 输出目录。None 时用配置默认值。
         cfg: 管线配置。None 时从 configs/pipeline/default.yaml 加载 preprocess 节。
-        force: 覆盖已存在的输出。
+        force: 已撤销，True 会在任何处理前报错；请指定 retry_ids。
         manifest_path: segments.json 路径。提供时先调用 video_splitter 切分视频，
             产出写入 input_dir（或配置默认目录），再执行预处理。
+        retry_ids: 核查后指定重试的片段 ID。
+        migrate_legacy: 仅显式导入旧结果，不执行媒体或文本摘要。
 
     Returns:
         处理报告列表。
@@ -1188,6 +916,13 @@ def preprocess_clips(
         cfg = cast(DictConfig, full_cfg.preprocess)
     else:
         full_cfg = cast(DictConfig, OmegaConf.load("configs/pipeline/default.yaml"))
+
+    if force:
+        raise ValueError(
+            "不再支持 --force；核查后使用 --retry-clip，来源变更使用新输出目录"
+        )
+    if migrate_legacy and (retry_ids or manifest_path is not None):
+        raise ValueError("迁移不能与重试或视频切分同时执行")
 
     # —— manifest → video_splitter（先切分，后处理） ——
     if manifest_path is not None:
@@ -1209,7 +944,9 @@ def preprocess_clips(
         skip = sum(1 for r in split_reports if r["status"] == "skipped")
         logger.info(f"视频切分完成: {ok} 成功, {err} 失败, {skip} 跳过")
 
-    return ClipPreprocessor(cfg).process(input_dir, output_dir, force)
+    return ClipPreprocessor(cfg).process(
+        input_dir, output_dir, force, retry_ids=retry_ids, migrate_legacy=migrate_legacy
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1242,7 +979,7 @@ def main() -> None:
     parser.add_argument(
         "--force",
         action="store_true",
-        help="覆盖已存在的输出文件（B2-13）",
+        help="已撤销：请使用 --retry-clip；来源变更请使用新输出目录",
     )
     parser.add_argument(
         "--keep_video",
@@ -1292,7 +1029,23 @@ def main() -> None:
         help="阶段级并行：单个 worker 重启上限（默认取配置 worker_restart_limit，缺省 2）",
     )
 
+    parser.add_argument(
+        "--retry-clip",
+        action="append",
+        default=[],
+        metavar="CLIP_ID",
+        help="核查后指定重试片段，可重复传入；仅重建无有效成功证据的步骤",
+    )
+    parser.add_argument(
+        "--migrate-legacy",
+        action="store_true",
+        help="仅依据旧记录显式导入生命周期，不执行媒体或文本摘要",
+    )
     args = parser.parse_args()
+    if args.force:
+        parser.error("--force 已撤销；使用 --retry-clip，来源变更必须使用新输出目录")
+    if args.migrate_legacy and (args.retry_clip or args.manifest):
+        parser.error("--migrate-legacy 不能与 --retry-clip / --manifest 同用")
 
     # 配置日志
     logging.basicConfig(
@@ -1322,6 +1075,7 @@ def main() -> None:
         "worker_restart_limit": args.restart_limit,
     }
     cfg_dict.update({k: v for k, v in cli_overrides.items() if v is not None})
+    cfg_dict["_pipeline_config"] = OmegaConf.to_container(full_cfg, resolve=True)
     final_cfg = cast(DictConfig, OmegaConf.create(cfg_dict))
 
     # 确定输入目录
@@ -1367,6 +1121,8 @@ def main() -> None:
             restart_limit=args.restart_limit,
             force=args.force,
             unfinished_sink=unfinished,
+            retry_ids=tuple(args.retry_clip),
+            migrate_legacy=args.migrate_legacy,
         )
         succeeded = sum(1 for r in reports if r.get("status") == "ok")
         failed = len(reports) - succeeded
@@ -1383,13 +1139,25 @@ def main() -> None:
             input_dir,
             args.output_dir,
             force=args.force,
+            retry_ids=tuple(args.retry_clip),
+            migrate_legacy=args.migrate_legacy,
         )
         succeeded = sum(1 for r in reports if r.get("status") == "ok")
         failed = len(reports) - succeeded
-        print(f"\n完成: {succeeded} 成功, {failed} 失败")
+        print(f"\n完成: {succeeded} 成功, {failed} 失败或待核查")
     else:
         print(f"错误: 不支持的 mode: {mode}（可选 serial / split）", file=sys.stderr)
         sys.exit(2)
+
+    from src.data.preprocess_lifecycle import read_batch
+
+    output = Path(str(args.output_dir or final_cfg.output_dir))
+    result = read_batch(output)
+    review_root = Path(str(final_cfg.review_root))
+    print(f"问题清单: {review_root / 'preprocess' / result.batch_id / 'current.json'}")
+    if not args.migrate_legacy and not result.complete:
+        print(f"仍有 {len(result.unfinished_ids)} 个未完成片段", file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":

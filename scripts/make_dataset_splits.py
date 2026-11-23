@@ -8,7 +8,7 @@
     CN-CVS 用说话人清单 ``cncvs_speech_v1_manifest.json`` 的 ``split``。
 
 本脚本做四件事：
-  1. 扫描 ``data/processed/{批次}/{clip_id}/``，筛出四件套齐全的片段；
+  1. 扫描 ``data/processed/{批次}/{clip_id}/``，通过生命周期模块确认成功并筛出四件套齐全的片段；
   2. 用**同盘硬链接**拼成 ``{clip_id}/`` 直接位于根目录的扁平结构（跨文件系统退化为复制）；
   3. 按 §一 规则写出 ``splits.json``（无随机性，可复现）；
   4. 写出 ``dataset_manifest.json``：来源/划分计数、排除片段与原因。
@@ -41,6 +41,9 @@ from pathlib import Path
 
 import soundfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from src.data.preprocess_lifecycle import read_batch, register_selection  # noqa: E402
+
 logger = logging.getLogger("make_dataset_splits")
 
 #: 进入训练的必备文件（四件套；codes/audio_features 由 feature_extract 现场产出）
@@ -50,8 +53,6 @@ REQUIRED_SUFFIXES = (
     "_alignment.json",
     "_summary.json",
 )
-#: 一并硬链接的审计 sidecar（存在才链接；check_processed.py 需要）
-OPTIONAL_SUFFIXES = ("_video_status.json", "_audio_status.json")
 
 #: splits 名称（与 train_transformer.py 的 T-10 fail-fast 契约一致）
 SPLIT_NAMES = ("train", "val", "test")
@@ -111,14 +112,27 @@ def vocals_duration(path: Path) -> float:
 def scan_clips(source_root: Path, *, check_duration: bool = True) -> list[Clip]:
     """扫描 ``{批次}/{clip_id}/``，返回四件套齐全的候选片段。"""
     clips: list[Clip] = []
-    for batch_dir in sorted(p for p in source_root.iterdir() if p.is_dir()):
-        for clip_dir in sorted(p for p in batch_dir.iterdir() if p.is_dir()):
+    seen: set[str] = set()
+    for batch_dir in sorted(
+        p for p in source_root.iterdir() if p.is_dir() and not p.name.startswith(".")
+    ):
+        batch = read_batch(batch_dir)
+        for clip_dir in sorted(
+            p for p in batch_dir.iterdir() if p.is_dir() and not p.name.startswith(".")
+        ):
             clip_id = clip_dir.name
+            result = batch.clips.get(clip_id)
+            if result is None or result.outcome != "success":
+                logger.warning("排除未确认预处理成功的片段: %s", clip_dir)
+                continue
             if not all(
                 (clip_dir / f"{clip_id}{suffix}").is_file()
                 for suffix in REQUIRED_SUFFIXES
             ):
                 continue
+            if clip_id in seen:
+                raise ValueError(f"多个源批次含重复片段 ID: {clip_id}")
+            seen.add(clip_id)
             seconds = (
                 vocals_duration(clip_dir / f"{clip_id}_vocals.wav")
                 if check_duration
@@ -258,7 +272,7 @@ def link_clips(clips: list[Clip], out_root: Path) -> tuple[int, int]:
     for clip in clips:
         clip_dir = out_root / clip.clip_id
         clip_dir.mkdir(parents=True, exist_ok=True)
-        for suffix in REQUIRED_SUFFIXES + OPTIONAL_SUFFIXES:
+        for suffix in REQUIRED_SUFFIXES:
             src = clip.path / f"{clip.clip_id}{suffix}"
             dst = clip_dir / f"{clip.clip_id}{suffix}"
             if not src.is_file() or dst.exists():
@@ -393,15 +407,20 @@ def main() -> None:
         print("[dry-run] 未创建任何文件")
         return
 
-    out_root.mkdir(parents=True, exist_ok=True)
+    if out_root.exists():
+        parser.error("新派生数据集必须使用新的输出目录；已有结果保持原位")
+    out_root.mkdir(parents=True, exist_ok=False)
     linked = copied = 0
     if not args.no_link:
         linked, copied = link_clips(kept, out_root)
         print(f"扁平根目录：硬链接 {linked} 个文件，复制 {copied} 个文件 → {out_root}")
 
+    if not args.no_link:
+        register_selection(out_root, {clip.clip_id: clip.path.parent for clip in kept})
     manifest = {
         "source_root": str(source_root),
         "out_root": str(out_root),
+        "linked": not args.no_link,
         "rules": {
             "etk_groups": ETK_GROUP_SPLIT,
             "cs2_mode": CS2_MODE_SPLIT,

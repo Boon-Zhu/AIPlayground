@@ -111,7 +111,7 @@ def _make_clip(
 def test_合规片段通过(mod: Any, tmp_path: Path) -> None:
     """六件套齐备且自洽的片段无 ERROR / WARN。"""
     clip_dir = _make_clip(tmp_path, "clip_ok", frames=30)
-    report = mod.check_clip(clip_dir, 3, {})
+    report = mod.check_clip(clip_dir, 3)
     assert report.ok, report.errors
     assert report.frames == 30
     assert report.warnings == []
@@ -121,13 +121,13 @@ def test_形状与数值域违约被捕获(mod: Any, tmp_path: Path) -> None:
     """(T, 52) 之外的形状、非 float32、越界值均须报错。"""
     clip_dir = _make_clip(tmp_path, "clip_bad", frames=30)
     np.save(clip_dir / "clip_bad_blendshape.npy", np.zeros((30, 51), dtype=np.float32))
-    report = mod.check_clip(clip_dir, 3, {})
+    report = mod.check_clip(clip_dir, 3)
     assert any("形状" in err for err in report.errors)
 
     blend = np.zeros((30, 52), dtype=np.float64)
     blend[0, 0] = 1.5
     np.save(clip_dir / "clip_bad_blendshape.npy", blend)
-    report = mod.check_clip(clip_dir, 3, {})
+    report = mod.check_clip(clip_dir, 3)
     assert any("dtype" in err for err in report.errors)
     assert any("值域" in err for err in report.errors)
 
@@ -136,14 +136,14 @@ def test_帧数与音频时长不符被捕获(mod: Any, tmp_path: Path) -> None:
     """Blendshape 帧数与 vocals.wav 时长×30fps 偏差超容差即报错。"""
     clip_dir = _make_clip(tmp_path, "clip_drift", frames=90)
     _write_wav(clip_dir / "clip_drift_vocals.wav", 16000)  # 1s × 30fps = 30 ≠ 90 帧
-    report = mod.check_clip(clip_dir, 3, {})
+    report = mod.check_clip(clip_dir, 3)
     assert any("帧数与音频时长不符" in err for err in report.errors)
 
 
 def test_时间对齐信号越界与词数不符被捕获(mod: Any, tmp_path: Path) -> None:
     """alignment 尾部越界、start 非单调、word_count 不符均须报错。"""
     clip_dir = _make_clip(tmp_path, "clip_align", frames=30, align_end_s=2.0)
-    report = mod.check_clip(clip_dir, 3, {})
+    report = mod.check_clip(clip_dir, 3)
     assert any("超出音频时长" in err for err in report.errors)
 
     words = [
@@ -158,13 +158,13 @@ def test_时间对齐信号越界与词数不符被捕获(mod: Any, tmp_path: Pa
     (clip_dir / "clip_align_audio_status.json").write_text(
         json.dumps(status, ensure_ascii=False), encoding="utf-8"
     )
-    report = mod.check_clip(clip_dir, 3, {})
+    report = mod.check_clip(clip_dir, 3, {"audio": status})
     assert any("非单调" in err for err in report.errors)
     assert any("词数不一致" in err for err in report.errors)
 
 
-def test_登记失败却残留产物被捕获(mod: Any, tmp_path: Path) -> None:
-    """已进失败清单的片段仍留有 blendshape.npy 时须报错（防目录扫描误采集）。"""
+def test_旧清单必须显式迁移且QA不隐式写入(mod: Any, tmp_path: Path) -> None:
+    """旧清单不能自动放行，也不能在只读 QA 查询时触发迁移。"""
     _make_clip(tmp_path, "clip_failed", frames=30)
     (tmp_path / "preprocess_failures.json").write_text(
         json.dumps(
@@ -186,22 +186,23 @@ def test_登记失败却残留产物被捕获(mod: Any, tmp_path: Path) -> None:
     )
     reports = mod.run([tmp_path], 2, 3)
     assert len(reports) == 1
-    assert any("却保留 blendshape.npy" in err for err in reports[0].errors)
+    assert any("尚未迁移" in err for err in reports[0].errors)
+    assert not (tmp_path / ".preprocess_lifecycle" / "batch.json").exists()
 
 
 def test_离散码长度与值域被校验(mod: Any, tmp_path: Path) -> None:
     """跑过 feature_extract 的片段：码长应为 T//3、取值应落在 [0, K)。"""
     clip_dir = _make_clip(tmp_path, "clip_codes", frames=30)
     np.save(clip_dir / "clip_codes_codes.npy", np.arange(9, dtype=np.int64))  # ≠ T//3
-    report = mod.check_clip(clip_dir, 3, {})
+    report = mod.check_clip(clip_dir, 3)
     assert any("离散码长度" in err for err in report.errors)
 
     codes = np.zeros(10, dtype=np.int64)
     codes[0] = 512
     np.save(clip_dir / "clip_codes_codes.npy", codes)
-    report = mod.check_clip(clip_dir, 3, {})
+    report = mod.check_clip(clip_dir, 3)
     assert any("越出" in err for err in report.errors)
 
     np.save(clip_dir / "clip_codes_codes.npy", np.zeros(10, dtype=np.int64))
-    report = mod.check_clip(clip_dir, 3, {})
+    report = mod.check_clip(clip_dir, 3)
     assert report.ok, report.errors

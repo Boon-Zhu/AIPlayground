@@ -1,5 +1,7 @@
 # Preprocess 阶段级并行编排器（双角色并发池）
 
+> 生命周期契约更新（2026-11-22）：本文保留历史设计与运行事实。后续结果判定、续跑、指定重试及状态查询统一通过生命周期模块，旧结果仅显式导入；以[集中问题审阅接口契约](failure-review-interface.md)为准。历史 checkpoint／失败清单格式不再作为新调用方接口。
+
 > 日期：2026-09-24 ｜ 状态：**已实现**（标定待接电后执行）｜ 依赖：[preprocess-production-run-plan.md](preprocess-production-run-plan.md)、[reports/cncvs-yield-timing-eval.md](../reports/cncvs-yield-timing-eval.md)
 > 结论摘要：串行全管线受 MediaPipe 逐帧推理主导（etk 单 clip ≈ 视频 9.2s / 音频 0.4s，CPU 实际只用 ~1.7/20 核），
 > 改为「V 个纯 CPU 视频 worker + A 个 GPU 音频 worker 并发」后，AC 标定确认单 clip 提速 **2.3–2.5×**，
