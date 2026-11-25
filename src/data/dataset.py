@@ -578,7 +578,7 @@ class MultimodalDataset(Dataset[MultimodalSample]):
     片段文件按 clip_id 存入有界 LRU 缓存（B3-35）。
     """
 
-    _REQUIRED_FILES = (
+    REQUIRED_FILES = (
         "_blendshape.npy",
         "_audio_features.pt",
         "_codes.npy",
@@ -649,42 +649,63 @@ class MultimodalDataset(Dataset[MultimodalSample]):
         self.windows: list[tuple[int, int]] = []
 
         for clip_idx, clip_id in enumerate(self.clip_ids):
-            self._validate_clip_files(clip_id)
-            T = self._clip_blendshape_T(clip_id)
-            self._clip_T[clip_id] = T
-            evidence = load_blendshape_evidence(
-                self.data_dir / clip_id / f"{clip_id}_blendshape.npy",
-                frame_count=T,
-                settings=self.missing_evidence,
-                clip_id=clip_id,
-            )
-            self._clip_evidence[clip_id] = evidence
-            self._load_blink_source(clip_id, T)
-            threshold = self.missing_evidence.long_gap_frames
-            isolation = (
-                long_gap_record(
-                    evidence,
-                    clip_id=clip_id,
-                    threshold_frames=threshold,
+            try:
+                self._index_clip(clip_idx, clip_id)
+            except Exception as exc:
+                exc.add_note(
+                    f"已索引 {clip_idx} 个片段；正在读取 {self.data_dir / clip_id}"
                 )
-                if threshold is not None
-                else None
+                raise
+
+    def _index_clip(self, clip_idx: int, clip_id: str) -> None:
+        self._validate_clip_files(clip_id)
+        T = self._clip_blendshape_T(clip_id)
+        self._clip_T[clip_id] = T
+        evidence = load_blendshape_evidence(
+            self.data_dir / clip_id / f"{clip_id}_blendshape.npy",
+            frame_count=T,
+            settings=self.missing_evidence,
+            clip_id=clip_id,
+        )
+        self._clip_evidence[clip_id] = evidence
+        self._load_blink_source(clip_id, T)
+        threshold = self.missing_evidence.long_gap_frames
+        isolation = (
+            long_gap_record(
+                evidence,
+                clip_id=clip_id,
+                threshold_frames=threshold,
             )
-            if isolation is not None:
-                self.isolated_clips.append(isolation)
-                continue
-            self._add_clip_windows(clip_idx, T)
+            if threshold is not None
+            else None
+        )
+        if isolation is not None:
+            self.isolated_clips.append(isolation)
+            return
+        self._add_clip_windows(clip_idx, T)
+
+    def clip_evidence(self, clip_id: str) -> EvidenceRecord:
+        """返回构造样本时使用的整片段缺失证据。"""
+        return self._clip_evidence[clip_id]
+
+    def bind_stage2_sources(self, sources: "Stage2Sources") -> None:
+        """源计划全部成功后，一起安装与监督对应的窗口索引及源参照。"""
+        if sources.dataset is not self:
+            raise ValueError("阶段 2 源参照与 Dataset 不一致")
+        self.windows = sources.windows
+        self.stage2_sources = sources
 
     # ---- 片段加载 -----------------------------------------------------------
 
+    @classmethod
+    def missing_files(cls, clip_dir: Path) -> list[str]:
+        """列出缺失的多模态片段输入。"""
+        names = (f"{clip_dir.name}{suffix}" for suffix in cls.REQUIRED_FILES)
+        return [name for name in names if not (clip_dir / name).is_file()]
+
     def _validate_clip_files(self, clip_id: str) -> None:
         """校验片段五个必需文件存在（fail fast）。"""
-        clip_dir = self.data_dir / clip_id
-        missing = [
-            f"{clip_id}{suffix}"
-            for suffix in self._REQUIRED_FILES
-            if not (clip_dir / f"{clip_id}{suffix}").is_file()
-        ]
+        missing = self.missing_files(self.data_dir / clip_id)
         if missing:
             raise FileNotFoundError(
                 f"{clip_id}: 缺少文件 {', '.join(missing)}"

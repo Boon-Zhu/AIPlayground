@@ -312,6 +312,8 @@ if __name__ == "__main__":
     main()
 ```
 
+阶段 2 的 `train_transformer` 在设置随机种子后，先调用 `prepare_stage2(cfg)`，成功后依次创建训练模型和优化器。正式数据的冻结 VQ 准入重算会先实例化 VQ-VAE 再加载权重，这一顺序保留了训练模型初始化前既有的随机数消耗。统一准备也能在模型创建前汇总 Context、VQ 与其他独立检查的结果，使调用者能同时定位多个资产问题。见[阶段 2 准备与准入重构记录](../reports/stage2-preparation-refactor.md)。
+
 ### 训练脚本检查清单
 - [ ] Hydra 装饰器正确引用 configs 目录
 - [ ] 随机种子确定性设置（torch、numpy、random）
