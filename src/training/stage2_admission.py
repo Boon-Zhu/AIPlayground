@@ -13,7 +13,9 @@ from src.data.fingerprints import file_sha256
 from src.inference.vqvae_admission import run_admission
 
 
-def require_vq_admission(cfg: DictConfig) -> dict[str, Any]:
+def require_vq_admission(
+    cfg: DictConfig, *, coverage: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """正式数据启动前验证资产并重算三态结果；不消费自报通过布尔值。"""
     gate = cfg.training.transformer.get("vq_gate")
     if gate is None or not gate.get("manifest") or not gate.get("sha256"):
@@ -30,28 +32,67 @@ def require_vq_admission(cfg: DictConfig) -> dict[str, Any]:
     out = Path(str(cfg.training.output_dir)) / "stage2_vq_preflight"
     result = run_admission(path, out)
     report = json.loads((out / "vqvae_admission.json").read_text())
+    if coverage is not None:
+        coverage.update(
+            report=str(out / "vqvae_admission.json"),
+            status=report["status"],
+            checks=report["coverage"],
+            manifest_sha256=report["manifest_sha256"],
+            checkpoint_sha256=report["checkpoint_sha256"],
+            cache_manifest=manifest["cache_manifest"]["path"],
+        )
     if result != 0 or report["status"] != "pass":
-        raise ValueError(f"VQ 未准入: {report['status']}")
+        raise ValueError(
+            f"VQ 未准入: {report['status']}；记录见 {out / 'vqvae_admission.json'}"
+        )
     cache_path = Path(manifest["cache_manifest"]["path"])
     # run_admission 已校验缓存清单指纹；训练实际消费的文件还须逐项核对。
     return json.loads(cache_path.read_text())
 
 
 def require_cache_binding(
-    cache: dict[str, Any], data_root: Path, clip_ids: list[str]
+    cache: dict[str, Any],
+    data_root: Path,
+    clip_ids: list[str],
+    *,
+    coverage: dict[str, Any] | None = None,
 ) -> None:
-    """全部已准入的训练/验证片段使用相同权重绑定的 GT 与离散码。"""
+    """核对全部纳入 Dataset 的片段；记录实际比对及独立的文件错误。"""
+    rows = cache["clips"]
+    passed: list[str] = []
+    errors: list[str] = []
+    compared = {"blendshape": 0, "codes": 0}
+    if coverage is not None:
+        coverage.update(
+            requested_clip_ids=clip_ids,
+            passed_clip_ids=passed,
+            compared_files=compared,
+            issues=errors,
+        )
     for clip_id in clip_ids:
-        row = cache["clips"].get(clip_id)
+        row = rows.get(clip_id)
         if row is None:
-            raise ValueError(f"{clip_id}: VQ 缓存清单缺少训练消费片段")
+            errors.append(f"{clip_id}: VQ 缓存清单缺少训练消费片段")
+            continue
+        previous_errors = len(errors)
         for suffix, key in (
             ("blendshape", "ground_truth_sha256"),
             ("codes", "codes_sha256"),
         ):
             path = data_root / clip_id / f"{clip_id}_{suffix}.npy"
-            if file_sha256(path) != row[key]:
-                raise ValueError(f"{clip_id}: 实际 {suffix} 缓存指纹不匹配")
+            try:
+                expected = row[key]
+                actual = file_sha256(path)
+            except (OSError, KeyError, TypeError) as exc:
+                errors.append(f"{path}: {type(exc).__name__}: {exc}")
+                continue
+            compared[suffix] += 1
+            if actual != expected:
+                errors.append(f"{clip_id}: 实际 {suffix} 缓存指纹不匹配 ({path})")
+        if len(errors) == previous_errors:
+            passed.append(clip_id)
+    if errors:
+        raise ValueError("\n".join(errors))
 
 
 def require_resume_vq_binding(vqvae: VQVAE, state: dict[str, Any]) -> None:

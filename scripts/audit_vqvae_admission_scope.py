@@ -615,7 +615,7 @@ def entry_audit(
         "batches": Path("scripts/make_preprocess_batches.py"),
         "splits": Path("scripts/make_dataset_splits.py"),
         "stage1": Path("src/training/vqvae_experiment.py"),
-        "stage2": Path("src/training/train_transformer.py"),
+        "stage2": Path("src/training/stage2_preparation.py"),
         "runner": Path("scripts/run_vqvae_round1.py"),
         "diagnostics": Path("src/training/vqvae_diagnostics.py"),
         "investigate": Path("scripts/investigate_vqvae.py"),
@@ -685,6 +685,7 @@ def entry_audit(
             "file": str(files["stage2"]),
             "anchors": {
                 "load_splits": anchor_lines(files["stage2"], "def load_splits("),
+                "prepare_stage2": anchor_lines(files["stage2"], "def prepare_stage2("),
                 "build_data": anchor_lines(files["stage2"], "def build_data("),
             },
             "runner": {

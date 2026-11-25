@@ -17,7 +17,6 @@ from src.training.compact_checkpoint import (
     record_failure,
 )
 
-import json
 import logging
 import random
 from pathlib import Path
@@ -28,38 +27,31 @@ import numpy as np
 import torch
 from omegaconf import DictConfig, OmegaConf
 from torch import nn
-from torch.utils.data import DataLoader, Subset
+from torch.utils.data import DataLoader
 from torch.utils.tensorboard import SummaryWriter
 
 from src.blendshape import N_ACTION_CHANNELS
-from src.data.blink_references import BlinkReferenceConsumerSettings
 from src.data.dataset import (
     MultimodalBatch,
-    MultimodalDataset,
-    MultimodalSample,
-    SyntheticMultimodalDataset,
     multimodal_collate,
 )
 from src.data.missing_evidence import (
     EvidenceStatusCode,
-    LongGapRecord,
-    MissingEvidenceSettings,
-    write_isolation_report,
 )
 from src.data.utils import resolve_device
 from src.models.model import BlendshapeGenerator
 from src.models.vq_vae import VQVAE
-from src.training.context_admission import (
-    ContextAdmissionError,
-    apply_context_admission,
-)
 from src.training.losses import cross_entropy_loss, velocity_consistency_loss
-from src.training.stage2_admission import (
-    require_vq_admission,
-    require_cache_binding,
-    require_resume_vq_binding,
+from src.training.stage2_admission import require_resume_vq_binding
+from src.training.stage2_preparation import (
+    TransformerSource as TransformerSource,
+    action_supervision_enabled,
+    build_data as build_data,
+    discover_clip_ids as discover_clip_ids,
+    load_splits as load_splits,
+    prepare_stage2,
+    split_clip_ids as split_clip_ids,
 )
-from src.data.stage2_dataset import prepare_stage2_dataset
 from src.training.stage2_supervision import Stage2Objective
 from src.training.metrics import code_accuracy, compute_blendshape_metrics
 from src.training.train_vqvae import (
@@ -70,188 +62,6 @@ from src.training.train_vqvae import (
 )
 
 logger = logging.getLogger(__name__)
-
-# 阶段 2 数据源：真实 MultimodalDataset 或合成数据的 Subset 包装
-TransformerSource = MultimodalDataset | Subset[MultimodalSample]
-
-
-def discover_clip_ids(data_dir: str) -> list[str]:
-    """发现含五件套完整产物的片段（B3-27，缺失片段跳过并 WARNING）。"""
-    root = Path(data_dir)
-    if not root.is_dir():
-        raise FileNotFoundError(f"数据目录不存在: {data_dir}")
-    clip_ids: list[str] = []
-    for clip_dir in sorted(p for p in root.iterdir() if p.is_dir()):
-        clip_id = clip_dir.name
-        missing = [
-            f"{clip_id}{suffix}"
-            for suffix in MultimodalDataset._REQUIRED_FILES
-            if not (clip_dir / f"{clip_id}{suffix}").is_file()
-        ]
-        if missing:
-            logger.warning(f"{clip_id}: 缺少文件 {', '.join(missing)}，跳过（B2-12）")
-            continue
-        clip_ids.append(clip_id)
-    return clip_ids
-
-
-def load_splits(
-    path: str, known_ids: list[str], *, validate_test: bool = True
-) -> dict[str, list[str]]:
-    """读取并校验 splits 文件（T-10：未知 id 抛 ValueError，允许子集）。"""
-    if not Path(path).is_file():
-        raise FileNotFoundError(f"splits 文件不存在: {path}")
-    raw = json.loads(Path(path).read_text(encoding="utf-8"))
-    if not isinstance(raw, dict):
-        raise ValueError(f"splits 文件 {path} 顶层必须是 JSON 对象")
-    result: dict[str, list[str]] = {}
-    known = set(known_ids)
-    seen: set[str] = set()
-    for key in ("train", "val", "test"):
-        value = raw.get(key)
-        if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
-            raise ValueError(f"splits 文件 {path} 的 {key} 必须是非空字符串列表")
-        ids = [str(v) for v in value]
-        if not ids:
-            raise ValueError(f"splits 文件 {path} 的 {key} 不能为空")
-        if len(set(ids)) != len(ids):
-            raise ValueError(f"splits 文件 {path} 的 {key} 存在重复 id")
-        if seen.intersection(ids):
-            raise ValueError(f"splits 文件 {path} 存在跨划分重复 id")
-        seen.update(ids)
-        unknown = (
-            [i for i in ids if i not in known] if key != "test" or validate_test else []
-        )
-        if unknown:
-            raise ValueError(f"splits 文件 {path} 含未知 clip_id: {unknown}（T-10）")
-        result[key] = ids
-    return result
-
-
-def split_clip_ids(
-    clip_ids: list[str], seed: int
-) -> tuple[list[str], list[str], list[str]]:
-    """clip_id 粒度随机 80/10/10（T-1，精确切分规则见 §7.2）。"""
-    n = len(clip_ids)
-    generator = torch.Generator().manual_seed(seed)
-    perm = [clip_ids[i] for i in torch.randperm(n, generator=generator).tolist()]
-    n_val = max(1, int(0.1 * n)) if n >= 2 else 0
-    n_test = max(1, int(0.1 * n)) if n - n_val >= 2 else 0
-    n_train = n - n_val - n_test
-    return (
-        perm[:n_train],
-        perm[n_train : n_train + n_val],
-        perm[n_train + n_val :],
-    )
-
-
-def _split_indices(n: int, seed: int) -> tuple[list[int], list[int], list[int]]:
-    """合成数据样本索引 80/10/10（T-1，与 split_clip_ids 同规则）。"""
-    generator = torch.Generator().manual_seed(seed)
-    perm = torch.randperm(n, generator=generator).tolist()
-    n_val = max(1, int(0.1 * n)) if n >= 2 else 0
-    n_test = max(1, int(0.1 * n)) if n - n_val >= 2 else 0
-    n_train = n - n_val - n_test
-    return perm[:n_train], perm[n_train : n_train + n_val], perm[n_train + n_val :]
-
-
-def build_data(
-    cfg: DictConfig,
-) -> tuple[TransformerSource, TransformerSource, TransformerSource]:
-    """构造阶段 2 train/val/test 数据集（T-1/T-8）。
-
-    Returns:
-        (train_dataset, val_dataset, test_dataset)。v0.1 仅评估验证集，test 只打印规模。
-    """
-    seq_len = int(cfg.data.seq_len)
-    evidence_settings = MissingEvidenceSettings.from_config(cfg.data)
-    blink_reference_settings = BlinkReferenceConsumerSettings.from_config(cfg.data)
-    if cfg.data.synthetic.enabled:
-        if _action_enabled(cfg):
-            raise ValueError(
-                "动作接入使用带完整源证据的 fixture 或真实数据，不能用无源合成 Dataset"
-            )
-        ds = SyntheticMultimodalDataset(
-            num_samples=int(cfg.data.synthetic.num_samples),
-            seq_len=seq_len,
-            max_words=int(cfg.data.max_words),
-            codebook_size=int(cfg.model.codebook_size),
-            noise_std=float(cfg.data.synthetic.noise_std),
-            seed=int(cfg.data.synthetic.seed),
-        )
-        train_idx, val_idx, test_idx = _split_indices(len(ds), int(cfg.seed))
-        return (
-            Subset(ds, train_idx),
-            Subset(ds, val_idx),
-            Subset(ds, test_idx),
-        )
-
-    data_dir = str(cfg.training.data_dir)
-    clip_ids = discover_clip_ids(data_dir)
-    if not clip_ids:
-        raise FileNotFoundError(f"在 {data_dir} 中未发现五件套完整的片段")
-    splits_path = cfg.training.transformer.splits_file
-    build_test = bool(cfg.training.transformer.get("build_test_dataset", True))
-    if splits_path:
-        splits = load_splits(str(splits_path), clip_ids, validate_test=build_test)
-        train_ids, val_ids, test_ids = (
-            splits["train"],
-            splits["val"],
-            splits["test"],
-        )
-    else:
-        train_ids, val_ids, test_ids = split_clip_ids(clip_ids, int(cfg.seed))
-
-    context_gate = cfg.training.transformer.get("context_gate")
-    if context_gate is None or not bool(context_gate.get("enabled", False)):
-        raise ContextAdmissionError("真实阶段 2 必须启用 Context 冻结准入门禁")
-    if context_gate is not None and bool(context_gate.get("enabled", False)):
-        manifest_value = context_gate.get("manifest")
-        if not isinstance(manifest_value, str) or not manifest_value:
-            raise ValueError(
-                "training.transformer.context_gate.manifest 必须提供已冻结清单"
-            )
-        admitted = apply_context_admission(
-            {"train": train_ids, "val": val_ids, "test": test_ids},
-            Path(manifest_value),
-            data_dir=Path(data_dir),
-        )
-        train_ids, val_ids, test_ids = (
-            admitted["train"],
-            admitted["val"],
-            admitted["test"],
-        )
-
-    def _make(ids: list[str]) -> MultimodalDataset:
-        return MultimodalDataset(
-            data_dir,
-            ids,
-            seq_len=seq_len,
-            stride=int(cfg.data.stride),
-            fps=int(cfg.data.fps),
-            max_words=int(cfg.data.max_words),
-            audio_feature_dim=int(cfg.data.audio_feature_dim),
-            audio_feature_fps=float(cfg.data.audio_feature_fps),
-            max_cached_clips=int(cfg.data.max_cached_clips),
-            missing_evidence=evidence_settings,
-            blink_references=blink_reference_settings,
-        )
-
-    train_dataset, val_dataset = _make(train_ids), _make(val_ids)
-    test_dataset: TransformerSource = (
-        _make(test_ids) if build_test else Subset(train_dataset, [])
-    )
-    if _action_enabled(cfg):
-        for dataset in (train_dataset, val_dataset, test_dataset):
-            if isinstance(dataset, MultimodalDataset):
-                prepare_stage2_dataset(dataset, cfg)
-    return train_dataset, val_dataset, test_dataset
-
-
-def _isolated_records(source: TransformerSource) -> list[LongGapRecord]:
-    """取阶段 2 数据源中的整片段长缺失隔离记录。"""
-    dataset = source.dataset if isinstance(source, Subset) else source
-    return list(getattr(dataset, "isolated_clips", []))
 
 
 def build_model(cfg: DictConfig) -> BlendshapeGenerator:
@@ -315,13 +125,8 @@ def _move_batch(batch: MultimodalBatch, device: torch.device) -> MultimodalBatch
     return cast(MultimodalBatch, moved)
 
 
-def _action_enabled(cfg: DictConfig) -> bool:
-    settings = cfg.training.transformer.get("action_supervision")
-    return settings is not None and bool(settings.get("enabled", False))
-
-
 def _objective(dataset: Any, cfg: DictConfig) -> Stage2Objective | None:
-    if not _action_enabled(cfg):
+    if not action_supervision_enabled(cfg):
         return None
     sources = getattr(dataset, "stage2_sources", None)
     if sources is None:
@@ -676,50 +481,9 @@ def _run(cfg: DictConfig, provenance: dict[str, Any] | None) -> None:
     _setup_logging(output_dir / "train_transformer.log")
 
     device = resolve_device(str(cfg.training.device))
-    # 在任何优化器创建前重算 VQ 准入；Context 门由 build_data 执行。
-    cache = require_vq_admission(cfg) if not cfg.data.synthetic.enabled else None
+    preparation = prepare_stage2(cfg)
+    train_ds, val_ds, test_ds = preparation.datasets
     model = build_model(cfg).to(device)
-    train_ds, val_ds, test_ds = build_data(cfg)
-    if cache is not None:
-        for source in (train_ds, val_ds, test_ds):
-            if isinstance(source, MultimodalDataset):
-                require_cache_binding(cache, source.data_dir, source.clip_ids)
-    if _action_enabled(cfg):
-        plans = {
-            name: source.stage2_sources.plans
-            for name, source in (
-                ("train", train_ds),
-                ("val", val_ds),
-                ("test", test_ds),
-            )
-            if isinstance(source, MultimodalDataset)
-            and source.stage2_sources is not None
-        }
-        (output_dir / "stage2_source_plans.json").write_text(
-            json.dumps(plans, indent=2)
-        )
-    isolated = {
-        record.clip_id: record
-        for source in (train_ds, val_ds, test_ds)
-        for record in _isolated_records(source)
-    }
-    report_path = output_dir / "missing_evidence_transformer.json"
-    write_isolation_report(
-        report_path,
-        stage="stage2",
-        records=sorted(isolated.values(), key=lambda record: record.clip_id),
-        evidence_summary={"isolated_clips": len(isolated)},
-    )
-    if isolated:
-        logger.warning(
-            "缺失证据长缺失隔离: %d 个源片段，记录见 %s",
-            len(isolated),
-            report_path,
-        )
-    if len(train_ds) == 0:
-        raise ValueError(
-            f"阶段 2 训练集为空（可能全部被长缺失隔离）；记录见 {report_path}"
-        )
     train_loader = DataLoader(
         train_ds,
         batch_size=int(tcfg.batch_size),
@@ -747,7 +511,7 @@ def _run(cfg: DictConfig, provenance: dict[str, Any] | None) -> None:
             if provenance is not None:
                 # 在恢复 RNG 前物化 BERT，避免遗漏 checkpoint 权重或改变续跑随机流。
                 model._materialize_frozen_encoders()  # pyright: ignore[reportPrivateUsage]
-            if cache is not None:
+            if preparation.requires_resume_vq_binding:
                 require_resume_vq_binding(model.vqvae, state["model_state_dict"])
             model.load_state_dict(
                 state["model_state_dict"], strict=provenance is not None

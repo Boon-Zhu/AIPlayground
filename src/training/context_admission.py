@@ -53,6 +53,15 @@ class AdmissionDecision:
     manifest: dict[str, Any]
     report: dict[str, Any]
 
+    def require_allowed(self) -> None:
+        """拒绝已冻结但禁止启动或证据不足的决定。"""
+        if self.status != "allow":
+            reasons = self.report["decision"].get("reasons", [])
+            raise ContextAdmissionError(
+                f"Context 准入状态为 {self.status}，禁止阶段 2 启动；"
+                f"reasons={reasons}；记录见 {self.report_path}"
+            )
+
 
 def _load_json(path: Path) -> Any:
     try:
@@ -596,7 +605,9 @@ def freeze_context_admission(
     )
 
 
-def load_frozen_context_admission(manifest_path: Path) -> AdmissionDecision:
+def load_frozen_context_admission(
+    manifest_path: Path, *, coverage: dict[str, Any] | None = None
+) -> AdmissionDecision:
     """读取并验证冻结回执、报告指纹和全部输入资产指纹。"""
     receipt_path = manifest_path.with_suffix(".sha256")
     if not manifest_path.is_file() or not receipt_path.is_file():
@@ -632,14 +643,25 @@ def load_frozen_context_admission(manifest_path: Path) -> AdmissionDecision:
         raise ContextAdmissionError("Context 准入清单缺少输入资产指纹")
     changed: list[str] = []
     missing: list[str] = []
+    checked: list[str] = []
+    verified: list[str] = []
+    if coverage is not None:
+        coverage.update(
+            requested_input_count=len(raw_fingerprints),
+            checked_inputs=checked,
+            verified_inputs=verified,
+        )
     for raw_path, expected_sha in raw_fingerprints.items():
         if not isinstance(raw_path, str) or not isinstance(expected_sha, str):
             raise ContextAdmissionError("Context 准入输入指纹结构非法")
         path = Path(raw_path)
+        checked.append(raw_path)
         if not path.is_file():
             missing.append(raw_path)
         elif _file_sha256(path) != expected_sha:
             changed.append(raw_path)
+        else:
+            verified.append(raw_path)
     if missing or changed:
         raise ContextAdmissionError(
             "当前轮 Context 输入资产已失效或被修改；"
@@ -670,11 +692,27 @@ def apply_context_admission(
 ) -> dict[str, list[str]]:
     """只在阶段 2 消费冻结清单；阻断或证据不足时拒绝训练启动。"""
     decision = load_frozen_context_admission(manifest_path)
-    if decision.status != "allow":
-        reasons = decision.report["decision"].get("reasons", [])
-        raise ContextAdmissionError(
-            f"Context 准入状态为 {decision.status}，禁止阶段 2 启动；reasons={reasons}"
-        )
+    return bind_context_splits(decision, splits, data_dir=data_dir)
+
+
+def require_allowed_context(
+    manifest_path: Path, *, coverage: dict[str, Any] | None = None
+) -> AdmissionDecision:
+    """检查冻结输入与 allow 决策，独立于当前训练划分。"""
+    decision = load_frozen_context_admission(manifest_path, coverage=coverage)
+    decision.require_allowed()
+    return decision
+
+
+def bind_context_splits(
+    decision: AdmissionDecision,
+    splits: dict[str, list[str]],
+    *,
+    data_dir: Path | None,
+    coverage: dict[str, Any] | None = None,
+) -> dict[str, list[str]]:
+    """将当前划分及实际消费的摘要绑定到已通过的冻结清单。"""
+    decision.require_allowed()
     stage2 = decision.manifest.get("stage2")
     if not isinstance(stage2, dict):
         raise ContextAdmissionError("Context 准入清单缺少 stage2")
@@ -695,6 +733,9 @@ def apply_context_admission(
             )
         result[split] = list(values)
     if data_dir is not None:
+        verified: list[str] = []
+        if coverage is not None:
+            coverage["verified_summary_clip_ids"] = verified
         fingerprints = decision.manifest["input_fingerprints"]
         for clip_id in (item for ids in result.values() for item in ids):
             summary = (data_dir / clip_id / f"{clip_id}_summary.json").resolve()
@@ -715,4 +756,5 @@ def apply_context_admission(
                 raise ContextAdmissionError(
                     f"{clip_id}: Dataset 实际摘要 provenance 无效"
                 )
+            verified.append(clip_id)
     return result
