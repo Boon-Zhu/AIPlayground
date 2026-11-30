@@ -37,6 +37,7 @@ docs/
 | 查阶段 2 准备失败的原因、各步骤检查了哪些片段 | [阶段 2 准备与准入重构记录](reports/stage2-preparation-refactor.md) |
 | 查阶段 2 动作/眨眼/CE 接入及准入边界 | [Ticket 13/14 接入验证](reports/stage2-supervision-integration-validation.md)（309 项 CPU fixture 回归通过；15/16 未执行） |
 | 查当前阶段 1 全帧原时间监督与新训练入口 | [已接入实现、证据边界与历史复现](reports/dense-original-time-integration.md) |
+| 查 11 月 7–8 日新 loss 两次训练、数值失稳与内存故障 | [训练结果与组织方式复盘](reports/vqvae-loss-training-20261107-08.md)（历史实验未完成，不代表当前监督方案） |
 | 审阅表情生成 loss 语义规格与待标定边界 | [plans/loss-design-spec.md](plans/loss-design-spec.md) |
 | 修改数据管线（MediaPipe / preprocess） | [plans/mediapipe-plan.md](plans/mediapipe-plan.md)、[plans/preprocess-plan.md](plans/preprocess-plan.md) |
 | 修改预处理生命周期或查询／导入旧批次 | [集中问题审阅接口契约](plans/failure-review-interface.md)（2026-11-22 确认）、[重构行为与验证](reports/preprocess-lifecycle-refactor.md) |
@@ -146,6 +147,7 @@ docs/
 | [vqvae-round1-summary.md](reports/vqvae-round1-summary.md) | 10 Hz 首轮实验与顺序排查小结：证据强弱、训练规模前提校正及下一步验证 |
 | [model-architecture-capacity-review.md](reports/model-architecture-capacity-review.md) | 当前架构、参数量与 27.64 小时训练数据的容量证据边界 |
 | [vqvae-10hz-round1.md](reports/vqvae-10hz-round1.md) | 五组阶段 1、B0/R1 阶段 2 结果复核、过拟合与补零边界问题及后续建议 |
+| [vqvae-loss-training-20261107-08.md](reports/vqvae-loss-training-20261107-08.md) | 新 loss 两次未完成训练、有效长度修复、pytest 内存压力及与 10 Hz 首轮的耗时和组织方式复盘 |
 | [vqvae-controls-round1.md](reports/vqvae-controls-round1.md) | 冻结权重对照：位置编码长度敏感性、音频掩码、教师强制历史依赖与时间坐标 |
 | [temporal-architecture-investigation.md](reports/temporal-architecture-investigation.md) | 位置干预原始结果复算、固定窗口反证、时间坐标与局部对齐设计边界 |
 | [target-supervision-investigation.md](reports/target-supervision-investigation.md) | 同 CE 三分支反证、连续向量收益边界、实际梯度与 CodeTalker 监督接口对照 |
