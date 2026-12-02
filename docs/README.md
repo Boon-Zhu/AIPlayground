@@ -38,6 +38,7 @@ docs/
 | 查阶段 2 动作/眨眼/CE 接入及准入边界 | [Ticket 13/14 接入验证](reports/stage2-supervision-integration-validation.md)（309 项 CPU fixture 回归通过；15/16 未执行） |
 | 查当前阶段 1 全帧原时间监督与新训练入口 | [已接入实现、证据边界与历史复现](reports/dense-original-time-integration.md) |
 | 查 11 月 7–8 日新 loss 两次训练、数值失稳与内存故障 | [训练结果与组织方式复盘](reports/vqvae-loss-training-20261107-08.md)（历史实验未完成，不代表当前监督方案） |
+| 准备第二轮 VQ-VAE 真实数据训练和选择硬件 | [训练前检查、准入与硬件评估](reports/vqvae-second-training-readiness.md)（2026-11-30，已核验本地数据与定向 CPU 回归，待目标机实测） |
 | 审阅表情生成 loss 语义规格与待标定边界 | [plans/loss-design-spec.md](plans/loss-design-spec.md) |
 | 修改数据管线（MediaPipe / preprocess） | [plans/mediapipe-plan.md](plans/mediapipe-plan.md)、[plans/preprocess-plan.md](plans/preprocess-plan.md) |
 | 修改预处理生命周期或查询／导入旧批次 | [集中问题审阅接口契约](plans/failure-review-interface.md)（2026-11-22 确认）、[重构行为与验证](reports/preprocess-lifecycle-refactor.md) |
