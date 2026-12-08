@@ -65,15 +65,26 @@ def reduce_activity_change(
     group_weights: Mapping[str, float],
 ) -> torch.Tensor:
     """对每个非空状态均值加权，组内均值后应用组权；空项跳过。"""
+    stats = checked_activity_statistics(errors, pair_weights, states)
+    return reduce_activity_statistics(
+        stats,
+        channel_names,
+        stage=stage,
+        state_weights=state_weights,
+        group_weights=group_weights,
+    )
+
+
+def checked_activity_statistics(
+    errors: torch.Tensor, pair_weights: torch.Tensor, states: torch.Tensor
+) -> torch.Tensor:
+    """核验输入后按状态和通道并行累计误差和权重。"""
     if (
         errors.ndim != 3
         or errors.shape != states.shape
         or errors.shape[:2] != pair_weights.shape
-        or errors.shape[-1] != len(channel_names)
     ):
         raise ValueError("活动归约张量形状不一致")
-    groups = functional_groups(channel_names, stage=stage)
-    validate_activity_weights(state_weights, group_weights)
     if (
         not torch.isfinite(errors).all()
         or not torch.isfinite(pair_weights).all()
@@ -82,30 +93,7 @@ def reduce_activity_change(
         raise ValueError("误差和 pair 权重必须有限且权重非负")
     if not torch.isin(states, states.new_tensor([-1, 0, 1])).all():
         raise ValueError("未知活动状态")
-    result = errors.sum() * 0
-    for group, indices in groups.items():
-        channel_values = []
-        for index in indices:
-            weighted = errors.sum() * 0
-            denominator = 0.0
-            for state in (-1, 0, 1):
-                mask = states[..., index] == state
-                weights = pair_weights * mask
-                total = weights.sum()
-                if bool(total > 0):
-                    factor = 1.0 if state == -1 else float(state_weights[state])
-                    weighted = (
-                        weighted + factor * (errors[..., index] * weights).sum() / total
-                    )
-                    denominator += factor
-            if denominator > 0:
-                channel_values.append(weighted / denominator)
-        if channel_values:
-            result = (
-                result
-                + float(group_weights[group]) * torch.stack(channel_values).mean()
-            )
-    return result
+    return activity_statistics(errors, pair_weights, states)
 
 
 def activity_statistics(
@@ -135,14 +123,16 @@ def reduce_activity_statistics(
     validate_activity_weights(state_weights, group_weights)
     factors = stats.new_tensor([1.0, state_weights[0], state_weights[1]]).unsqueeze(-1)
     valid = stats[..., 1] > 0
-    means = stats[..., 0] / stats[..., 1].clamp_min(torch.finfo(stats.dtype).tiny)
+    means = stats[..., 0] / torch.where(valid, stats[..., 1], 1)
     denominator = (factors * valid).sum(dim=0)
-    channels = (means * factors * valid).sum(dim=0) / denominator.clamp_min(
-        torch.finfo(stats.dtype).tiny
+    channels = (means * factors * valid).sum(dim=0) / torch.where(
+        denominator > 0, denominator, 1
     )
-    result = stats.sum() * 0
+    result = channels.sum() * 0
     for name, indices in functional_groups(channel_names, stage=stage).items():
-        active = [idx for idx in indices if bool(denominator[idx] > 0)]
-        if active:
-            result = result + group_weights[name] * channels[active].mean()
+        if indices:
+            count = (denominator[list(indices)] > 0).sum()
+            result = result + group_weights[name] * channels[
+                list(indices)
+            ].sum() / count.clamp_min(1)
     return result

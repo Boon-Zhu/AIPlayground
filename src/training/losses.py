@@ -21,8 +21,8 @@ from src.data.key_state_anchors import (
 )
 from src.models.vq_vae import VQVAE
 from src.training.activity_supervision import (
-    activity_statistics,
-    reduce_activity_change,
+    checked_activity_statistics,
+    reduce_activity_statistics,
 )
 from src.training.loss_scale_calibration import (
     LossScaleCalibration,
@@ -389,16 +389,15 @@ def _multi_span_change_loss(
                 if channel_names is None
                 else tuple(name for name in channel_names if name != "_neutral")
             )
-            if activity_statistics_out is not None:
-                activity_statistics_out[span] = activity_statistics(
-                    per_pair_error,
-                    pair_weights,
-                    activity_states[span].to(prediction.device),
-                ).detach()
-            span_value = reduce_activity_change(
+            stats = checked_activity_statistics(
                 per_pair_error,
                 pair_weights,
                 activity_states[span].to(prediction.device),
+            )
+            if activity_statistics_out is not None:
+                activity_statistics_out[span] = stats.detach()
+            span_value = reduce_activity_statistics(
+                stats,
                 action_names,
                 stage=1,
                 state_weights=activity_state_weights,

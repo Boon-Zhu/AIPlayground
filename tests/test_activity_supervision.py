@@ -3,7 +3,33 @@
 import pytest
 import torch
 
+from src.blendshape import ACTION_CHANNEL_NAMES
 from src.data.activity_references import ActivityReference, build_activity_states
+
+
+def test_activity_reduction_scalar_reads_do_not_scale_with_channel_count() -> None:
+    from torch.profiler import ProfilerActivity, profile
+
+    from src.training.activity_supervision import GROUPS, reduce_activity_change
+
+    def scalar_reads(names: tuple[str, ...]) -> int:
+        errors = torch.ones(1, 3, len(names), requires_grad=True)
+        states = torch.tensor([-1, 0, 1]).reshape(1, 3, 1).expand_as(errors)
+        with profile(activities=[ProfilerActivity.CPU]) as trace:
+            loss = reduce_activity_change(
+                errors,
+                torch.ones(1, 3),
+                states,
+                names,
+                stage=1,
+                state_weights={0: 1.0, 1: 2.0},
+                group_weights=dict.fromkeys(GROUPS, 0.2),
+            )
+            loss.backward()
+        # CUDA 张量参与 Python 分支时也经过这一标量读取操作。
+        return sum(op.count for op in trace.key_averages() if op.key == "aten::item")
+
+    assert scalar_reads(ACTION_CHANNEL_NAMES) <= scalar_reads(("jawOpen",))
 
 
 def test_source_hysteresis_is_cropped_without_reset() -> None:
