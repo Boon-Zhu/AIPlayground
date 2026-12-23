@@ -19,6 +19,7 @@
 ## 现有分类
 
 - [阶段 2 隔离试跑](experiments/stage2_pilot.py) 默认只准备独立缓存。训练使用单独的 mode=train，[整片复核](experiments/stage2_review.py) 读取 artifacts 中的四路数组。参数、运行记录与结果见[五轮试跑报告](../docs/reports/stage2-pilot-results.md)。
+- [阶段 2 重复诊断](experiments/stage2_abc.py) 和[数组复核](experiments/stage2_abc_review.py) 分别执行冻结推理和统计绘图，见[实验 A、B、C](../docs/reports/stage2-abc.md)。
 - [阶段 2 试跑探针](experiments/stage2_probe.py) 只测损失、梯度和资源，输出到 `outputs/evidence/stage2/`。命令和边界见[调查报告](../docs/reports/stage2-pilot-proposal.md)。
 
 - 产品/运维入口：`check_processed.py`、`verify_inference.py`、`make_dataset_splits.py`、`make_preprocess_batches.py`、`make_smoke_subset.py`、`apply_context_to_raw.py`、`apply_scene_summary_to_raw.py`、`gpu_batch_smoke.py`、`smoke_multimodal.py`、`web_search.py`。

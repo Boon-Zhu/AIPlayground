@@ -35,6 +35,7 @@ docs/
 | 复用历史眨眼语义，核对方案 B 剩余问题 | [历史语义复用与问题映射](reports/blink-penalty-semantics-reconciliation.md)（R1 暂不新增次数训练约束；R2 整个事件时长暂定转实验，容差候选未标定） |
 | 比较眨眼 v3 原时间核与一般监督在其他通道的优化 | [实验协议](plans/supervision-transfer-experiment.md)、[49 通道曲线对照与推广边界](reports/supervision-transfer-comparison.md) |
 | 查阶段 2 实际训练和自主生成 | [五轮隔离试跑、四路曲线和研究标记](reports/stage2-pilot-results.md) |
+| 查阶段 2 自主生成重复、采样和真实历史干预 | [实验 A、B、C 复核](reports/stage2-abc.md) |
 | 查阶段 2 全帧原时间监督试跑参数 | [真实数据无更新回放与候选配方](reports/stage2-pilot-proposal.md)（已按此方案试跑，结果见上行） |
 | 查阶段 2 准备失败的原因、各步骤检查了哪些片段 | [阶段 2 准备与准入重构记录](reports/stage2-preparation-refactor.md) |
 | 查阶段 2 动作/眨眼/CE 接入及准入边界 | [Ticket 13/14 接入验证](reports/stage2-supervision-integration-validation.md)（309 项 CPU fixture 回归通过；15/16 未执行） |
