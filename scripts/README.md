@@ -18,11 +18,29 @@
 
 ## 现有分类
 
+- [阶段 2 隔离试跑](experiments/stage2_pilot.py) 默认只准备独立缓存。训练使用单独的 mode=train，[整片复核](experiments/stage2_review.py) 读取 artifacts 中的四路数组。参数、运行记录与结果见[五轮试跑报告](../docs/reports/stage2-pilot-results.md)。
+- [阶段 2 试跑探针](experiments/stage2_probe.py) 只测损失、梯度和资源，输出到 `outputs/evidence/stage2/`。命令和边界见[调查报告](../docs/reports/stage2-pilot-proposal.md)。
+
 - 产品/运维入口：`check_processed.py`、`verify_inference.py`、`make_dataset_splits.py`、`make_preprocess_batches.py`、`make_smoke_subset.py`、`apply_context_to_raw.py`、`apply_scene_summary_to_raw.py`、`gpu_batch_smoke.py`、`smoke_multimodal.py`、`web_search.py`。
 - 早期实验/审计：`audit_vqvae_*`、`compare_vqvae_*`、`summarize_vqvae_*`、`diagnose_vqvae_controls.py`、`investigate_vqvae.py`、`run_vqvae_round1.py`、`probe_face_*`。这些脚本仍被报告或测试引用，暂留原位置；迁移时需同步更新测试和文档命令。
 - 影片实验：`experiments/film_expansion/probe_film_asr*.py`、`probe_film_script_llm.py`、`probe_subtitle_*.py`、`probe_windows_gpu_memory.py`。
 
 实验脚本不保证向后兼容；改动算法或输出字段时，应在对应报告的复现章节记录新的命令和产物根目录。
+
+## 小幅 jawOpen 监督对照
+
+通过 [候选实验报告](../docs/reports/vqvae-loss-candidates.md) 查看 CPU 复现命令、参数及输出。脚本 `experiments/vqvae/loss_candidates.py` 只计算梯度，不执行训练更新。
+
+## 阶段 1 全帧原时间监督的 GPU 无更新核查
+
+在仓库根目录运行以下探针。每次运行独立保存结果，输出目录已存在时会退出。探针核对冻结的数据指纹，调用生产消费者对 train、val 各一个真实批次执行前向与反向，再加载第一轮 epoch 70 权重复现补零故障、验证有效长度裁剪。全程使用 `eval()`，并核对包含码本和 EMA 的完整模型状态。[第二轮训练前检查](../docs/reports/vqvae-second-training-readiness.md) · [2026-12-08 核查结果](../outputs/code_checks/vqvae/dense_readiness_20261208/no_update/result.json)
+
+```bash
+probe_run_name="dense_readiness_$(date +%Y%m%d_%H%M%S)"
+.venv/bin/python -B -m scripts.experiments.vqvae.probe_dense_readiness \
+  --output "outputs/code_checks/vqvae/$probe_run_name/no_update" \
+  --checkpoint checkpoints/loss_round1_20261107/vqvae/checkpoint_epoch_70.pt
+```
 
 ## 预处理生命周期与历史证据
 

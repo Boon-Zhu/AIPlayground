@@ -34,11 +34,17 @@ docs/
 | 讨论眨眼 penalty 的微扰稳定性与新评价语义 | [逐项决议](reports/blink-penalty-algorithm-options.md)、[方案 B 规格](plans/blink-penalty-b-design.md)、[独立审查](reports/blink-penalty-b-review.md)、[首次冻结实验](reports/blink-penalty-b-validation.md)（已实施；暂定项待实验后复核） |
 | 复用历史眨眼语义，核对方案 B 剩余问题 | [历史语义复用与问题映射](reports/blink-penalty-semantics-reconciliation.md)（R1 暂不新增次数训练约束；R2 整个事件时长暂定转实验，容差候选未标定） |
 | 比较眨眼 v3 原时间核与一般监督在其他通道的优化 | [实验协议](plans/supervision-transfer-experiment.md)、[49 通道曲线对照与推广边界](reports/supervision-transfer-comparison.md) |
+| 查阶段 2 实际训练和自主生成 | [五轮隔离试跑、四路曲线和研究标记](reports/stage2-pilot-results.md) |
+| 查阶段 2 全帧原时间监督试跑参数 | [真实数据无更新回放与候选配方](reports/stage2-pilot-proposal.md)（已按此方案试跑，结果见上行） |
 | 查阶段 2 准备失败的原因、各步骤检查了哪些片段 | [阶段 2 准备与准入重构记录](reports/stage2-preparation-refactor.md) |
 | 查阶段 2 动作/眨眼/CE 接入及准入边界 | [Ticket 13/14 接入验证](reports/stage2-supervision-integration-validation.md)（309 项 CPU fixture 回归通过；15/16 未执行） |
 | 查当前阶段 1 全帧原时间监督与新训练入口 | [已接入实现、证据边界与历史复现](reports/dense-original-time-integration.md) |
+| 查 Issue #10 训练后小幅 jawOpen 的损失与梯度 | [真实训练窗口回放](reports/vqvae-dense-loss-audit.md)（冻结权重，未更新参数） |
+| 查幅度、变化和梯度上限候选对照 | [小幅 jawOpen 监督候选实验](reports/vqvae-loss-candidates.md)（无更新，未接生产） |
+| 查小幅 jawOpen 三组受控微调 | [256 步实测及验证](reports/vqvae-jaw-controlled.md) |
+| 查 jawOpen 以外的明显动作重建问题 | [512 个完整片段的跨通道复查](reports/vqvae-channel-review.md) |
 | 查 11 月 7–8 日新 loss 两次训练、数值失稳与内存故障 | [训练结果与组织方式复盘](reports/vqvae-loss-training-20261107-08.md)（历史实验未完成，不代表当前监督方案） |
-| 准备第二轮 VQ-VAE 真实数据训练和选择硬件 | [训练前检查、准入与硬件评估](reports/vqvae-second-training-readiness.md)（2026-11-30，已核验本地数据与定向 CPU 回归，待目标机实测） |
+| 准备第二轮 VQ-VAE 真实数据训练和选择硬件 | [训练前检查、准入与硬件评估](reports/vqvae-second-training-readiness.md)（2026-12-08，本机 GPU 回放、停机演练、两轮短跑与恢复实测） |
 | 审阅表情生成 loss 语义规格与待标定边界 | [plans/loss-design-spec.md](plans/loss-design-spec.md) |
 | 修改数据管线（MediaPipe / preprocess） | [plans/mediapipe-plan.md](plans/mediapipe-plan.md)、[plans/preprocess-plan.md](plans/preprocess-plan.md) |
 | 修改预处理生命周期或查询／导入旧批次 | [集中问题审阅接口契约](plans/failure-review-interface.md)（2026-11-22 确认）、[重构行为与验证](reports/preprocess-lifecycle-refactor.md) |
