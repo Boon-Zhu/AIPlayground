@@ -1,0 +1,24 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>VQ-VAE · 六例盲评</title>
+<style>
+body{max-width:1050px;padding:0 3%;margin:auto;background:#f2f5f7;color:#142d48;font:16px/1.65 system-ui}
+nav,article{background:white;padding:15px 22px;border-radius:12px;margin:12px 0}nav{position:sticky;top:0;z-index:1;border:1px solid #dbe3e9}
+a{color:#00756d;margin:0 6px}h2{margin-top:40px;scroll-margin-top:108px}h3{margin:0}small{font-size:14px;font-weight:400}
+svg{width:100%;font-size:15px}.hit{fill:transparent}.hit:hover{fill:#142d481a}
+button,select,input{font:inherit;padding:6px 10px;border:1px solid #c3d2de;border-radius:7px;background:white;color:inherit}input{width:53%}button{cursor:pointer;background:#14685f;color:white}
+@media print{nav{position:static}article{break-inside:avoid}}
+</style>
+<h1>VQ-VAE　六例盲评</h1>
+<p>每条曲线给一个整体判断。若两轮表现不同，可在备注中分开写。先观察走势和局部变化，再核对纵轴量级。每图纵轴独立缩放，鼠标停在图中可查看逐帧数值。</p>
+<p>下方两条热力图分别表示两轮重建与 GT 的绝对差，所有图共用色标。颜色越深误差越大。　<span id="scale"></span></p>
+<p>可直接在聊天中反馈编号，也可选择后导出文本。页面离线运行，刷新前请导出，结果不会自动上传。</p>
+<nav>样例 <a href="#s1">1</a><a href="#s2">2</a><a href="#s3">3</a><a href="#s4">4</a><a href="#s5">5</a><a href="#s6">6</a>　<b>━ GT</b>　<b style="color:#00847b">━ E91</b>　<b style="color:#d64c20">┄ E100</b>　<span id="progress">0 / 18</span>　<button onclick="save()">导出评价</button></nav>
+<!--plots-->
+<script>
+for(const x of [0,.01,.05,.1,.2,.4,1])document.getElementById('scale').insertAdjacentHTML('beforeend','<span style="background:rgba(181,45,20,'+Math.sqrt(x)+');padding:3px 8px;color:'+(x>.3?'white':'#142d48')+'">'+x+'</span>');
+const items=[...document.querySelectorAll('article')];
+document.onchange=()=>document.getElementById('progress').textContent=items.filter(item=>item.querySelector('select').selectedIndex).length+' / '+items.length;
+function save(){
+const lines=items.map(item=>[item.dataset.key,item.querySelector('select').value,item.querySelector('input').value].join('　'));
+const link=document.createElement('a');link.href=URL.createObjectURL(new Blob([lines.join('\n')],{type:'text/plain;charset=utf-8'}));link.download='blind-v1.txt';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+}
+</script></html>
