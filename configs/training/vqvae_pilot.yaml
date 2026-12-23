@@ -1,0 +1,12 @@
+run_id: dense_v3_local100_20261219_105738
+root: data/loss_round1_20261107
+output: outputs/evidence/vqvae/dense_pilot_20261219
+cases:
+  cncvs_s01291_001_00010: [eyeBlinkLeft, eyeBlinkRight, jawOpen]
+  etk_G00001_04_01_034: [mouthPucker, jawOpen, browInnerUp]
+  cs2_video_0006_0001: [mouthSmileLeft, mouthSmileRight, mouthPucker]
+focus:
+  cncvs_s01291_001_00010: [173, 136, 139]
+  etk_G00001_04_01_034: [22, 96, 11]
+  cs2_video_0006_0001: [32, 35, 26]
+zoom_radius: 6

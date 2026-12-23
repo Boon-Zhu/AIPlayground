@@ -1,0 +1,40 @@
+defaults:
+  - vqvae_dimensions
+  - _self_
+output: outputs/evidence/vqvae/screen_v1_separate_20261219
+hydra:
+  run:
+    dir: outputs/runs/vqvae/${now:%Y%m%d_%H%M%S}_screen
+# 探索阈值，禁止用于生产准入。
+rules:
+  quiet: 0.02
+  meaningful_error: 0.05
+  weak_trend: 0.80
+  weak_delta: 0.45
+  low_tv: 0.60
+  severe_low_tv: 0.35
+  high_tv: 1.40
+  local_mae: 0.20
+  local_range: 0.10
+  local_r: 0.35
+  local_delta: 0.25
+# 人工记录仅用于回测。优先与关注均表示需复核。
+labels:
+  cncvs_s01291_001_00010:
+    eyeBlinkLeft: 常规
+    eyeBlinkRight: 常规
+    jawOpen: 关注
+  etk_G00001_04_01_034:
+    mouthPucker: 常规
+    browInnerUp: 常规
+    jawOpen:
+      - [0, 70, 常规]
+      - [70, 141, 关注]
+    mouthStretchRight: 优先
+    browOuterUpRight: 低优先
+  cs2_video_0006_0001:
+    mouthSmileLeft: 优先
+    mouthSmileRight: 优先
+    mouthPucker: 常规
+    jawOpen: 优先
+    mouthStretchLeft: 优先

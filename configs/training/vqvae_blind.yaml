@@ -1,0 +1,17 @@
+defaults:
+  - vqvae_screen
+  - _self_
+output: outputs/evidence/vqvae/blind_v1_20261219
+predictions: artifacts/evidence/vqvae/blind_v1_20261219
+seed: 20261219
+previous_seed: 10
+previous_count: 6
+min_frames: 45
+max_frames: 210
+sources: [cncvs, etk, cs2]
+panels:
+  - [jawOpen, eyeBlinkLeft, mouthPucker]
+  - [jawOpen, mouthSmileLeft, browOuterUpRight]
+hydra:
+  run:
+    dir: outputs/runs/vqvae/${now:%Y%m%d_%H%M%S}_blind

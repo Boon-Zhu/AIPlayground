@@ -1,0 +1,17 @@
+# @package _global_
+defaults:
+  - stage2_pilot
+  - _self_
+hydra:
+  run:
+    dir: outputs/runs/stage2/review_${now:%Y%m%d_%H%M%S}
+review:
+  output: outputs/evidence/stage2/${run}_review_${now:%Y%m%d_%H%M%S}
+  action_range: 0.10
+  closed: 0.35
+  lag_frames: 6
+  channels: [jawOpen, mouthSmileLeft, browInnerUp, eyeBlinkLeft]
+  heat_max: 0.3
+  example: cs2_video_0024_0069
+  fps: ${data.fps}
+  epochs: ${proposal.epochs}

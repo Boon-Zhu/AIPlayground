@@ -1,0 +1,21 @@
+defaults:
+  - vqvae_loss_candidates
+  - _self_
+trial: jaw_abc_20261221_222741
+output: outputs/runs/vqvae/${trial}
+report: outputs/evidence/vqvae/${trial}
+checkpoint: checkpoints/${trial}
+initial_sha: dbeef1e1cccae0c87cadc1a0987ec48286f4f31f38a839c1fe3382a2dee3308e
+data_sha: f5c2ad673d97214533e1e1242b9c8a5619f30673ea8eee8f214f6232096cf9c7
+arms: {A: base, B: change, C: centered}
+steps: 256
+lr: 1.0e-5
+max_total: 100
+max_commit: 10
+log_every: 32
+test_seed: 20261224
+test_windows: 512
+blind: artifacts/evidence/vqvae/blind_v1_20261219/manifest.json
+hydra:
+  run:
+    dir: outputs/runs/vqvae/${trial}/hydra/${now:%Y%m%d_%H%M%S}

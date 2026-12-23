@@ -1,0 +1,11 @@
+defaults:
+  - vqvae_pilot
+  - _self_
+output: outputs/evidence/vqvae/dense_dimensions_20261219
+window_frames: 15
+split_frame: 70
+split_clip: etk_G00001_04_01_034
+split_channel: jawOpen
+hydra:
+  run:
+    dir: outputs/runs/vqvae/${now:%Y%m%d_%H%M%S}_dimensions

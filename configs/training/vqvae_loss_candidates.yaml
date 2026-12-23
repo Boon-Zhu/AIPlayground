@@ -1,0 +1,30 @@
+defaults:
+  - vqvae_loss_audit
+  - _self_
+output: outputs/evidence/vqvae/loss_candidates_confirm_20261221
+validation_seed: 20261222
+confirm_seed: 20261223
+exclude:
+  - cncvs_s01291_001_00010
+  - etk_G00001_04_01_034
+  - cs2_video_0006_0001
+  - cncvs_s00347_001_00001
+  - cncvs_s01825_001_00007
+  - etk_G00001_07_02_005
+  - etk_G00012_10_13_019
+  - cs2_video_0041_0007
+  - cs2_video_0047_0036
+study:
+  quiet: 0.005
+  active: 0.01
+  floor: 0.02
+  upper: 0.10
+  reference: 0.10
+  position_gain: 1.0
+  change_gain: 1.0
+  spans: [1, 3, 6]
+  gradient_cap: 3.0
+  blink: [eyeBlinkLeft, eyeBlinkRight]
+hydra:
+  run:
+    dir: outputs/runs/vqvae/${now:%Y%m%d_%H%M%S}_loss_candidates

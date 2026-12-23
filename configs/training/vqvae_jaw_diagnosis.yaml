@@ -1,0 +1,9 @@
+defaults:
+  - vqvae_screen_v11
+  - _self_
+output: outputs/evidence/vqvae/jaw_diagnosis_adopted_20261220
+evidence: artifacts/evidence/vqvae/blind_v1_20261219
+channels: [jawOpen, eyeBlinkLeft]
+hydra:
+  run:
+    dir: outputs/runs/vqvae/${now:%Y%m%d_%H%M%S}_jaw

@@ -1,0 +1,12 @@
+run_id: dense_v3_local100_20261219_105738
+output: outputs/evidence/vqvae/loss_audit_20261221_controls
+seed: 20261221
+batches: 8
+channel: jawOpen
+small_range: 0.05
+weights:
+  91: best.pt
+  100: vqvae_final.pt
+hydra:
+  run:
+    dir: outputs/runs/vqvae/${now:%Y%m%d_%H%M%S}_audit

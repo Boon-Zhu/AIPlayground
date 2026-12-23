@@ -1,0 +1,39 @@
+# @package _global_
+# 仅供无参数更新的诊断脚本使用。
+defaults:
+  - /model@_global_.model: default
+  - /data@_global_.data: loss_round1
+  - _self_
+seed: 42
+output: outputs/evidence/stage2/probe_${now:%Y%m%d_%H%M%S}
+hydra:
+  run:
+    dir: outputs/runs/stage2/probe_${now:%Y%m%d_%H%M%S}
+device: cuda
+training:
+  transformer:
+    vqvae_checkpoint: checkpoints/dense_v3_local100_20261219_105738/vqvae/vqvae_final.pt
+checkpoint_sha256: dbeef1e1cccae0c87cadc1a0987ec48286f4f31f38a839c1fe3382a2dee3308e
+root: data/loss_round1_20261107
+split_sha256: 9fb1ec7de75fcbe3e298460fc9b9d2f5a8f86bf89aa18b91f6da5790c181f84f
+context: data/full
+features: data/vqvae_round1_features
+sample: {train: 2048, val: 256}
+batch: 8
+batches: 16
+temperatures: [0.5, 1.0, 2.0]
+changes: [0.25, 1.0, 2.0, 3.0, 4.0, 8.0, 16.0]
+epsilon: 1.0e-7
+scale: 1.0
+controls:
+  min_range: 0.10
+  offset: 0.05
+  smooth_window: 9
+  jitter: 0.02
+  small_jitter: 0.005
+  retained_amplitude: 0.7
+  local_window: 15
+benchmark: {warmup: 3, repeats: 12, temperature: 1.0, change: 3.0, ce: 0.001}
+replay: true
+free_batches: 4
+whole_clips: {etk: 19, cncvs: 8, cs2: 5}

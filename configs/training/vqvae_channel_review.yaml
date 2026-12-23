@@ -1,0 +1,17 @@
+defaults:
+  - vqvae_control
+  - _self_
+report: outputs/evidence/vqvae/channel_review_20261222
+review:
+  quantiles: [0.10, 0.90]
+  min_spread: 0.20
+  compare: C
+  examples: [jawOpen, mouthSmileLeft, mouthPucker, eyeBlinkLeft, browInnerUp, mouthStretchLeft]
+  screen_config: vqvae_screen_v11
+hydra:
+  run:
+    dir: outputs/runs/vqvae/${now:%Y%m%d_%H%M%S}_channels
+cases:
+  etk_G00001_16_02_032: mouthStretchRight
+  cncvs_s01291_001_00021: mouthPressLeft
+  cs2_video_0058_0013: browOuterUpRight

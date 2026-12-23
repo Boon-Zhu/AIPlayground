@@ -1,0 +1,17 @@
+# @package _global_
+defaults:
+  - stage2_pilot_proposal
+  - _self_
+proposal:
+  status: exploratory_only
+mode: prepare
+manifest: artifacts/evidence/stage2/pilot_20261222
+cache: data/stage2_pilot_20261222
+run: pilot_${now:%Y%m%d_%H%M%S}
+output: outputs/runs/stage2/${run}
+checkpoints: checkpoints/${run}
+curves: artifacts/evidence/stage2/${run}
+host_disk: /mnt/e
+hydra:
+  run:
+    dir: outputs/runs/stage2/${run}/hydra
